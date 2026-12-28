@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Device;
 using System.Net;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
@@ -79,6 +80,23 @@ public sealed class MobileShellDisconnectTests : IDisposable
         Assert.False(_shell.DisconnectCommand.CanExecute(null));
     }
 
+    /// <summary>
+    /// The link can drop between the end of the connect and the moment the shell subscribes to the
+    /// device. The device reports the loss once, so the shell showed "Connected" until a Disconnect.
+    /// </summary>
+    [Fact]
+    public void A_device_whose_link_dropped_before_the_shell_had_it_is_a_lost_connection()
+    {
+        _core.Disconnect();
+        Assert.False(_device.IsConnected);
+
+        _device.AdoptInto(_shell);
+
+        Assert.False(_shell.IsConnected);
+        Assert.StartsWith("Lost connection to Nyquist 1 E898", _shell.Status);
+        Assert.DoesNotContain(_device, ConnectionManager.Instance.ConnectedDevices);
+    }
+
     [Fact]
     public void The_device_bar_names_the_connected_device_and_is_cleared_by_disconnect()
     {
@@ -91,6 +109,22 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
         Assert.Equal("", _shell.ConnectedDeviceName);
         Assert.Equal("", _shell.ConnectedDeviceDetail);
+    }
+
+    /// <summary>The lab must not hold the channels of a board that is gone, and must not take the place of the scan.</summary>
+    [Fact]
+    public void Disconnect_takes_the_channels_out_of_the_signal_lab_and_closes_it()
+    {
+        _device.AdoptInto(_shell);
+        _shell.SignalLab.SetChannels(_device.DataChannels);
+        _shell.SignalLab.IsOpen = true;
+        Assert.NotEmpty(_shell.SignalLab.Signals);
+
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.Empty(_shell.SignalLab.Signals);
+        Assert.False(_shell.SignalLab.IsOpen);
+        Assert.False(_shell.SignalLab.Engine.IsCollecting);
     }
 
     /// <summary>
@@ -581,7 +615,7 @@ public sealed class MobileShellDisconnectTests : IDisposable
 
         public bool IsDeviceAttached => true;
 
-        public Task<UsbConnectResult> ConnectAsync()
+        public Task<UsbConnectResult> ConnectAsync(Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
         {
             Called.TrySetResult();
             return Result.Task;

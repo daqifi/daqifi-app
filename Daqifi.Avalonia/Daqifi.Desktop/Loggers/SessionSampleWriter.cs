@@ -47,6 +47,7 @@ public sealed class SessionSampleWriter : IDisposable
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
+    private readonly Func<bool> _newRecordingsInChunks;
     private readonly Thread _consumerThread;
     private volatile bool _disposed;
     private volatile bool _consumerBusy;
@@ -107,7 +108,16 @@ public sealed class SessionSampleWriter : IDisposable
     /// <param name="loggingContext">Factory for the logging database context used by the insert.</param>
     /// <param name="appLogger">Application logger used to report consumer-thread failures.</param>
     public SessionSampleWriter(IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger)
+        : this(loggingContext, appLogger, () => Models.DaqifiSettings.Instance.CompactRecordings)
     {
+    }
+
+    /// <summary>The same, for a test that has its own answer to whether a new recording is stored in chunks
+    /// (<see cref="SampleStorage"/>). The writer asks at each commit.</summary>
+    internal SessionSampleWriter(
+        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks)
+    {
+        _newRecordingsInChunks = newRecordingsInChunks;
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
 
@@ -396,7 +406,7 @@ public sealed class SessionSampleWriter : IDisposable
                         _pendingRetryCount = samples.Count;
 
                         // Perform the insert
-                        if (samples.Count > 0) { context.InsertSamples(samples); }
+                        var inChunks = samples.Count > 0 ? SampleStorage.Insert(context, samples, _newRecordingsInChunks()) : [];
 
                         // Commit the transaction after the insert
                         transaction.Commit();
@@ -423,6 +433,8 @@ public sealed class SessionSampleWriter : IDisposable
                         }
                         consecutiveFailures = 0;
                         _pollsUntilRetry = 0;
+
+                        SampleStorage.AfterCommit(context, inChunks, _appLogger);
                     }
                 }
                 finally

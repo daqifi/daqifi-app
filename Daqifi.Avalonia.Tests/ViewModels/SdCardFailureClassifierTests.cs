@@ -4,6 +4,7 @@ using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.ViewModels;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -50,6 +51,43 @@ public class SdCardFailureClassifierTests
         var failure = SdCardFailureClassifier.Classify(new SdCardEmptyTransferException("log.bin", 0));
 
         Assert.False(failure.IsCardUnavailable);
+    }
+
+    #endregion
+
+    #region A busy card
+
+    /// <summary>
+    /// A download that was given up while a read hung holds the card until a new connect. Core uses
+    /// one type for that and for a log that runs, and the text only said "Stop logging, wait a
+    /// moment, and try again": no log runs, and no wait of that length helps.
+    /// </summary>
+    [Fact]
+    public void A_busy_card_names_the_reconnect_that_a_given_up_download_needs()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardBusyException(
+            "A previous SD card download is still in flight, or was abandoned after timing out."));
+
+        Assert.EndsWith("disconnect the device and connect it again.", failure.Guidance, StringComparison.Ordinal);
+        // The same type means a log that runs, too, and that needs no reconnect: the stop comes first.
+        Assert.Contains("stop the log", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
+    }
+
+    /// <summary>
+    /// The advice for a busy card, a new connect, can end the recording of the other program. The type
+    /// for another program derives from the type for a busy card, so its own arm must win.
+    /// </summary>
+    [Fact]
+    public void A_card_that_another_program_uses_does_not_advise_a_new_connect()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardInUseByOtherClientException());
+
+        Assert.Equal(FailureText.SdCardInUseByAnotherProgram, failure.Guidance);
+        Assert.DoesNotContain("connect", failure.Guidance, StringComparison.Ordinal);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        Assert.True(failure.IsCardUnavailable);
     }
 
     #endregion

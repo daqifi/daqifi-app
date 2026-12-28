@@ -94,6 +94,8 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // connector is: the Share buttons' visibility is read when the Logged Data view binds.
         // Keeps only ApplicationContext.
         FileSharer.Register(new Share.AndroidFileSharer(this));
+        // The sound and the notification of a signal lab alarm. The switches read it when their view model is made.
+        AlarmSignaler.Current = new AndroidAlarmSignaler(this);
         // The WiFi settings button of the first-use guide (#1270). Before base.OnCreate() for the same
         // reason. NEW_TASK, because the application context has no task of its own to start it in.
         WifiSettings.Open = () => StartActivity(

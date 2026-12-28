@@ -17,7 +17,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// reply function gets each command as the device sees it (one line, trimmed) and returns the bytes
 /// the device sends back, or <c>null</c> for no answer. <see cref="Board"/> scripts the connect
 /// conversation of a board. The transport is its own stream: a read waits for an answer, and
-/// reports end-of-stream only after disposal.
+/// reports end-of-stream only after disposal, or after a new connect: the read of the old connection
+/// must not take an answer that belongs to the new one.
 /// </remarks>
 internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stream, IStreamTransport
 {
@@ -26,11 +27,23 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     private readonly List<string> _commands = [];
     private readonly Queue<byte> _answers = new();
     private bool _closed;
+    private int _connection;
     private bool _failsWrites;
     private volatile Task<int>? _asyncRead;
 
     /// <summary>
-    /// A board that has an empty error queue and answers a status request with
+    /// The question of a connect whether the board streams. Core asks four things in one line, and gets
+    /// one line back.
+    /// </summary>
+    public static bool IsConnectQuestion(string command) => command.StartsWith("*IDN?;", StringComparison.Ordinal);
+
+    /// <summary>The answer to <see cref="IsConnectQuestion"/>.</summary>
+    /// <param name="streamsTo">Where the stream goes: 0 USB, 1 WiFi, 2 SD card, 3 USB with the SD card. Null for no stream.</param>
+    public static string ConnectAnswer(string? streamsTo) =>
+        $"DAQiFi,Nq1,7B,01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+
+    /// <summary>
+    /// A board that is on, does not stream, has an empty error queue, and answers a status request with
     /// <paramref name="status"/>, or does not answer it when <paramref name="status"/> is null.
     /// </summary>
     public static ScriptedReplyTransport Board(DaqifiOutMessage? status)
@@ -40,6 +53,9 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         var statusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
+            : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
+            : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
+            : command == "SYSTem:POWer:STATe?" ? Encoding.ASCII.GetBytes("1\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
             : command == statusQuery && status != null ? Delimited(status)
             : null);
@@ -76,6 +92,12 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     /// connected, because a transport sees an unplug later than the write does.
     /// </summary>
     public bool FailsWrites { get => Volatile.Read(ref _failsWrites); set => Volatile.Write(ref _failsWrites, value); }
+
+    /// <summary>
+    /// What the board sends each few milliseconds while a read finds no answer, or null for nothing. The read makes
+    /// it itself, so there is no gap when the thread pool is busy, as there is with a task that sends frames.
+    /// </summary>
+    public Func<byte[]?>? BetweenAnswers { get; set; }
 
     public Stream Stream => this;
 
@@ -134,9 +156,22 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     {
         lock (_gate)
         {
-            while (_answers.Count == 0 && !_closed)
+            var connection = _connection;
+            while (_answers.Count == 0 && !_closed && connection == _connection)
             {
-                Monitor.Wait(_gate);
+                if (BetweenAnswers?.Invoke() is not { } frame)
+                {
+                    Monitor.Wait(_gate);
+                }
+                else if (!Monitor.Wait(_gate, 5))
+                {
+                    foreach (var b in frame) { _answers.Enqueue(b); }
+                }
+            }
+
+            if (connection != _connection)
+            {
+                return 0;
             }
 
             var read = 0;
@@ -211,6 +246,15 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         }
 
         IsConnected = connected;
+        if (connected)
+        {
+            lock (_gate)
+            {
+                _connection++;
+                Monitor.PulseAll(_gate);
+            }
+        }
+
         StatusChanged?.Invoke(this, new TransportStatusEventArgs(connected, ConnectionInfo));
     }
 

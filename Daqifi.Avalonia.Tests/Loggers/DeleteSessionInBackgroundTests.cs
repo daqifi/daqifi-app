@@ -245,8 +245,14 @@ public sealed class DeleteSessionInBackgroundTests : IDisposable
 
             var repository = new SessionDataRepository(Contexts, _logger);
             repository.DeleteSession(LoadListed(2));
-            await repository.WhenDeletedSamplesRemoved().WaitAsync(TimeSpan.FromMinutes(1));
-            Assert.Equal(0L, Scalar("SELECT COUNT(*) FROM Samples"));
+
+            // Not the end of the pass: that waits for this reader, to cut the WAL (#1039).
+            var deadline = DateTime.UtcNow.AddMinutes(1);
+            while (!Equals(Scalar("SELECT COUNT(*) FROM Samples"), 0L))
+            {
+                Assert.True(DateTime.UtcNow < deadline, "The purge did not end.");
+                await Task.Delay(20);
+            }
 
             using var count = reader.CreateCommand();
             count.CommandText = "SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = 2";

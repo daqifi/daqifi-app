@@ -564,6 +564,29 @@ captures once and verifies against the one for the current host, failing on a ch
 screen, a missing one, and one the baseline does not list (`shasum -c` only checks the
 names it was given, so the extra-file direction is checked separately).
 
+`desktop-6-settings-drawer`, `desktop-min-6-settings-drawer`, `mobile-portrait-1-stream` and
+`mobile-portrait-5-settings` were re-recorded 2026-12-27 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the version change from 4.0.2 to 4.1.0. They read `4.1.0 (capture)`, and the phone stream screen `v4.1.0`. A
+pixel diff against a capture of `main` at `19f07bb3` changes only the box around that text. Three local
+`--determinism` runs agreed on all forty-one screens. The other thirty-seven hashes are `main`'s.
+
+`dialog-export-configure` and `dialog-export-failed` were re-recorded 2026-12-24 (macOS 26.5, Apple
+silicon, .NET SDK 10.0.303) for the export as a web page. The form of one session has a new group, File
+type, so the dialog is 480 high in place of 390. Three local `--determinism` runs agreed on all forty-one
+screens, and the hashes are from run 1. The other thirty-nine hashes are `main`'s.
+
+The ten screens that show the Live Graph (`desktop-1-livegraph`, `desktop-6-settings-drawer`,
+`desktop-7-notifications-flyout`, `desktop-8-livegraph-settings-flyout`, `desktop-9-summary-flyout` and the
+same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the signal lab. The toolbar of the graph has a button for the spectrum. Three local `--determinism`
+runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
+
+The ten screens that show the Live Graph (`desktop-1-livegraph`, `desktop-6-settings-drawer`,
+`desktop-7-notifications-flyout`, `desktop-8-livegraph-settings-flyout`, `desktop-9-summary-flyout` and the
+same five `desktop-min-*`) were re-recorded 2026-12-23 (macOS 26.5, Apple silicon, .NET SDK 10.0.303) for
+the cursors of the signal lab. The toolbar has a button with a ruler, which is grey while the graph is empty. Three local `--determinism`
+runs agreed on all forty-one screens, and the hashes are from run 1. The other thirty-one hashes are `main`'s.
+
 `devicelogs-5-sd-card-error` was re-recorded 2026-12-22 (macOS 26.5, Apple silicon, .NET SDK 10.0.303)
 for #1439. The panel says "An unexpected error occurred. Details: …" in place of only the text of the
 exception. Three local `--determinism` runs agreed on all forty-one screens, and the hash is from run 1.
@@ -866,6 +889,10 @@ real Enter. It fails the run when the held Enter answers, when Cancel does not h
 or Escape is not a no, when a click gets behind the question, when Tab or Shift+Tab leaves its two answers,
 or when the focus does not come back. On the phone a tap on another tab must answer no.
 It stops the yes answer before its command, so nothing is deleted.
+
+`take-over-names-the-board` runs a real connect on the phone to a scripted board on a loopback socket, which
+answers late. In that time another tab opens and the screen shows another board. It fails the run when the
+question does not show over that tab, does not name its own board, or when CANCEL sends a command.
 
 At the end of the mobile phase, `sd-card-busy-card-in-view` (#1347) holds the DAQiFi SD CARD page to
 the same rules, because both pages show the same `MobileBusyCard`. It poses the messages of

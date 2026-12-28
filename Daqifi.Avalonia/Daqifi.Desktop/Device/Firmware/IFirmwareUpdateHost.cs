@@ -86,6 +86,12 @@ public interface IFirmwareUpdateHost
     IStreamingDevice? DeviceBeingUpdated { set; }
 
     /// <summary>
+    /// While the SD card pane lists, reads or deletes files, says so to the user and returns true. The
+    /// pane starts nothing while <see cref="DeviceBeingUpdated"/> is set.
+    /// </summary>
+    bool RefusedDuringSdCardTransfer();
+
+    /// <summary>
     /// Presents a firmware error dialog. Dialog presentation (and its UI-thread marshalling) is a
     /// view concern, so the coordinator delegates it here rather than touching WPF directly.
     /// </summary>

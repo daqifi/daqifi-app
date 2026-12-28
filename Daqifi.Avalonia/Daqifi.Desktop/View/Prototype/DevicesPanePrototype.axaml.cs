@@ -6,12 +6,14 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Avalonia.Input.Platform; // Avalonia 12: IClipboard.SetTextAsync is an extension method
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Daqifi.Desktop.View.Flyouts;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.ViewModels;
+using System.ComponentModel;
 
 namespace Daqifi.Desktop.View.Prototype;
 
@@ -186,6 +188,8 @@ public partial class DevicesPanePrototype : UserControl
         base.OnDetachedFromVisualTree(e);
         if (DataContext is DevicesPaneViewModel pane)
         {
+            WritePendingRate();
+            pane.PropertyChanged -= OnPanePropertyChanged;
             pane.DeviceSectionShown -= OnDeviceSectionShown;
         }
         if (DataContext is IDisposable disposable)
@@ -195,6 +199,28 @@ public partial class DevicesPanePrototype : UserControl
         }
     }
 
+    private void OnPanePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // CloseSettings clears the drawer's device just after this notification.
+        if (e.PropertyName == nameof(DevicesPaneViewModel.IsSettingsOpen)
+            && sender is DevicesPaneViewModel { IsSettingsOpen: false })
+        {
+            WritePendingRate();
+        }
+    }
+
+    /// <summary>
+    /// Writes the rate that the FREQUENCY box or slider has not written yet. Both wait 500 ms after
+    /// the last change, and a drawer that closed or a tab that changed in that time dropped the rate
+    /// with no message. Not for a device that is gone: the shell could then be on another one.
+    /// </summary>
+    private void WritePendingRate()
+    {
+        if (DataContext is not DevicesPaneViewModel { SelectedDevice.IsConnected: true }) return;
+        BindingOperations.GetBindingExpressionBase(FrequencyBox, TextBox.TextProperty)?.UpdateSource();
+        BindingOperations.GetBindingExpressionBase(FrequencySlider, RangeBase.ValueProperty)?.UpdateSource();
+    }
+
     /// <summary>
     /// Subscribes to the view model's drawer-section requests (issues #569 and #644), and serves the
     /// one it took while it was being built, before this subscription existed.
@@ -202,6 +228,7 @@ public partial class DevicesPanePrototype : UserControl
     private void FollowDeviceSectionRequests()
     {
         if (DataContext is not DevicesPaneViewModel pane) return;
+        pane.PropertyChanged += OnPanePropertyChanged;
         pane.DeviceSectionShown += OnDeviceSectionShown;
         if (pane.TakeSectionScrollRequest() is { } section) ScrollToSection(section);
     }

@@ -72,6 +72,8 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public bool IsLoggingToSdCard { get; private set; }
 
+    public bool IsRetryingSdCardLog { get; set; }
+
     /// <summary>
     /// When set, <see cref="StartSdCardLogging"/> and <see cref="StopSdCardLogging"/> announce
     /// <see cref="IsLoggingToSdCard"/> the way <c>AbstractStreamingDevice</c> does after the device

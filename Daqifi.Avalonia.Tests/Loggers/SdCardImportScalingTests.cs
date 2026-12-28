@@ -299,6 +299,56 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.True(lists[0].Single(channel => channel.Name == "AI0").Scaled);
     }
 
+    /// <summary>
+    /// The first batch stores a list with no rate, and a later batch or the end writes over it, in both formats.
+    /// AI1 has readings only after the first batch.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task The_list_of_the_first_batch_is_written_over(bool inChunks, bool secondChannelLater)
+    {
+        const int later = 10;
+        var entries = secondChannelLater ? SdCardSessionImporter.BatchSize + later : 200;
+        var log = new SdCardLogSession(FileName, DateTime.UtcNow, null, Entries());
+
+        var result = await new SdCardSessionImporter(
+                TestDatabase.Contexts(DatabasePath), TimeSpan.FromSeconds(30), _log, _store, newRecordingsInChunks: () => inChunks)
+            .ImportSessionAsync(log, progress: null, CancellationToken.None,
+                new SdCardSessionImporter.ImportChannelHints(Scales: new Dictionary<int, string> { [0] = Scale }));
+
+        var samples = entries + (secondChannelLater ? later : 0);
+        Assert.Equal((SessionStatus.Complete, samples), (result.Session.Status, result.SamplesImported));
+        Assert.Empty(_log.Warnings);
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        Assert.Equal(samples, SampleChunkStore.CountSamples(context, result.Session.ID));
+        var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == result.Session.ID));
+        var returned = Assert.Single(result.Session.DeviceMetadata);
+        Assert.Equal((100, 100), (stored.SamplingFrequencyHz, returned.SamplingFrequencyHz));
+        Assert.Equal(stored.Channels, returned.Channels);
+        Assert.Equal(
+            secondChannelLater ? [("AI0", true), ("AI1", false)] : [("AI0", true)],
+            ListOf(result.Session.ID).Select(channel => (channel.Name, channel.Scaled)));
+
+        async IAsyncEnumerable<SdCardLogEntry> Entries()
+        {
+            for (var i = 0; i < entries; i++)
+            {
+                yield return new SdCardLogEntry
+                {
+                    Timestamp = new DateTime(2026, 12, 21).AddMilliseconds(i * 10),
+                    AnalogValues = i < SdCardSessionImporter.BatchSize ? [2] : [2, 3],
+                    DigitalData = 0,
+                    AnalogTimestamps = null,
+                    SourceAnalogValueUnit = SdCardAnalogValueUnit.Volts,
+                };
+                await Task.Yield();
+            }
+        }
+    }
+
     #endregion
 
     #region The record

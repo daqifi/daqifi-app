@@ -71,6 +71,31 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
         _manager.HandleDeviceMessage(_channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
     }
 
+    /// <summary>
+    /// #1039, Codex review of #1042: the session row is saved on the UI thread, so a start must not wait
+    /// there for a rewrite that does not stop. It refuses and says why. A later start works, and it
+    /// holds the store only while its session opens.
+    /// </summary>
+    [Fact]
+    public async Task A_start_beside_a_rewrite_that_does_not_stop_is_refused_and_a_later_start_works()
+    {
+        var gate = new SessionStoreGate();
+        gate.ImportEnded += () => Assert.Fail("The start of a recording is not the end of an import.");
+        var recorder = new LoggingManagerStreamRecorder(() => _manager, () => _contexts, _ => _writer, TimeSpan.FromSeconds(5), gate);
+
+        using (var rewrite = gate.TryBeginRewrite())
+        {
+            Assert.NotNull(rewrite);
+            Assert.Equal(LoggingManagerStreamRecorder.WaitsForDeleteMessage, recorder.Start([_channel]));
+            Assert.False(_manager.Active);
+        }
+
+        Assert.Null(recorder.Start([_channel]));
+        Assert.True(_manager.Active);
+        Assert.False(gate.IsImportRunning, "The open recording must not keep the store claimed.");
+        await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+    }
+
     [Fact]
     public async Task Stop_is_not_confirmed_until_the_paused_writer_commits_the_samples()
     {
@@ -106,6 +131,50 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
 
         Assert.False(result.IsSaved);
         Assert.NotNull(result.Problem);
+    }
+
+    /// <summary>
+    /// The next recording started while the stop of the last one waited for the writer. The wait was
+    /// for the samples of every recording, and the next one brings samples all the time, so the phone
+    /// said that a saved recording was not saved (#1505 corrected this for the desktop).
+    /// </summary>
+    /// <remarks>The writer is paused with one sample of another recording, so that sample is there
+    /// during the whole wait.</remarks>
+    [Fact]
+    public async Task Stop_is_confirmed_while_the_writer_holds_a_sample_of_the_next_recording()
+    {
+        var recorder = Recorder(TimeSpan.FromSeconds(3));
+        Assert.Null(recorder.Start([_channel]));
+        Sample(1.5);
+        var session = _manager.Session;
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(20), session.ID), "The writer did not store the sample.");
+        _writer.SuspendConsumer();
+        try
+        {
+            _writer.Log(new DataSample
+            {
+                LoggingSessionID = session.ID + 1,
+                Value = 2.5,
+                TimestampTicks = DateTime.UtcNow.Ticks,
+                DeviceName = "Nq1",
+                ChannelName = _channel.Name,
+                DeviceSerialNo = Serial,
+                Color = "#FF0000",
+                Type = ChannelType.Analog,
+            });
+
+            var result = await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
+
+            Assert.True(_writer.HasUnsavedSamples, "The sample of the next recording is gone.");
+            Assert.Null(result.Problem);
+            Assert.Equal(session.Name, result.SessionName);
+            Assert.Equal(1, result.CommittedSamples);
+        }
+        finally
+        {
+            _writer.ClearBuffer(); // The other recording has no row in the database.
+            _writer.ResumeConsumer();
+        }
     }
 
     [Fact]

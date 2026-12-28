@@ -333,6 +333,10 @@ public class LoggingSessionListViewModel
                         _host.ClearPlot();
                     }
                     _host.IsLoggingSessionSettingsOpen = false;
+
+                    // In the background, after the samples are gone (#1039).
+                    _ = DeletedSamplePurge.Request(_loggingContextFactoryResolver(), _appLogger,
+                        new DeletedSamplePurge.IdleStore(_host.SessionStore, () => WhyLoggingBlocksDeleteAll() is not null));
                 }
             }
             finally
@@ -541,6 +545,8 @@ public class LoggingSessionListViewModel
 
             // A single delete leaves its samples to a background purge (#1138). Its connection must
             // not be open while the file is moved, and the empty database has nothing for it to do.
+            // The conversion comes first: its end can start a purge.
+            OldRecordings.Stop(_databasePath);
             DeletedSamplePurge.Stop(_databasePath);
 
             // Move the old database and every journal sidecar aside, build the empty replacement,

@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Desktop.View;
@@ -22,13 +23,28 @@ namespace Daqifi.Desktop.View;
 // @port: Daqifi.Desktop.View.ProfilesPane
 public partial class ProfilesPane : UserControl
 {
+    private ProfilesPaneViewModel? _vm;
+
     /// <summary>Initializes the view; the view model follows visual-tree attachment.</summary>
     public ProfilesPane()
     {
         InitializeComponent();
         AddHandler(KeyDownEvent, OnOverlayKeyDown, RoutingStrategies.Tunnel);
         TrackDrawerFocus();
+        DataContextChanged += (_, _) => HookViewModel();
     }
+
+    private void HookViewModel()
+    {
+        if (_vm is not null) { _vm.DrawerTopRequested -= OnDrawerTopRequested; }
+        _vm = DataContext as ProfilesPaneViewModel;
+        if (_vm is not null) { _vm.DrawerTopRequested += OnDrawerTopRequested; }
+    }
+
+    // The buttons are at the end of the drawer and the reason for a refusal is at its top, out of view
+    // in a low window. Posted: the binding shows the error first.
+    private void OnDrawerTopRequested() =>
+        Dispatcher.UIThread.Post(ProfileDrawerScroll.ScrollToHome, DispatcherPriority.Loaded);
 
     private void OnOverlayKeyDown(object? sender, KeyEventArgs e)
     {
@@ -85,6 +101,8 @@ public partial class ProfilesPane : UserControl
         (AddProfileButton.IsEffectivelyVisible ? AddProfileButton : AddProfileButtonEmpty).Focus(method);
     }
 
+    private void WriteTypedRate() => KeptNumber.Write(this);
+
     // On attach, not on Loaded as upstream does: Loaded runs below Render, so the pane was
     // presented for a frame with the host's DaqifiViewModel or null as its DataContext (#397).
     // @port: Daqifi.Desktop.View.ProfilesPane.OnLoaded
@@ -92,6 +110,7 @@ public partial class ProfilesPane : UserControl
     {
         if (DataContext is not ProfilesPaneViewModel)
             DataContext = new ProfilesPaneViewModel();
+        ((ProfilesPaneViewModel)DataContext).DrawerValuesNeeded += WriteTypedRate;
         base.OnAttachedToVisualTree(e);
     }
 
@@ -108,6 +127,7 @@ public partial class ProfilesPane : UserControl
         {
             shell.AddAppNotification(unsaved);
         }
+        if (DataContext is ProfilesPaneViewModel gone) { gone.DrawerValuesNeeded -= WriteTypedRate; }
         DataContext = null;
     }
 }

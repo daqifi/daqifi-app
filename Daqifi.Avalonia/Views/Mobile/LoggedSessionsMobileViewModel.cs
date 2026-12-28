@@ -19,6 +19,7 @@ using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using OxyPlot;
@@ -72,6 +73,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Makes the exporter for one export or share. Settable for the tests, which give it
     /// their own database instead of the app's.</summary>
     internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
+
+    /// <summary>Keeps the computer or the phone awake during an export or a share. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
 
     public ObservableCollection<LoggingSession> Sessions { get; } = new();
 
@@ -247,6 +251,39 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [ObservableProperty]
     private PlotModel? _sessionPlotModel;
 
+    /// <summary>The spectrum and the histogram of the viewed session, in the place of its plot.</summary>
+    public RecordedLabViewModel Lab { get; } = new();
+
+    /// <summary>The time of X = 0 on the plot, or null while no plot shows.</summary>
+    private DateTime? _viewerOrigin;
+
+    /// <summary>Opens the lab on what the plot shows now, or goes back to the plot.</summary>
+    [RelayCommand]
+    private void ToggleViewerLab()
+    {
+        if (!Lab.IsOpen && _viewerOrigin is { } origin
+            && SessionPlotModel?.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY) is { } time)
+        {
+            Lab.SetRange(origin, time.ActualMinimum, time.ActualMaximum);
+        }
+
+        Lab.IsOpen = !Lab.IsOpen;
+    }
+
+    private void ShowInLab(LoggingSession session, DateTime? origin, IEnumerable<LoggedSeriesLegendItem> channels)
+    {
+        _viewerOrigin = origin;
+        if (origin is null || _factory is null) { return; }
+        Lab.SetRecording(new DatabaseRecording(session, _factory), RecordedLabViewModel.SignalsOf(channels));
+    }
+
+    private void CloseLab()
+    {
+        _viewerOrigin = null;
+        Lab.IsOpen = false;
+        Lab.SetRecording(null, []);
+    }
+
     /// <summary>True while the session-viewer overlay is open.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowBusyOverlay))]
@@ -381,6 +418,23 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool _refreshPending;
 
+    private TaskCompletionSource? _busyEnded;
+
+    /// <summary>
+    /// Waits until no load runs. A refresh can start while a delete confirm is open, and the user can
+    /// accept the confirm before it ends. The refresh read its list before the delete, so it would show
+    /// the deleted row again.
+    /// </summary>
+    private async Task WaitForRunningLoadAsync()
+    {
+        // A loop: a refresh that waited for the end of another operation starts at that end.
+        while (IsBusy)
+        {
+            _busyEnded ??= new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            await _busyEnded.Task;
+        }
+    }
+
     partial void OnIsBusyChanged(bool value)
     {
         IsBusyBarMoving = value;
@@ -389,6 +443,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             BusyMessage = string.Empty;
             CanCancelBusy = false;
             _busyCancellation = null;
+            _busyEnded?.SetResult();
+            _busyEnded = null;
         }
 
         if (value || !_refreshPending) { return; }
@@ -501,6 +557,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.Status == loaded.Status
         && listed.IsRecording == loaded.IsRecording
         && listed.AnalogValuesAreRawCounts == loaded.AnalogValuesAreRawCounts
+        && listed.GapCount == loaded.GapCount
+        && listed.MissingSeconds == loaded.MissingSeconds
+        && listed.SourceLogPath == loaded.SourceLogPath
+        && listed.SourceLogBytes == loaded.SourceLogBytes
+        && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
         && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId
         && listed.PreviousLastSampleId == loaded.PreviousLastSampleId
@@ -576,6 +637,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 using (file)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the operation captures the CSV delimiter ONCE (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-export can't change it under us.
@@ -613,6 +675,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 using (folder)
                 {
+                    using var awake = KeepAwake.Hold();
                     // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
                     // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
                     // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
@@ -689,6 +752,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             string? path;
             try
             {
+                using var awake = KeepAwake.Hold(); // Not during the share sheet.
                 var exporter = NewExporter();
                 var progress = BusyProgress(PreparingToShare, cancellationToken);
                 var directory = sharer.ShareDirectory;
@@ -850,6 +914,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         ViewerTitle = session.Name;
         ViewerRate = session.FrequencyDisplay;
         ViewerChannels.Clear();
+        CloseLab();
         SessionPlotModel = null;
         ViewerStatus = "Loading…";
         ViewerNotice = string.Empty;
@@ -883,6 +948,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 foreach (var channel in built.Value.channels) { ViewerChannels.Add(channel); }
                 SessionPlotModel = built.Value.model;
+                ShowInLab(session, built.Value.firstTime, built.Value.channels);
                 ViewerStatus = string.Empty;
                 IsViewerLoading = false;
                 IsViewerRefining = built.Value.sampledFrom is not null;
@@ -899,6 +965,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                     if (draw is not null) { draw(); return; }
 
                     ViewerChannels.Clear();
+                    CloseLab();
                     SessionPlotModel = null;
                     ViewerStatus = SessionGone;
                 });
@@ -1071,6 +1138,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsViewerRefining = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
         SessionPlotModel = null;
+        CloseLab();
         ViewerChannels.Clear();
         ViewerStatus = string.Empty;
         ViewerNotice = string.Empty;
@@ -1080,8 +1148,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// series per channel from a session's samples, plus the matching legend chips. Runs entirely on
     /// a background thread — the OxyPlot objects are unattached POCOs until assigned to the bound
     /// property. Returns null for a session that yields no plottable channel. <c>sampledFrom</c> is the time
-    /// of X = 0 when the plot holds only a part of the samples (<see cref="ReadEverySample"/>), else null.</summary>
-    internal (PlotModel model, List<LoggedSeriesLegendItem> channels, DateTime? sampledFrom)? BuildSessionPlot(
+    /// of X = 0 when the plot holds only a part of the samples (<see cref="ReadEverySample"/>), else null.
+    /// <c>firstTime</c> is the time of X = 0, or null when all samples have one time.</summary>
+    internal (PlotModel model, List<LoggedSeriesLegendItem> channels, DateTime? sampledFrom, DateTime? firstTime)? BuildSessionPlot(
         SessionDataRepository repo, LoggingSession session, CancellationToken ct)
     {
         var sessionId = session.ID;
@@ -1092,6 +1161,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var points = initial.Points;
         SessionDataRepository.SeekCoverage? coverage = null;
         DateTime? sampledFrom = null;
+        var firstPlotted = initial.FirstTime;
         // The Phase-1 batch of a session past the cap covers only its start, and gives only the channels.
         // Plot the uniformly-sampled full-range view instead (Phase 2 on the desktop).
         if (!initial.ReadWholeSession)
@@ -1105,7 +1175,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
-            sampledFrom = firstTime;
+            sampledFrom = firstPlotted = firstTime;
             if (firstTime is null && _factory is not null)
             {
                 // Degenerate case: every sample shares one timestamp, so LoadSampledData can't
@@ -1152,8 +1222,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 deviceLabels[channel.DeviceSerialNo]);
             if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
-            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY
-                && channel.RecordedUnit(recorded, analogUnit) is null;
+            legendItem.Unit = channel.RecordedUnit(recorded, analogUnit);
+            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
             model.Series.Add(series);
             legend.Add(legendItem);
         }
@@ -1163,7 +1233,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
         PlotModelFactory.LayOutValueAxes(model);
-        return model.Series.Count == 0 ? null : (model, legend, sampledFrom);
+        return model.Series.Count == 0 ? null : (model, legend, sampledFrom, firstPlotted);
     }
 
     // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----
@@ -1235,6 +1305,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE", isDestructive: true);
         if (!confirmed) { return; }
 
+        await WaitForRunningLoadAsync();
+
         // Re-verify nothing writes the session before touching storage — it may have started while the
         // confirm was open, and a delete must not race an in-flight logging session's writes.
         if (RefusedWhileLogging() || RefusedWhileImported(session)) { return; }
@@ -1247,6 +1319,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             await Task.Run(() => repo.DeleteSession(session));
+            GiveSpaceBack(repo);
             RemoveListed(session.ID);
             StatusMessage = "Session deleted.";
             OnPropertyChanged(nameof(HasSessions));
@@ -1270,6 +1343,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             IsBusy = false;
         }
     }
+
+    /// <summary>
+    /// Lets the background purge also make the database file smaller, when nothing writes (#1039). The
+    /// delete does not wait for it.
+    /// </summary>
+    private void GiveSpaceBack(SessionDataRepository repo) =>
+        _ = repo.WhenDeletedSamplesRemoved(
+            new DeletedSamplePurge.IdleStore(_sessionStore, static () => WhyLoggingBlocksDeleteAll() is not null));
 
     /// <summary>Refuses a one-session delete while logging is active, saying why on the status line.</summary>
     private bool RefusedWhileLogging()
@@ -1342,6 +1423,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             affirmativeLabel: "DELETE ALL", isDestructive: true);
         if (!confirmed) { return; }
 
+        await WaitForRunningLoadAsync();
+
         // Re-verify logging didn't start (or stop and begin its save), and no import started, while the
         // confirm was open.
         if (WhyDeleteAllMustWait() is { } stillWait)
@@ -1374,6 +1457,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 }
                 return succeeded;
             });
+
+            GiveSpaceBack(repo);
 
             foreach (var session in deleted) { RemoveListed(session.ID); }
             OnPropertyChanged(nameof(HasSessions));

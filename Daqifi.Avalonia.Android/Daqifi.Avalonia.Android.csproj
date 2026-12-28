@@ -31,8 +31,9 @@
 		     promoted to production; see the release note in tools/play/README.md.
 		     4 is 3.3.0 from 6ff2e26 (internal track, 2026-08-20). 5 is the first 4.0.0 build (3b68c5aa).
 		     6 was built for 4.0.1 but never uploaded: it has the Android Back-button bug (#763).
-		     7 is 4.0.2 with the fix, the first build sent for production review. -->
-		<ApplicationVersion>7</ApplicationVersion>
+		     7 is 4.0.2 with the fix, the first build sent for production review.
+		     8 is for 4.1.0. -->
+		<ApplicationVersion>8</ApplicationVersion>
 		<!-- android:versionName. From Directory.Build.props, the single place the app's version
 		     is declared, so the store version and the version a crash is tagged with in Sentry
 		     cannot drift apart (#126). -->
@@ -125,8 +126,8 @@
 	</PropertyGroup>
 
 	<ItemGroup>
-		<PackageReference Include="Avalonia.Android" Version="12.2.1" />
-		<PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+		<PackageReference Include="Avalonia.Android" Version="12.2.2" />
+		<PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
 	</ItemGroup>
 
 	<ItemGroup>

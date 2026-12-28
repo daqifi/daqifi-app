@@ -179,15 +179,11 @@ Symptom if you forget: taps land just outside the control and nothing happens,
 which reads exactly like a broken button. Verify a tap by its effect, not by
 assuming it landed.
 
-Two more notes on the tree:
+One more note on the tree:
 
 - **System dialogs are not in it.** A runtime-permission prompt is plainly
   visible in a screenshot and entirely absent from the dump. Read permission
   state from `adb shell dumpsys package com.daqifi.app` instead.
-- **Buttons whose content is an icon + label report their content class name**
-  (`Avalonia.Controls.StackPanel`) rather than their label — see
-  [#356](https://github.com/daqifi/daqifi-avalonia/issues/356). Match on the
-  adjacent `TextBlock` until that is fixed.
 
 ### Rotation
 
@@ -287,14 +283,3 @@ adb shell ss -tn | grep 9760                     # expect ESTAB throughout
 
 Measured: 16 channels at 100 Hz gave 1,600 samples/s with no loss across a 30 s
 background window (19,552 samples → 117,408 over ~61 s).
-
----
-
-## 7. Known issues you will notice
-
-| | |
-|---|---|
-| [#356](https://github.com/daqifi/daqifi-avalonia/issues/356) | icon+label buttons announce `Avalonia.Controls.StackPanel` to accessibility instead of their label |
-| [#357](https://github.com/daqifi/daqifi-avalonia/issues/357) | landscape shows a 96 px white band down the cutout edge |
-| [#358](https://github.com/daqifi/daqifi-avalonia/issues/358) | the silent-stream watchdog does not fire |
-| [#359](https://github.com/daqifi/daqifi-avalonia/issues/359) | discovery keeps running after connect, holding the MulticastLock |

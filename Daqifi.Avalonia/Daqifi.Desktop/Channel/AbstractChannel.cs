@@ -135,6 +135,10 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // @port: Daqifi.Desktop.Channel.AbstractChannel.DeviceName
     public string DeviceName { get; set; }
 
+    /// <summary>The device of the channel, or null without one. Downstream-only (issue #662).</summary>
+    [NotMapped]
+    internal IStreamingDevice? Owner => _owner;
+
     /// <summary>The short label of the channel's device (<see cref="IStreamingDevice.ShortLabel"/>), or null without one.</summary>
     // Downstream-only (issue #816).
     [NotMapped]
@@ -356,7 +360,15 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// check of scale text, for the SCALING box and for the expression that an SD card log was
     /// recorded with (#1345).
     /// </summary>
-    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error)
+    internal static bool TryReadScaleExpression(string text, out Expression? expression, out string error) =>
+        TryReadExpression(text, ScaleExpressionReader.ScaleInput, "USE x", out expression, out error);
+
+    /// <summary>
+    /// The same check for a text whose inputs are <paramref name="inputs"/> and not <c>x</c>: a math
+    /// channel. <paramref name="nameHint"/> says which names the user can write.
+    /// </summary>
+    internal static bool TryReadExpression(
+        string text, IReadOnlyList<string> inputs, string nameHint, out Expression? expression, out string error)
     {
         expression = null;
         if (string.IsNullOrWhiteSpace(text))
@@ -394,7 +406,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         // A guard that refuses valid input is a worse defect than the freeze it was insuring
         // against, and the insurance was never load-bearing: see MaxScaleExpressionDepth for
         // why the caps bound a contiguous run of '(' lexically, whatever the grammar does.
-        return ScaleExpressionReader.TryRead(text, out expression, out error);
+        return ScaleExpressionReader.TryRead(text, inputs, nameHint, out expression, out error);
     }
 
     /// <summary>

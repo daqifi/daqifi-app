@@ -103,12 +103,13 @@ public sealed class ProfileRateControlTests : IDisposable
 
     /// <summary>
     /// The box does not raise the ceiling: the editor has no device to read a higher one from. A
-    /// held value is announced, so the box shows the rate the profile keeps.
+    /// held value is announced, so the box shows the rate the profile keeps. A number below 1 Hz is not a
+    /// rate, so the profile keeps the one it has.
     /// </summary>
     [Theory]
     [InlineData(5000, 1000)]
-    [InlineData(0, 1)]
-    [InlineData(-5, 1)]
+    [InlineData(0, 100)]
+    [InlineData(-5, 100)]
     public void The_entry_box_holds_a_rate_outside_the_slider_range(int typed, int kept)
     {
         var entry = new ProfileDevice { SamplingFrequency = 100 };
@@ -304,7 +305,7 @@ public sealed class ProfileRateControlTests : IDisposable
 
     [Theory]
     [InlineData(5000, 1000)]
-    [InlineData(0, 1)]
+    [InlineData(0, 100)]
     public void The_new_profile_box_holds_a_rate_outside_the_range(int typed, int kept)
     {
         var pane = Pane();
@@ -489,7 +490,7 @@ public sealed class ProfileRateControlTests : IDisposable
     {
         BindingFacts.AssertBinds(view, "Maximum=\"{Binding SamplingFrequencySliderMaximum}\"");
         BindingFacts.AssertBinds(view, "Value=\"{Binding SamplingFrequencySliderPosition");
-        BindingFacts.AssertBinds(view, "Text=\"{Binding SamplingFrequencyInput}\"");
+        BindingFacts.AssertBinds(view, "Text=\"{Binding SamplingFrequencyInput, UpdateSourceTrigger=LostFocus}\"");
         BindingFacts.AssertExposes(typeof(ProfileDevice), nameof(ProfileDevice.SamplingFrequencySliderMaximum));
         BindingFacts.AssertExposes(typeof(ProfileDevice), nameof(ProfileDevice.SamplingFrequencySliderPosition));
         BindingFacts.AssertExposes(typeof(ProfileDevice), nameof(ProfileDevice.SamplingFrequencyInput));
@@ -502,7 +503,7 @@ public sealed class ProfileRateControlTests : IDisposable
     {
         BindingFacts.AssertBinds(view, "Maximum=\"{Binding NewProfileFrequencySliderMaximum}\"");
         BindingFacts.AssertBinds(view, "Value=\"{Binding NewProfileFrequencySliderPosition");
-        BindingFacts.AssertBinds(view, "Text=\"{Binding NewProfileFrequency}\"");
+        BindingFacts.AssertBinds(view, "Text=\"{Binding NewProfileFrequency, UpdateSourceTrigger=LostFocus}\"");
         Assert.DoesNotContain("Maximum=\"1000\"", BindingFacts.Source(view), StringComparison.Ordinal);
     }
     #endregion

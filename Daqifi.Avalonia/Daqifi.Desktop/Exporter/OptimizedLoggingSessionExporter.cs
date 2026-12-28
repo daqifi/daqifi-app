@@ -251,8 +251,7 @@ public class OptimizedLoggingSessionExporter
     }
 
     /// <summary>
-    /// A zone with one UTC offset for every row of the file: the one that the session stores, or, when that is not
-    /// known, the one <see cref="LocalZone"/> has at the session's first time.
+    /// A zone with one UTC offset for every row of the file (<see cref="LoggingSessionSampleSource.UtcOffsetAtStart"/>).
     /// </summary>
     /// <remarks>
     /// A stored time is the clock reading of the start of the stream plus the time since then, so it
@@ -263,9 +262,7 @@ public class OptimizedLoggingSessionExporter
     /// </remarks>
     private TimeZoneInfo ZoneAtStart(LoggingSessionSampleSource source)
     {
-        var known = source.RecordedUtcOffset()
-                    ?? (source.FirstTimestampTicks() is { } ticks ? LocalZone.GetUtcOffset(new DateTime(ticks)) : null);
-        if (known is not { } offset)
+        if (source.UtcOffsetAtStart(LocalZone) is not { } offset)
         {
             return LocalZone;
         }

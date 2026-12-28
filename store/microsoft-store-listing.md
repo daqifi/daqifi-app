@@ -11,7 +11,8 @@ were checked with a script against the Partner Center limits.
 | Partner Center ID | `c7e87986-3149-4714-a99f-4260a7bce8b7` |
 | Publisher | DAQiFi (company account, verified) |
 | Submitted | 2026-12-10, version 4.0.2 |
-| State | **In review.** Microsoft's review target is 3 business days. |
+| State | **Live** since 2026-12-11, about one day after the submission. |
+| Store ID | `XPDL19FRBJTCHB`: <https://apps.microsoft.com/detail/XPDL19FRBJTCHB> |
 | Tracking issue | #483 |
 
 ## Why the MSI/EXE route
@@ -39,6 +40,10 @@ prompt. That is the install that the 4.0.2 update tests used (`docs/RUNBOOK-upda
 
 ### Package validation did not finish before the submission
 
+**Result:** certification passed, and the app went live on 2026-12-11. The Add/Remove Programs
+concern below did not cause a rejection. The text below records what was known at the
+submission.
+
 Partner Center ran its package validation from 2026-12-10 21:36 (US Mountain time). It was still
 running 40 minutes later, when the app was submitted with "Submit anyway". At that time:
 
@@ -53,8 +58,8 @@ finding. The per-user install writes its visible Add/Remove Programs entry under
 Installer key). If certification rejects the app for this check, start there.
 
 This submission also answers the open question in `docs/distribution-strategy.md` §9.2: whether
-an Azure Artifact Signing certificate is accepted for the MSI/EXE route. The code-sign check (in
-validation and in certification) is the test. The installer chain is `DAQiFi, LLC` → Microsoft
+an Azure Artifact Signing certificate is accepted for the MSI/EXE route. The answer is yes: the
+MSIs passed the code-sign check in certification. The installer chain is `DAQiFi, LLC` → Microsoft
 ID Verified CS AOC CA 04 → Microsoft ID Verified Code Signing PCA 2021 → Microsoft Identity
 Verification Root CA 2020.
 

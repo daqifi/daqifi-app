@@ -83,19 +83,32 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private bool IsIdle => !IsBusy;
 
     /// <summary>
-    /// Refuses a start that did not ask <see cref="IsIdle"/>, and says why. The buttons are off
-    /// then, so this is for a caller of the command itself.
+    /// Refuses a start, and says why: while the pane is busy, and during a firmware update, which
+    /// restarts the device. The update does the same check of <see cref="IsBusy"/>, and both run on
+    /// the UI thread, so they never run together.
     /// </summary>
     private async Task<bool> RefuseWhileBusy()
     {
-        if (!IsBusy) return false;
+        if (!IsBusy && !IsFirmwareUpdateRunning) return false;
 
         await ReportImportOutcome(new SdCardOutcome(
             "SD Card In Use",
-            "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again.",
+            IsBusy
+                ? "The app is busy with the SD card. Wait until it finishes, or cancel it, and then try again."
+                : LockedByFirmwareUpdateMessage,
             IsFailure: false));
         return true;
     }
+
+    /// <summary>Why the SD card cannot be used during a firmware update.</summary>
+    internal const string LockedByFirmwareUpdateMessage =
+        "A firmware update is running, and it restarts the device. Wait until it finishes, and then try again.";
+
+    /// <summary>True from the "yes" to an UPDATE or FLASH WIFI until that run ends, also when it fails.</summary>
+    private static bool IsFirmwareUpdateRunning => ConnectionManager.Instance.IsFirmwareUpdateInProgress;
+
+    /// <summary>A listing that waited for the update runs now.</summary>
+    private void OnFirmwareUpdateInProgressChanged(object? sender, EventArgs e) => UiThread.RunOrPost(RefreshIfStale);
 
     /// <summary>How much of a log has arrived from the card (#1252); null when that is not known.</summary>
     [ObservableProperty]
@@ -127,9 +140,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     // app update waits on IsBusy (#503).
     private int _busyOperations;
 
+    /// <summary>Keeps the computer or the phone awake during an operation with the SD card. Settable for the tests.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     internal void BeginBusy()
     {
         _busyOperations++;
+        KeepAwake.Acquire();
         IsBusy = true;
     }
 
@@ -198,7 +215,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     internal void EndBusy()
     {
-        if (_busyOperations > 0) { _busyOperations--; }
+        if (_busyOperations > 0)
+        {
+            _busyOperations--;
+            KeepAwake.Release();
+        }
+
         if (_busyOperations > 0) { return; }
 
         IsBusy = false;
@@ -302,8 +324,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// The session that the last single-file import made, which the outcome's Open session action
-    /// opens (#1214). Null after a failure, an Import All summary or an export, and when the notice
-    /// is dismissed.
+    /// opens (#1214). After a failure, the part of the log that is saved (#1478). Null when there is
+    /// none, after an Import All summary or an export, and when the notice is dismissed.
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(CanOpenImportedSession))]
@@ -549,9 +571,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         DeviceFiles.CollectionChanged += OnDeviceFilesCollectionChanged;
 
         RefreshFilesCommand = new AsyncRelayCommand(
-            RefreshFilesAsync, () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
+            async () =>
+            {
+                if (!await RefuseWhileBusy()) { await RefreshFilesAsync(); }
+            },
+            () => CanAccessSdCard && !IsBusy && SelectedDevice is not { IsLoggingToSdCard: true });
 
         ConnectionManager.Instance.PropertyChanged += OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged += OnFirmwareUpdateInProgressChanged;
         try
         {
             UpdateConnectedDevices();
@@ -586,6 +613,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         _disposed = true;
 
         ConnectionManager.Instance.PropertyChanged -= OnConnectionManagerPropertyChanged;
+        ConnectionManager.Instance.FirmwareUpdateInProgressChanged -= OnFirmwareUpdateInProgressChanged;
         WatchSelectedDeviceConnectivity(null);
     }
 
@@ -789,6 +817,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // A question that the user cannot see must not stay open (#1286).
         if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
         RefreshIfStale();
+        // The user can have deleted a session since the last visit. An operation reads the marks at its end.
+        if (visible && HasFiles && !IsBusy) { MarkImportedTask = MarkImportedAsync(SelectedDevice); }
     }
 
     /// <summary>
@@ -829,11 +859,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// bus, and the device refuses a listing then anyway (<c>EnsureSdOperationsQuiesced</c>). The
     /// stop that ends the session marks the list stale again, so the refresh comes then. Not while
     /// another operation runs either — an import is a transfer on the same card; <see cref="EndBusy"/>
-    /// tries again when it ends.
+    /// tries again when it ends. The end of a firmware update does the same.
     /// </remarks>
     private void RefreshIfStale()
     {
-        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || _isSaveDialogOpen || !CanAccessSdCard)
+        if (_disposed || !_filesStale || !_isViewVisible || IsBusy || IsFirmwareUpdateRunning || _isSaveDialogOpen || !CanAccessSdCard)
         {
             return;
         }
@@ -980,6 +1010,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             ShowListing(device);
+            await MarkImportedAsync(device);
             return true;
         }
         catch (Exception ex)
@@ -1050,6 +1081,39 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
 
         SdCardState = SdCardState.Ok;
+    }
+
+    /// <summary>The database that has the imported sessions; a test replaces it. Null outside the app.</summary>
+    internal IDbContextFactory<LoggingContext>? Database { get; init; } =
+        App.ServiceProvider?.GetService<IDbContextFactory<LoggingContext>>();
+
+    /// <summary>The last read of the marks that a visit started. Exposed so a test can await it.</summary>
+    internal Task? MarkImportedTask { get; private set; }
+
+    /// <summary>
+    /// Marks the rows that the app has a complete imported session of (#1286). The database decides, so
+    /// the mark goes away with the session. When it cannot be read, no row has a mark: a user deletes a log with
+    /// a mark from the card, and IMPORT ALL leaves it out, so it must not be an old one.
+    /// </summary>
+    private async Task MarkImportedAsync(IStreamingDevice device)
+    {
+        if (Database is not { } database) return;
+
+        // The rows of this device. After the read, the list can hold the rows of another one.
+        var rows = DeviceFiles.ToList();
+        try
+        {
+            var imported = await Task.Run(
+                () => new ImportedSessionStore(database, _logger).CompleteImportsFrom(device.DeviceSerialNo));
+            // Not without a size: the log can have changed since the import.
+            rows.ForEach(row => row.IsImported =
+                row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
+        }
+        catch (Exception ex)
+        {
+            rows.ForEach(row => row.IsImported = false);
+            _logger.Warning(ex, "Could not read which SD card logs are already imported");
+        }
     }
 
     private static bool IsSameLog(SdCardFile a, SdCardFile b) =>
@@ -1185,8 +1249,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             if (result.SessionPersisted)
             {
-                AddImportedSession(result.Session);
+                AddImportedSession(result);
                 importedSession = result.Session;
+                await MarkImportedAsync(device);
             }
 
             outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
@@ -1206,7 +1271,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // sentence. Any other failure (a full disk, a bad file) keeps its dialog: the device
             // going away does not explain it.
             showDialog = device.IsConnected || !IsConnectionLoss(ex);
-            outcome = SdCardImportReport.DescribeImportFailure(file.DisplayName, failure);
+            var kept = KeptImport.AddToList(ex, UiThread, _logger);
+            importedSession = kept?.Session;
+            outcome = SdCardImportReport.DescribeImportFailure(file.DisplayName, failure, kept);
         }
         finally
         {
@@ -1230,8 +1297,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (device == null || !HasFiles) return;
         if (await RefuseWhileBusy()) return;
 
-        var filesToImport = DeviceFiles.ToList();
-        var outcome = new ImportAllOutcome { TotalCount = filesToImport.Count };
+        var listed = DeviceFiles.ToList();
         SdCardOutcome report;
 
         ClearImportOutcome();
@@ -1247,6 +1313,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         try
         {
             var ct = BeginCancellableBusy();
+
+            // Read again, so that a log whose session the user deleted is not left out (#1286).
+            await MarkImportedAsync(device);
+            var filesToImport = listed.Where(file => !file.IsImported).ToList();
+            var outcome = new ImportAllOutcome
+            {
+                TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count - filesToImport.Count,
+            };
 
             var importer = ResolveImporter();
 
@@ -1295,7 +1369,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                         continue;
                     }
 
-                    AddImportedSession(result.Session);
+                    AddImportedSession(result);
 
                     // Imported, and still with something to say — readings that were NaN and had
                     // to be left out (#412). Not a skip (the file did import), so it gets its own
@@ -1321,6 +1395,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 catch (Exception ex)
                 {
                     var failure = HandleImportFailure(ex, file.RelativePath, device);
+                    if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+                    {
+                        outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+                    }
 
                     // The SD subsystem is unusable, not just this one file — every remaining file
                     // would fail the same multi-second way, so stop rather than grinding through them.
@@ -1338,6 +1416,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
             }
 
+            await MarkImportedAsync(device);
             report = SdCardImportReport.DescribeImportAll(outcome);
         }
         catch (Exception ex)
@@ -1531,6 +1610,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Snapshot the device up front (see ImportFile).
         var device = SelectedDevice;
         if (file == null || device == null || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
 
@@ -1548,7 +1628,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // The answer arrives one turn of the UI thread after the click, so check the row once more.
         // Another device means other rows, so this covers a device change too.
-        if (!confirmed || IsBusy || !DeviceFiles.Contains(file)) return;
+        if (!confirmed || !DeviceFiles.Contains(file) || await RefuseWhileBusy()) return;
 
         SdCardOutcome? outcome;
 
@@ -1668,6 +1748,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (ReferenceEquals(SelectedDevice, device) && CanAccessSdCard)
         {
             ShowListing(device);
+            await MarkImportedAsync(device);
         }
 
         return IsListed(device, file);
@@ -1748,9 +1829,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     }
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.AddImportedSession
-    private void AddImportedSession(LoggingSession session) =>
+    private void AddImportedSession(SdCardImportResult result) =>
         // Waits: the report that follows offers the user this session, so the list must have it.
-        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(session));
+        UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(result.Session, result.ReplacedSessions));
 
     // @port: Daqifi.Desktop.ViewModels.DeviceLogsViewModel.HandleImportFailure
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)

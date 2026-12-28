@@ -39,6 +39,12 @@ public partial class LoggedDataPanePrototype : UserControl
     /// <c>max-height:300</c> ContainerQuery in the AXAML, which hides the overview.</summary>
     internal const double PlotAreaShortHeight = 300;
 
+    /// <summary>With the signal lab open, a lower pane shows no list of sessions.</summary>
+    private const double ShortPaneHeight = 560;
+
+    /// <summary>The search box and two sessions.</summary>
+    private const double ListHeightBesideLab = 164;
+
     /// <summary>The height of one VISIBLE RANGE statistics row. Matches the row Grid's
     /// <c>Height="18"</c> in the AXAML, of which each StatsScroll MaxHeight is a multiple (#1148).</summary>
     internal const double StatsRowHeight = 18;
@@ -120,9 +126,22 @@ public partial class LoggedDataPanePrototype : UserControl
         // #806: with no session open, the plot area holds one line of text and the list gets the
         // rest of the height. With a session open, the plot gets 3/4 again (#771). Set once here
         // too: the panel starts visible, so a pane that opens with no session sees no change.
-        void FitPlotRow() =>
+        // The signal lab below the plot needs room. The list then has two rows, and in a short window none.
+        void FitPlotRow()
+        {
+            var isLabOpen = RecordedLab.IsVisible;
+            var hidesList = isLabOpen && AppLogsContent.Bounds.Height < ShortPaneHeight;
             AppLogsContent.RowDefinitions[0].Height = PlotRowHeight(sessionOpen: !NoSessionOpenState.IsVisible);
+            AppLogsContent.RowDefinitions[2].MinHeight = hidesList ? 0 : 110;
+            AppLogsContent.RowDefinitions[2].Height =
+                hidesList ? new GridLength(0) : isLabOpen ? new GridLength(ListHeightBesideLab) : new GridLength(1, GridUnitType.Star);
+            SessionListArea.IsVisible = !hidesList;
+            PlotArea.Classes.Set("besideLab", hidesList);
+        }
+
         FitPlotRow();
+        RecordedLab.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) { FitPlotRow(); } };
+        AppLogsContent.SizeChanged += (_, e) => { if (RecordedLab.IsVisible && e.HeightChanged) { FitPlotRow(); } };
         NoSessionOpenState.PropertyChanged += (_, e) =>
         {
             if (e.Property == IsVisibleProperty)

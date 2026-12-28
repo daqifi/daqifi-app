@@ -65,6 +65,10 @@ public partial class MainWindow : Window
                 if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime lifetime)
                 {
                     lifetime.ShutdownRequested -= OnShutdownRequested;
+
+                    // The app ends with its last window, and the console is a window of its own, so
+                    // it would keep the app running with no main window.
+                    foreach (var console in lifetime.Windows.OfType<DebugWindow>().ToList()) { console.Close(); }
                 }
 
                 if (DataContext is DaqifiViewModel viewModel)

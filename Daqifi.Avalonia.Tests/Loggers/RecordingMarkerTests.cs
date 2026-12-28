@@ -46,6 +46,28 @@ public sealed class RecordingMarkerTests : IDisposable
         Assert.Empty(Markers(next));
     }
 
+    /// <summary>The count comes from the store that the recording is in.</summary>
+    [Fact]
+    public void A_compact_recording_that_a_crash_cut_is_reported_with_its_samples()
+    {
+        var app = Start(NewFolder());
+        app.Record(samples: 0);
+        using (var context = app.Contexts.CreateDbContext())
+        {
+            context.Database.OpenConnection();
+            using var transaction = context.Database.BeginTransaction();
+            SampleStorage.Insert(context, [.. Enumerable.Range(0, 3).Select(i => new DataSample
+            {
+                LoggingSessionID = context.Sessions.Single().ID, Value = i, TimestampTicks = DateTime.UtcNow.Ticks + i, DeviceName = "Nq1",
+                ChannelName = "AI0", DeviceSerialNo = Serial, Color = "#FF0000", Type = ChannelType.Analog,
+            })], newInChunks: true);
+            transaction.Commit();
+            Assert.Equal(SampleChunkStore.MarkerChannel, Assert.Single(context.Samples).ChannelName);
+        }
+
+        Assert.Contains($"{3:N0} samples are saved", Assert.Single(Report(Crash(app))), StringComparison.Ordinal);
+    }
+
     /// <summary>A stop that the user made is not a cut, also when the app closed before the count was saved.</summary>
     [Fact]
     public async Task A_recording_that_was_stopped_is_not_reported()

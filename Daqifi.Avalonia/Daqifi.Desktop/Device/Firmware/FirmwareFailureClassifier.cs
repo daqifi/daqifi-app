@@ -146,7 +146,7 @@ public static class FirmwareFailureClassifier
     /// <see cref="FirmwareUpdateException.RecoveryGuidance"/>. Core owns that guidance: since Core
     /// 1.10.0 it says what the failed flash left on the board (<see cref="Pic32FlashCondition"/>: not
     /// changed, a clean bootloader that is safe to re-flash, or possibly half-flashed), so the app
-    /// must not write its own.
+    /// must not write its own. It can add with <paramref name="nextStep"/> where its window does that.
     /// </description></item>
     /// </list>
     /// <para>
@@ -157,8 +157,9 @@ public static class FirmwareFailureClassifier
     /// </summary>
     /// <param name="exception">The exception Core threw. Never null.</param>
     /// <param name="logger">Where the failure is logged.</param>
+    /// <param name="nextStep">A sentence after Core's guidance when the firmware is not installed, or null.</param>
     /// <returns>Whether the firmware is installed, and the text to show the user.</returns>
-    public static FirmwareFailureReport Report(FirmwareUpdateException exception, IAppLogger logger)
+    public static FirmwareFailureReport Report(FirmwareUpdateException exception, IAppLogger logger, string? nextStep = null)
     {
         ArgumentNullException.ThrowIfNull(exception);
         ArgumentNullException.ThrowIfNull(logger);
@@ -196,6 +197,11 @@ public static class FirmwareFailureClassifier
         {
             guidance = exception.RecoveryGuidance;
             logger.Warning($"Firmware recovery guidance: {guidance}");
+        }
+
+        if (nextStep != null)
+        {
+            guidance += Environment.NewLine + Environment.NewLine + nextStep;
         }
 
         // The step and the state are names of Core, for support, so they come last (#1439).

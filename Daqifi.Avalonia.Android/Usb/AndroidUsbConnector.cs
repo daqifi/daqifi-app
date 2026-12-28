@@ -29,7 +29,8 @@ public sealed class AndroidUsbConnector : IMobileUsbConnector
     public bool IsDeviceAttached =>
         _usbManager is not null && UsbDeviceConnector.FindDaqifiDevice(_usbManager) is not null;
 
-    public async Task<UsbConnectResult> ConnectAsync()
+    public async Task<UsbConnectResult> ConnectAsync(
+        Func<TakeOverQuestion, CancellationToken, Task<bool>> askToTakeOver)
     {
         if (_usbManager is null)
         {
@@ -44,7 +45,7 @@ public sealed class AndroidUsbConnector : IMobileUsbConnector
         }
 
         return await UsbDeviceConnector
-            .BuildConnectedDeviceAsync(_context, _usbManager, device)
+            .BuildConnectedDeviceAsync(_context, _usbManager, device, askToTakeOver)
             .ConfigureAwait(false);
     }
 }

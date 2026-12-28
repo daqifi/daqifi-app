@@ -35,6 +35,11 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
 
     private readonly SerialTestUi _ui = new();
 
+    /// <summary>Runs on the thread of a load, after it read the database and before the list shows it.</summary>
+    private volatile Action? _afterRead;
+
+    private volatile int _listsShown;
+
     private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
 
     public MobileDeleteAfterRefreshTests()
@@ -86,6 +91,42 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
         Assert.Empty(StoredIds());
         Assert.Empty(await ListedIdsAsync(appLogs));
         Assert.Equal("Deleted 2 sessions.", await _ui.Get(() => appLogs.StatusMessage));
+    }
+
+    /// <summary>
+    /// The refresh is still reading when the user accepts the confirm, which covers the "Loading"
+    /// message. Its list is from before the delete, and it came after the delete, so the deleted row
+    /// showed again.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delete_AcceptedWhileARefreshStillReads_LeavesTheListMatchingTheDatabase(bool deleteAll)
+    {
+        Store(1, "Session_1", Start, samples: 10);
+        Store(2, "Session_2", Start.AddMinutes(1), samples: 10);
+        var appLogs = await OpenAsync();
+        var target = await _ui.Get(() => appLogs.Sessions.Single(s => s.ID == 1));
+        var delete = await _ui.Get(() => deleteAll
+            ? appLogs.DeleteAllCommand.ExecuteAsync(null)
+            : appLogs.DeleteSessionCommand.ExecuteAsync(target));
+        await WaitUntilAsync(() => appLogs.ConfirmOverlay.IsOpen, "the confirm never opened");
+
+        using var release = new ManualResetEventSlim();
+        var hasRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _afterRead = () => { hasRead.TrySetResult(); release.Wait(Timeout); };
+        var listsBefore = _listsShown;
+        await _ui.Run(appLogs.RefreshSessions);
+        await hasRead.Task.WaitAsync(Timeout);
+        await _ui.Run(() => appLogs.ConfirmOverlay.AffirmativeCommand.Execute(null));
+        await Task.WhenAny(delete, Task.Delay(TimeSpan.FromSeconds(1)));
+        release.Set();
+        await delete.WaitAsync(Timeout);
+        await WaitUntilAsync(() => _listsShown > listsBefore, "the refresh never ended");
+        await WaitUntilIdleAsync(appLogs);
+
+        Assert.Equal(deleteAll ? [] : [2], StoredIds());
+        Assert.Equal(StoredIds(), await ListedIdsAsync(appLogs));
     }
 
     /// <summary>
@@ -342,7 +383,7 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     /// <summary>The real APP LOGS view model over the test's SQLite file, with its first load finished.</summary>
     private async Task<LoggedSessionsMobileViewModel> OpenAsync(SessionStoreGate? gate = null)
     {
-        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, _ui.Run, sessionStore: gate));
+        var appLogs = await _ui.Get(() => new LoggedSessionsMobileViewModel(ReadStored, ShowOnUiAsync, sessionStore: gate));
         typeof(LoggedSessionsMobileViewModel)
             .GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!
             .SetValue(appLogs, new SessionDataRepository(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger()));
@@ -364,7 +405,15 @@ public sealed class MobileDeleteAfterRefreshTests : IDisposable
     private IReadOnlyList<LoggingSession> ReadStored()
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return context.Sessions.AsNoTracking().OrderBy(s => s.ID).ToList();
+        var stored = context.Sessions.AsNoTracking().OrderBy(s => s.ID).ToList();
+        _afterRead?.Invoke();
+        return stored;
+    }
+
+    private async Task ShowOnUiAsync(Action show)
+    {
+        await _ui.Run(show);
+        Interlocked.Increment(ref _listsShown);
     }
 
     private List<int> StoredIds()

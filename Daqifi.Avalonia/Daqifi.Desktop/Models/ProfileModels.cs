@@ -169,12 +169,14 @@ public partial class ProfileDevice : ObservableObject
 
     /// <summary>
     /// The FREQ box in the profile editor (issue #798): <see cref="SamplingFrequency"/>, held to
-    /// 1 Hz .. <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds.
+    /// <see cref="MaxSamplingFrequency"/>, so it takes any exact rate the slider range holds. A number
+    /// below 1 Hz is refused.
     /// </summary>
     /// <remarks>
     /// The box does not raise the ceiling; a matched connected board does, see
-    /// <see cref="MaxSamplingFrequency"/>. A held value is announced, so the box shows the rate
-    /// the profile keeps, not the number that was typed.
+    /// <see cref="MaxSamplingFrequency"/>. When the user leaves the box, it shows the rate
+    /// the profile keeps, not the number that was typed
+    /// (<see cref="Daqifi.Avalonia.Views.KeptNumber"/>).
     /// </remarks>
     // Downstream-only: no upstream counterpart.
     public int SamplingFrequencyInput
@@ -182,7 +184,7 @@ public partial class ProfileDevice : ObservableObject
         get => SamplingFrequency;
         set
         {
-            var held = Math.Clamp(value, 1, MaxSamplingFrequency);
+            var held = value < 1 ? SamplingFrequency : Math.Min(value, MaxSamplingFrequency);
             if (held == SamplingFrequency)
             {
                 OnPropertyChanged();

@@ -6,8 +6,10 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
+using Avalonia.Data;
 using Daqifi.Avalonia.Views;
 using Daqifi.Desktop.ViewModels;
+using System.ComponentModel;
 
 namespace Daqifi.Desktop.View.Prototype;
 
@@ -35,6 +37,7 @@ public partial class ChannelsPanePrototype : UserControl
                 ?? TopLevel.GetTopLevel(this)?.DataContext as IChannelSelectionHost;
             DataContext = new ChannelsPaneViewModel(host);
         }
+        if (DataContext is ChannelsPaneViewModel pane) { pane.PropertyChanged += OnPanePropertyChanged; }
         base.OnAttachedToVisualTree(e);
     }
 
@@ -42,11 +45,36 @@ public partial class ChannelsPanePrototype : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnDetachedFromVisualTree(e);
+        if (DataContext is ChannelsPaneViewModel pane)
+        {
+            WritePendingDutyCycle();
+            pane.PropertyChanged -= OnPanePropertyChanged;
+        }
         if (DataContext is IDisposable disposable)
         {
             disposable.Dispose();
             DataContext = null;
         }
+    }
+
+    private void OnPanePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // CloseSettings clears the drawer's channel just after this notification.
+        if (e.PropertyName == nameof(ChannelsPaneViewModel.IsSettingsOpen)
+            && sender is ChannelsPaneViewModel { IsSettingsOpen: false })
+        {
+            WritePendingDutyCycle();
+        }
+    }
+
+    /// <summary>
+    /// Writes the duty cycle that the slider has not written yet. It waits 500 ms after the last
+    /// change, and a drawer that closed or a tab that changed in that time dropped it with no message.
+    /// </summary>
+    private void WritePendingDutyCycle()
+    {
+        if (DataContext is not ChannelsPaneViewModel { SelectedDevice.IsConnected: true }) return;
+        BindingOperations.GetBindingExpressionBase(PwmDutyCycleSlider, RangeBase.ValueProperty)?.UpdateSource();
     }
 }
 

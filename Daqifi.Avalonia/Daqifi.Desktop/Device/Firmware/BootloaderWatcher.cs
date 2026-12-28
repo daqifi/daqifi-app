@@ -4,6 +4,7 @@
 // the correspondence map.
 
 using System.Collections.ObjectModel;
+using System.Numerics;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 
@@ -27,6 +28,9 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
 
     // Source of truth, keyed by device path. Mirrored into Bootloaders for the UI.
     private readonly Dictionary<string, IBootloaderHoldService> _holds = new(StringComparer.Ordinal);
+
+    // The passes that saw each device that could not be opened yet. Under _gate, as _holds.
+    private readonly Dictionary<string, int> _passesWithoutHold = new(StringComparer.Ordinal);
 
     private bool _started;
     private bool _disposed;
@@ -111,6 +115,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
 
         _started = true;
         _discovery.BootloaderDiscovered += OnBootloaderDiscovered;
+        _discovery.BootloaderLost += OnBootloaderLost;
         _discovery.Start();
         _logger.Information("Bootloader watcher started; holding every detected HID bootloader app-wide.");
     }
@@ -342,6 +347,8 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
         // pass but never held). Harmless upstream/in production, where Start() always runs first.
         if (_started && !_disposed && _outstandingFlashes == 0 && !_grabSuppressed)
         {
+            // Nothing reported a device that was unplugged during the pause.
+            _passesWithoutHold.Clear();
             _discovery.Start();
         }
     }
@@ -357,6 +364,23 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
             "handling a discovered bootloader");
     }
 
+    private void OnBootloaderLost(object? sender, string devicePath) =>
+        RunDetached(HandleLostAsync(devicePath), "handling a lost bootloader");
+
+    /// <summary>A device that comes back at the same path is a new attempt, so it is opened at once.</summary>
+    private async Task HandleLostAsync(string devicePath)
+    {
+        await _gate.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            _passesWithoutHold.Remove(devicePath);
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
     // @port: Daqifi.Desktop.Device.Firmware.BootloaderWatcher.HandleDiscoveredAsync
     private async Task HandleDiscoveredAsync(string devicePath, string? deviceName, string? locationKey)
     {
@@ -369,19 +393,30 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
                 return;
             }
 
+            // Another program can keep the device for a long time, and each refused open is a warning in
+            // the log. So the pause between two attempts grows, up to 30 passes (about a minute).
+            var pass = _passesWithoutHold.GetValueOrDefault(devicePath) + 1;
+            _passesWithoutHold[devicePath] = pass;
+            if (pass < 30 ? !BitOperations.IsPow2(pass) : pass % 30 != 0)
+            {
+                return;
+            }
+
             created = _holdFactory(devicePath, deviceName);
             created.HoldDropped += OnHoldDropped;
             await created.BeginHoldAsync().ConfigureAwait(false);
 
             if (!created.IsHolding)
             {
-                // Could not open it (already gone, or transitioned to application mode). Don't list it.
+                // Could not open it (already gone, in application mode, or open in another program).
+                // Don't list it. A later pass tries again while it is still a bootloader.
                 created.HoldDropped -= OnHoldDropped;
                 created.Dispose();
                 created = null;
                 return;
             }
 
+            _passesWithoutHold.Remove(devicePath);
             _holds[devicePath] = created;
             created = null; // ownership transferred to _holds BEFORE the UI marshal, so a marshal failure
                             // can never make the finally dispose a now-tracked hold (stale-entry bug).
@@ -520,6 +555,7 @@ public sealed class BootloaderWatcher : IBootloaderWatcher, IDisposable
 
         _disposed = true;
         _discovery.BootloaderDiscovered -= OnBootloaderDiscovered;
+        _discovery.BootloaderLost -= OnBootloaderLost;
         _discovery.Stop();
         (_discovery as IDisposable)?.Dispose();
 

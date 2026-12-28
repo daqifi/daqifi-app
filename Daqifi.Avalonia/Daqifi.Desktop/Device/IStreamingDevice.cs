@@ -49,6 +49,14 @@ public interface IStreamingDevice : IDevice
     bool IsConnected { get; }
     // @port: Daqifi.Desktop.Device.IStreamingDevice.IsLoggingToSdCard
     bool IsLoggingToSdCard { get; }
+
+    /// <summary>
+    /// Whether the device gets the start of its SD card log a second time, because it refused the first
+    /// one right after standby (#1641). The start runs on another thread, and this raises no event.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsRetryingSdCardLog => false;
+
     // @port: Daqifi.Desktop.Device.IStreamingDevice.SdCardFiles
     IReadOnlyList<SdCardFile> SdCardFiles { get; }
 
@@ -71,6 +79,14 @@ public interface IStreamingDevice : IDevice
     /// device does not say if a write to the file failed. False when that is not known. Never throws. Downstream addition (#1318).
     /// </summary>
     Task<bool> ConfirmSdCardLoggingStoppedAsync(CancellationToken cancellationToken) => Task.FromResult(false);
+
+    /// <summary>
+    /// After <see cref="ConfirmSdCardLoggingStoppedAsync"/>: asks the device if the log is, or can be,
+    /// shorter than the recording. The device ends a log by itself (a full card, or a card that failed
+    /// or was taken out), and another program that connects ends it too. Null when nothing shows that,
+    /// or when the device does not say. Never throws. Downstream addition.
+    /// </summary>
+    Task<ShortSdLog?> FindShortSdLogAsync(CancellationToken cancellationToken) => Task.FromResult<ShortSdLog?>(null);
 
     // @port: Daqifi.Desktop.Device.IStreamingDevice.RefreshSdCardFiles
     void RefreshSdCardFiles();

@@ -343,14 +343,14 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         _connectionManager.ConnectedDevices.Add(_device);
         LoggingSession session;
         var told = new List<AbstractChannel>();
-        AbstractChannel.ScaleResultsRejected += told.Add;
+        AbstractChannel.ScaleResultsRejected += Listen;
         try
         {
             session = await Record(() => Frames(5), prepareFirst: true);
         }
         finally
         {
-            AbstractChannel.ScaleResultsRejected -= told.Add;
+            AbstractChannel.ScaleResultsRejected -= Listen;
             _connectionManager.ConnectedDevices.Remove(_device);
         }
 
@@ -360,6 +360,12 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.All(csv.Rows, row => Assert.Equal(Ai1Reading, row[1]));
         Assert.Same(_ai1, Assert.Single(told));
         Assert.Contains("AI1: the app cannot use the scale expression", _ai1.RejectedScaleResultsNotification, StringComparison.Ordinal);
+
+        // The event is static, so it also tells of the channels of other tests that run at the same time.
+        void Listen(AbstractChannel channel)
+        {
+            if (channel == _ai0 || channel == _ai1) { told.Add(channel); }
+        }
     }
 
     /// <summary>

@@ -65,17 +65,19 @@
 		<!-- The phone's Open-source licenses page (#1004). ThirdPartyNoticesTests keeps it in step
 		     with the packages that the iOS and Android heads ship. -->
 		<EmbeddedResource Include="ThirdPartyNotices.txt" LogicalName="ThirdPartyNotices.txt" />
+		<!-- The viewer inside a recording that is exported as a web page (SharedPageWriter). -->
+		<EmbeddedResource Include="Daqifi.Desktop\Exporter\SharedPage\page.*" LogicalName="SharedPage.%(Filename)%(Extension)" />
 	</ItemGroup>
 
 	<ItemGroup>
 		<!-- Avalonia stack (replaces WPF + MahApps.Metro per the UI catalog decision log).
 		     Avalonia.Desktop (desktop windowing/startup) lives in the Desktop head, not here —
 		     this library is platform-neutral and shared with the Android/iOS heads. -->
-		<PackageReference Include="Avalonia" Version="12.2.1" />
-		<PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.1" />
+		<PackageReference Include="Avalonia" Version="12.2.2" />
+		<PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
 		<!-- WPF DataGrid ships in-box; Avalonia's lives in a separate package (DebugWindow) -->
 		<PackageReference Include="Avalonia.Controls.DataGrid" Version="12.1.2" />
-		<PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.1" />
+		<PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
 		<!-- OxyPlot.Avalonia replaces OxyPlot.Wpf; the PlotModel layer (OxyPlot.Core) ports verbatim.
 		     VENDORED as a ProjectReference: the NuGet 2.1.0 release targets Avalonia 0.10 and
 		     crashes at runtime under Avalonia 11 — see third_party/oxyplot-avalonia/VENDORED.md -->
@@ -87,7 +89,7 @@
 
 		<!-- Platform-neutral stack carried over from upstream Daqifi.Desktop + Daqifi.Desktop.Common -->
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-		<PackageReference Include="Daqifi.Core" Version="2.4.0" />
+		<PackageReference Include="Daqifi.Core" Version="2.5.1" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
