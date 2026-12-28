@@ -37,7 +37,7 @@
                   IsChecked="{Binding StartsOnAlarm, Mode=TwoWay}"
                   AutomationProperties.AutomationId="RecordAtAlarmCheck"
                   FontSize="{DynamicResource FontSizeSmall}" Margin="0,6,0,0"/>
-        <TextBlock Text="Start the stream without recording. The next alarm then starts a recording. With a length, each alarm after that makes one more."
+        <TextBlock Text="Start the stream without recording. The next alarm then starts a recording. With a length, each alarm after that makes one more. The first moment after the alarm, about 0.1 seconds, is not in the recording."
                    FontSize="{DynamicResource FontSizeFootnote}"
                    Foreground="{DynamicResource TextSecondary}"
                    TextWrapping="Wrap"/>
