@@ -41,10 +41,11 @@ internal static partial class HeadlessBench
             // Only this channel on the graph, so that the axis can have its unit.
             foreach (var other in pane.AnalogInputs.Where(tile => tile.IsActive && tile.Channel.Index != 1).ToList())
             {
+                // Each change starts the live graph again, and a start in progress refuses the next change.
+                PumpUntil(() => !shell.IsStartingRun && pane.ToggleChannelCommand.CanExecute(other), TimeSpan.FromSeconds(10));
                 pane.ToggleChannelCommand.Execute(other);
-                // Each change starts the live graph again.
                 PumpUntil(() => !other.IsActive, TimeSpan.FromSeconds(5));
-                PumpFor(TimeSpan.FromSeconds(1));
+                PumpFor(TimeSpan.FromSeconds(2));
             }
             pane.CloseSettingsCommand.Execute(null);
             shell.SelectedIndex = LiveGraphTabIndex;

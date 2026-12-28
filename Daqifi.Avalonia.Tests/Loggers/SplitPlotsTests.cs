@@ -3,6 +3,8 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Daqifi.Avalonia.Tests.Device;
 using OxyPlot;
 using OxyPlot.Axes;
 using Xunit;
@@ -101,6 +103,26 @@ public class SplitPlotsTests
         plotter.ZoomInYCommand.Execute(null);
         Draw();
         Assert.Equal([1.2 / 1.25, 4.8 / 1.25], axes.Select(axis => Math.Round(axis.ActualMaximum - axis.ActualMinimum, 9)));
+    }
+
+    /// <summary>The first guess of the split button.</summary>
+    [Theory]
+    [InlineData("V,V,V", "1,2,3")]
+    [InlineData("V,V,V,V,V,V", "1,2,3,4,4,4")]
+    [InlineData("V,°C,V,bar", "1,2,1,3")]
+    [InlineData("°C,°C", "1,2")]
+    public void The_button_spreads_the_channels(string units, string plots)
+    {
+        var channels = units.Split(',').Select((unit, i) =>
+        {
+            var channel = new FakeChannel($"AI{i}", "SN-1");
+            if (unit != "V") { channel.ScaleExpression = "x * 2"; channel.ScaledUnit = unit; channel.IsScalingActive = true; }
+            return channel;
+        }).ToList();
+
+        DaqifiViewModel.SpreadOverPlots(channels);
+
+        Assert.Equal(plots, string.Join(',', channels.Select(channel => channel.Plot)));
     }
 
     [Fact]

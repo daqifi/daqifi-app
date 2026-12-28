@@ -47,6 +47,11 @@ public partial class DaqifiViewModel
             return;
         }
 
+        SpreadOverPlots(channels);
+    }
+
+    internal static void SpreadOverPlots(IReadOnlyList<IChannel> channels)
+    {
         static string UnitOf(IChannel channel) => channel.AppliesScaling ? channel.ScaledUnit : RecordedChannel.VOLTS;
         var units = channels.Select(UnitOf).Distinct().ToList();
         for (var i = 0; i < channels.Count; i++)
