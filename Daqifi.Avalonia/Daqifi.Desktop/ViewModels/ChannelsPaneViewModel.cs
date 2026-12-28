@@ -9,6 +9,7 @@ using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Channel;
+using Daqifi.Sensors;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
@@ -340,7 +341,23 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         }
     }
 
-    partial void OnSelectedChannelChanged(IChannel? value) => RefreshPinMode();
+    partial void OnSelectedChannelChanged(IChannel? value)
+    {
+        SensorSetup = null;
+        RefreshPinMode();
+    }
+
+    /// <summary>The sensor setup of <see cref="SelectedChannel"/> while it is open, or null.</summary>
+    [ObservableProperty] private SensorSetupViewModel? _sensorSetup;
+
+    [RelayCommand]
+    private void OpenSensorSetup()
+    {
+        if (SelectedChannel is not { IsAnalog: true } channel) { return; }
+        var setup = new SensorSetupViewModel(channel);
+        setup.Closed += (_, _) => SensorSetup = null;
+        SensorSetup = setup;
+    }
 
     private void RefreshPinMode()
     {

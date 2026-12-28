@@ -47,13 +47,18 @@ internal sealed class CsvExportFile
     private static readonly Regex InputInName = new(
         @"^(?<input>[A-Za-z]+[0-9]+)$|^.+ \((?<input>[A-Za-z]+[0-9]+)\)$", RegexOptions.CultureInvariant);
 
+    /// <summary>The unit of scaled values: <c>Oven [AI3] (°C)</c>, <c>AI3 (°C)</c> or <c>Temp (AI3) (°C)</c>.</summary>
+    private static readonly Regex UserUnit = new(
+        @"^(?:.+ \[[A-Za-z]+[0-9]+\]|[A-Za-z]+[0-9]+|.+ \([A-Za-z]+[0-9]+\)) \((?<unit>[^()\[\]]{1,12})\)$", RegexOptions.CultureInvariant);
+
     /// <summary>One channel column of the file.</summary>
     /// <param name="Device">The device label in front of the header, or <c>null</c> for a file of one device.</param>
     /// <param name="Name">The channel name the samples carry.</param>
     /// <param name="Input">The input of the channel ("AI5"), or empty when the header does not say it.</param>
     /// <param name="Type">Digital for a <c>(0/1)</c> column, otherwise analog.</param>
     /// <param name="Unit">The unit in the header, or <c>null</c> when it states none (a scaled channel).</param>
-    internal sealed record Column(string? Device, string Name, string Input, ChannelType Type, string? Unit);
+    /// <param name="HasUserUnit">The user gave the unit, for the values of a scale expression.</param>
+    internal sealed record Column(string? Device, string Name, string Input, ChannelType Type, string? Unit, bool HasUserUnit = false);
 
     private CsvExportFile(char delimiter, bool relativeTime, IReadOnlyList<Column> columns)
     {
@@ -184,6 +189,14 @@ internal sealed class CsvExportFile
     {
         // Only the units the export writes: a name such as "Temp (AI3)" keeps its brackets.
         var unit = KnownUnits.FirstOrDefault(u => text.EndsWith($" ({u})", StringComparison.Ordinal));
+        // The unit that a user gave for scaled values comes after the input, which tells it from a part of the name.
+        var hasUserUnit = false;
+        if (unit is null && UserUnit.Match(text) is { Success: true } user)
+        {
+            unit = user.Groups["unit"].Value;
+            hasUserUnit = true;
+        }
+
         if (unit != null)
         {
             text = text[..^(unit.Length + 3)];
@@ -203,7 +216,7 @@ internal sealed class CsvExportFile
         }
 
         var type = unit == RecordedChannel.DIGITAL_UNIT ? ChannelType.Digital : ChannelType.Analog;
-        return new Column(device, text, input, type, unit);
+        return new Column(device, text, input, type, unit, hasUserUnit);
     }
 
     /// <summary>

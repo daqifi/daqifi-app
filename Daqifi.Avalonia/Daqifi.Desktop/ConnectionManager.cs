@@ -926,6 +926,7 @@ public partial class ConnectionManager : ObservableObject
     {
         channel.Name = settings.Name;
         channel.ScaleExpression = settings.ScaleExpression ?? string.Empty;
+        channel.ScaledUnit = settings.ScaledUnit ?? string.Empty;
         channel.IsScalingActive = settings.IsScalingActive;
         channel.ChannelColorBrush = settings.Color is not null && Color.TryParse(settings.Color, out var color)
             ? new ImmutableSolidColorBrush(color)
@@ -976,7 +977,8 @@ public partial class ConnectionManager : ObservableObject
         }
 
         var expression = string.IsNullOrEmpty(channel.ScaleExpression) ? null : channel.ScaleExpression;
-        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color);
+        return new ChannelUserSettings(channel.Name, expression, channel.IsScalingActive, color,
+            string.IsNullOrEmpty(channel.ScaledUnit) ? null : channel.ScaledUnit);
     }
 
     /// <summary>
@@ -987,7 +989,7 @@ public partial class ConnectionManager : ObservableObject
     {
         if (sender is not IChannel channel
             || e.PropertyName is not (nameof(IChannel.Name) or nameof(IChannel.ScaleExpression)
-                or nameof(IChannel.IsScalingActive) or nameof(IChannel.ChannelColorBrush)))
+                or nameof(IChannel.IsScalingActive) or nameof(IChannel.ScaledUnit) or nameof(IChannel.ChannelColorBrush)))
         {
             return;
         }

@@ -989,7 +989,7 @@ public class DaqifiSettings
 
     /// <summary>The entry of one input; <c>null</c> for the default settings, and for text that XML cannot hold.</summary>
     private static XElement? ChannelToXml(string serial, ChannelType type, int index, ChannelUserSettings? settings) =>
-        settings is not null && IsXmlText(settings.Name) && IsXmlText(settings.ScaleExpression) && IsXmlText(settings.Color)
+        settings is not null && IsXmlText(settings.Name) && IsXmlText(settings.ScaleExpression) && IsXmlText(settings.Color) && IsXmlText(settings.ScaledUnit)
             ? new XElement(ChannelElement,
                 new XAttribute(SerialAttribute, serial),
                 new XAttribute(TypeAttribute, type.ToString()),

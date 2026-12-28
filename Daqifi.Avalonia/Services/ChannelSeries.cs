@@ -78,6 +78,9 @@ public sealed class ChannelSeries
     /// (<c>DataSample.ScaledDecimals</c>). Set on the thread that appends.
     /// </summary>
     internal int ScaledDecimals { get; set; }
+    /// <summary>The unit of the last scaled sample, or null. A volatile write on the thread that appends.</summary>
+    internal string? ScaledUnit { get => Volatile.Read(ref _scaledUnit); set => Volatile.Write(ref _scaledUnit, value); }
+    private string? _scaledUnit;
     public double Latest { get; private set; }
     public bool HasData => _count > 0;
     /// <summary>Largest number of samples this series can hold — the size a

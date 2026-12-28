@@ -66,6 +66,8 @@ internal static partial class HeadlessBench
             RunSimulatedBoardRow),
         new("demo-board", "DEMO", "TRY THE DEMO shows live signals after one click, on the desktop and on the phone",
             RunDemoBoardRow),
+        new("sensor-setup", "SENSOR", "the sensor setup gives a channel its scale and its unit, on the desktop and on the phone",
+            RunSensorSetupRow),
         new("signal-lab", "LAB-LOAD", "the signal lab gets every sample and slows neither the recording nor the graph",
             RunSignalLabRow),
         new("signal-lab-look", "LAB-LOOK", "the signal lab in a large and in the smallest window, and the editor of a math channel",

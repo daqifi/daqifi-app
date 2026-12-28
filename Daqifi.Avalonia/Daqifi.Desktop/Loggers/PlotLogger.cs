@@ -53,7 +53,6 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     /// faster cadence costs nothing while the device is idle.
     /// </summary>
     private bool _hasNewData;
-    private bool _hasScaledAnalog;
 
     /// <summary>
     /// Samples <see cref="Log(DataSample)"/> has accepted and the render tick has not yet moved into
@@ -744,14 +743,6 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     /// </summary>
     private bool AppendSample(DataSample dataSample)
     {
-        // A preview can change scale on an existing series. Once transformed values have
-        // entered this plot, its history can span multiple units even after scaling is off.
-        if (!_hasScaledAnalog && dataSample.IsScaled && dataSample.Type == ChannelType.Analog)
-        {
-            _hasScaledAnalog = true;
-            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, unknownUnit: true);
-        }
-
         var key = (dataSample.DeviceSerialNo, dataSample.ChannelName);
         var seriesChanged = false;
 
@@ -772,7 +763,15 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             seriesChanged = true;
         }
 
-        LoggedChannels[key].IsScaled |= dataSample.IsScaled;
+        // A preview can change scale on an existing series. Its history can then have more than one unit, even after
+        // the scaling is off, so the line has no unit until the plot is cleared.
+        if (dataSample.Type == ChannelType.Analog
+            && LoggedChannels[key].TakeUnit(dataSample.IsScaled ? dataSample.ScaledUnit : RecordedChannel.VOLTS))
+        {
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false,
+                LoggedChannels.Values.Where(line => !line.IsDigital).Select(line => line.Unit));
+        }
+
         FirstTime ??= new DateTime(dataSample.TimestampTicks);
 
         // Ticks is 100 nanoseconds
@@ -1111,8 +1110,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             Volatile.Write(ref _pendingOverflowed, 0);
             LoggedChannels.Clear();
             _buffers.Clear();
-            _hasScaledAnalog = false;
-            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, []);
             _sweepEchoes.Clear();
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
@@ -1250,7 +1248,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
                 .. LoggedChannels.Values
                     .Where(line => line.IsVisible && line.ItemsSource is List<DataPoint> { Count: > 0 })
                     .Select(line => new CursorSource(line.Title, CursorSource.BrushOf(line.Color),
-                        line.IsDigital || line.IsScaled ? string.Empty : "V", (List<DataPoint>)line.ItemsSource)),
+                        line.IsDigital ? string.Empty : line.Unit ?? string.Empty, (List<DataPoint>)line.ItemsSource)),
             ];
         }
     }
