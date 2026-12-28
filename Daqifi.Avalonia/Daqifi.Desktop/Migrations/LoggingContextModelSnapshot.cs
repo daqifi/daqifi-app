@@ -70,6 +70,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("GapCount")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("Marks")
+                    .HasColumnType("TEXT");
+
                 b.Property<double?>("MissingSeconds")
                     .HasColumnType("REAL");
 
