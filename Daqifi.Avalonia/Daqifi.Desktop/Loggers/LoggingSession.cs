@@ -154,6 +154,9 @@ public class LoggingSession : ObservableObject
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool HasUnsavedMarks { get; internal set; }
 
+    /// <summary>For <see cref="SessionMarks.Save"/>. Null before the first one. Downstream addition.</summary>
+    internal SavedMarks? SavedMarks { get; set; }
+
     /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
     public double? MissingSeconds
     {

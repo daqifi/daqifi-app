@@ -31,7 +31,12 @@ public partial class DatabaseLogger
     private async Task SaveMarksAsync(LoggingSession session, IReadOnlyList<SessionMark> marks)
     {
         await SessionMarks.Save(_loggingContext, session, marks);
-        if (CurrentSession == session) { Marks.IsUnsaved = session.HasUnsavedMarks; }
+        var hasMore = SessionMarks.TakeStored(session);
+        if (CurrentSession != session) { return; }
+        Marks.IsUnsaved = session.HasUnsavedMarks;
+        if (!hasMore) { return; }
+        LoadMarks();
+        PlotModel.InvalidatePlot(false);
     }
 
     private void DrawMarks()

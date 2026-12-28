@@ -10,6 +10,11 @@ namespace Daqifi.Desktop.Logger;
 /// <param name="Name">What happened. Can be empty.</param>
 public sealed record SessionMark(long Ticks, string Name);
 
+/// <summary>What the last write that worked knew and left. Both are the JSON of <see cref="SessionMarks"/>.</summary>
+/// <param name="Known">The marks that this copy of the session started from. Its later changes are changes of these.</param>
+/// <param name="Stored">The marks in the database: those, plus what another window or another copy did.</param>
+internal sealed record SavedMarks(string? Known, string? Stored);
+
 /// <summary>Reads and writes <see cref="LoggingSession.Marks"/>.</summary>
 /// <remarks>Not to be confused with <see cref="RecordingMarker"/>, the file that says that a recording is running.</remarks>
 public static class SessionMarks
@@ -57,16 +62,47 @@ public static class SessionMarks
     /// <summary>
     /// Gives <paramref name="session"/> its marks now, and writes them to the database after that. The writes keep
     /// their order. Call it on the UI thread. False when the database does not have them: the session keeps them, and
-    /// <see cref="LoggingSession.HasUnsavedMarks"/> says so until a later write brings them all.
+    /// <see cref="LoggingSession.HasUnsavedMarks"/> says so until a later write brings them all. What another copy of
+    /// the session wrote stays in the database, see <see cref="Merge"/> and <see cref="TakeStored"/>.
     /// </summary>
     public static Task<bool> Save(IDbContextFactory<LoggingContext> contexts, LoggingSession session, IEnumerable<SessionMark> marks)
     {
         var json = Write(marks);
         lock (Gate)
         {
+            session.SavedMarks ??= new SavedMarks(session.Marks, session.Marks);
             session.Marks = json;
             return LastSave = LastSave.ContinueWith(_ => SaveRow(contexts, session, json), TaskScheduler.Default);
         }
+    }
+
+    /// <summary>
+    /// After a write: gives <paramref name="session"/> also the marks of another copy. False when there are none, or
+    /// when this copy changed again. Call it on the UI thread, and show the marks after it.
+    /// </summary>
+    internal static bool TakeStored(LoggingSession session)
+    {
+        lock (Gate)
+        {
+            // A write that waits has changes of the marks that are known now.
+            if (IsSaving) { return false; }
+            if (session.SavedMarks is not { } saved || session.Marks != saved.Known || saved.Stored == saved.Known) { return false; }
+            session.Marks = saved.Stored;
+            session.SavedMarks = new SavedMarks(saved.Stored, saved.Stored);
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// The marks of the database with the changes of one copy: what it added and deleted since it knew them. A new name
+    /// is both, so two new names for one mark give two marks. Nothing that a user typed gets lost.
+    /// </summary>
+    internal static string? Merge(string? known, string? mine, string? stored)
+    {
+        if (stored == known) { return mine; }
+        if (mine == known) { return stored; }
+        IReadOnlyList<SessionMark> before = Read(known), after = Read(mine);
+        return Write(Read(stored).Except(before.Except(after)).Union(after.Except(before)));
     }
 
     private static bool SaveRow(IDbContextFactory<LoggingContext> contexts, LoggingSession session, string? json)
@@ -88,9 +124,16 @@ public static class SessionMarks
             using var context = contexts.CreateDbContext();
             // Only into the row of this recording: its ID can go to a new one after a delete.
             var recording = session.RecordingId;
-            var rows = context.Sessions.Where(s => s.ID == session.ID && s.RecordingId == recording)
-                .ExecuteUpdate(set => set.SetProperty(s => s.Marks, json));
-            if (rows > 0) { return true; }
+            var row = context.Sessions.Where(s => s.ID == session.ID && s.RecordingId == recording);
+            // The row can change between the read and the write. Then the marks are merged again.
+            while (row.Select(s => new { s.Marks }).FirstOrDefault() is { Marks: var stored })
+            {
+                var merged = Merge(session.SavedMarks!.Known, json, stored);
+                if (row.Where(s => s.Marks == stored).ExecuteUpdate(set => set.SetProperty(s => s.Marks, merged)) == 0) { continue; }
+                lock (Gate) { session.SavedMarks = new SavedMarks(json, merged); }
+                return true;
+            }
+
             AppLogger.Instance.Warning($"The markers of session {session.ID} have no recording to go to");
         }
         catch (Exception ex)
