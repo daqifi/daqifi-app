@@ -74,6 +74,8 @@ internal static partial class HeadlessBench
             RunRecordingPlanRow),
         new("session-marks", "MARKS", "a marker of a recording shows on the live plot, and Logged Data names it and goes to it",
             RunSessionMarksRow),
+        new("compare-sessions", "COMPARE", "Logged Data shows another recording under the open one, and takes it away again",
+            RunCompareSessionsRow),
         new("signal-lab", "LAB-LOAD", "the signal lab gets every sample and slows neither the recording nor the graph",
             RunSignalLabRow),
         new("signal-lab-look", "LAB-LOOK", "the signal lab in a large and in the smallest window, and the editor of a math channel",
