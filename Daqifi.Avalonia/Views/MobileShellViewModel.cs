@@ -432,6 +432,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(RecordingOutcomeDetails))]
+    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
     private string _recordingOutcome = "";
 
     /// <summary>
@@ -440,6 +443,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowRecordingSuccess))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
+    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
+    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
     private bool _recordingSaved;
 
     /// <summary>

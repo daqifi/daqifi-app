@@ -923,7 +923,7 @@ public sealed class MobileShellRecordTests : IDisposable
     [InlineData("<Panel Classes=\"recordOutcomeHost\">")]
     [InlineData("<Panel Classes=\"compactOutcome\">")]
     [InlineData("Click=\"OnRecordingOutcomeTapped\"")]
-    [InlineData("IsEnabled=\"{Binding RecordingSaved}\"")]
+    [InlineData("IsEnabled=\"{Binding CanTapRecordingOutcome}\"")]
     public void The_record_controls_are_bound(string binding) =>
         BindingFacts.AssertBinds("Daqifi.Avalonia/Views/MobileShellView.axaml", binding);
 
@@ -1327,17 +1327,26 @@ public sealed class MobileShellRecordTests : IDisposable
         StartStream();
         if (duringStream) { _shell.ToggleRecordingCommand.Execute(null); }
 
-        var scaling = $"{channel.Name}: raw values, not scaled.";
-        if (lowAtStart)
-        {
-            Assert.StartsWith($"Only 300 MB of storage is free. The recording stops at 50 MB.\n{scaling}", _shell.RecordingOutcome, StringComparison.Ordinal);
-        }
+        if (lowAtStart) { AssertNotice(300); }
 
         _storage.RaiseLow(80 * Megabyte);
 
         Assert.True(_shell.IsRecording);
-        Assert.StartsWith($"Only 80 MB of storage is free. The recording stops at 50 MB.\n{scaling}", _shell.RecordingOutcome, StringComparison.Ordinal);
-        Assert.True(_shell.ShowRecordingWarning);
+        AssertNotice(80);
+
+        // The next result has no tap that shows an old text.
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Empty(_shell.RecordingOutcomeDetails);
+
+        void AssertNotice(int megabytes)
+        {
+            Assert.Equal($"{megabytes} MB free. Not scaled: {channel.Name}.", _shell.RecordingOutcome);
+            Assert.StartsWith(
+                $"Only {megabytes} MB of storage is free. The recording stops at 50 MB.\n\n{channel.Name}: raw values, not scaled.",
+                _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+            Assert.True(_shell.CanTapRecordingOutcome);
+            Assert.True(_shell.ShowRecordingWarning);
+        }
     }
 
     /// <summary>

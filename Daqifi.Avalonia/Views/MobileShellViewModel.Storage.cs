@@ -1,6 +1,7 @@
 using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.DiskSpace;
+using Daqifi.Desktop.Logger;
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 
 namespace Daqifi.Avalonia.Views;
@@ -18,8 +19,27 @@ public partial class MobileShellViewModel
     /// <summary>The monitor of the recording that runs now, or null.</summary>
     private IDiskSpaceMonitor? _storageMonitor;
 
-    /// <summary>The channels that the recording stores as raw values. The text stays with a notice of low storage.</summary>
-    private string? _refusedScaling;
+    /// <summary>The names of the channels that the recording stores as raw values, or an empty text.</summary>
+    private string _rawChannels = "";
+
+    /// <summary>The notice that a recording started with, or that came during it, and all it has to say.</summary>
+    private (string Summary, string Details) _recordingNotice = ("", "");
+
+    /// <summary>
+    /// The full text of the notice on screen, or an empty text for another result. A stream leaves two
+    /// lines for it, and one in landscape, so a tap on the notice shows this.
+    /// </summary>
+    public string RecordingOutcomeDetails =>
+        HasRecordingOutcome && RecordingOutcome == _recordingNotice.Summary ? _recordingNotice.Details : "";
+
+    /// <summary>Whether a tap on the text of the banner does something: it opens Logged Data or the full text.</summary>
+    public bool CanTapRecordingOutcome => RecordingSaved || RecordingOutcomeDetails.Length > 0;
+
+    /// <summary>What the tap does, for a screen reader.</summary>
+    public string RecordingOutcomeTapHelp =>
+        RecordingSaved ? "Tap to open Logged Data"
+        : RecordingOutcomeDetails.Length > 0 ? "Tap to read the full message"
+        : "Tap to close the message";
 
     /// <summary>
     /// Opens the recording, unless the storage is almost full. Returns why it did not start, or null.
@@ -48,9 +68,10 @@ public partial class MobileShellViewModel
             return failure;
         }
 
-        _refusedScaling = Daqifi.Desktop.Logger.LoggingManager.RefusedScalingNotice(channels);
+        _rawChannels = LoggingManager.RefusedScalingNames(channels);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
-        notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : _refusedScaling ?? "";
+        notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : LoggingManager.RefusedScalingNotice(channels) ?? "";
+        if (!isStorageLow) { _recordingNotice = (notice, notice); }
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -86,11 +107,18 @@ public partial class MobileShellViewModel
         _storageMonitor = null;
     }
 
-    /// <summary>Low storage, and the channels that are not scaled: one must not hide the other.</summary>
+    /// <summary>
+    /// Low storage, and the channels that are not scaled: one must not hide the other. With both, the
+    /// notice starts with a short form of each, which one line in landscape has room for.
+    /// </summary>
     private string LowStorageNotice(long megabytes)
     {
-        var storage = $"Only {megabytes} MB of storage is free. The recording stops at "
-            + $"{DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024)} MB.";
-        return _refusedScaling is null ? storage : $"{storage}\n{_refusedScaling}";
+        const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
+        var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
+        _recordingNotice = _rawChannels.Length == 0
+            ? (storage, storage)
+            : ($"{megabytes} MB free. Not scaled: {_rawChannels}.",
+                $"{storage}\n\n{LoggingManager.RefusedScalingText(_rawChannels)}");
+        return _recordingNotice.Summary;
     }
 }
