@@ -634,6 +634,9 @@ public partial class LoggingManager : ObservableObject
         {
             using (var context = _loggingContext.CreateDbContext())
             {
+                // An import that begins now waits, so it cannot take the same ID.
+                using var transaction = context.Database.BeginTransaction();
+
                 // Shared with SdCardSessionImporter — see SessionIdAllocator for why the ID has to
                 // clear all three related tables and not just Sessions.
                 var newId = DeletedRecordings.NextRecordingId(
@@ -685,6 +688,7 @@ public partial class LoggingManager : ObservableObject
                 }
 
                 context.SaveChanges();
+                transaction.Commit();
                 RecordingMarker.Hold(context.Database.GetDbConnection().DataSource, session.RecordingId.Value);
 
                 return new SessionRow(session, null, channels);

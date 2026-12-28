@@ -91,7 +91,7 @@
 
 		<!-- Platform-neutral stack carried over from upstream Daqifi.Desktop + Daqifi.Desktop.Common -->
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-		<PackageReference Include="Daqifi.Core" Version="2.5.1" />
+		<PackageReference Include="Daqifi.Core" Version="2.5.2" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />
@@ -101,7 +101,7 @@
 		</PackageReference>
 		<PackageReference Include="NCalcSync" Version="7.7.0" />
 		<PackageReference Include="NLog" Version="6.2.2" />
-		<PackageReference Include="Sentry" Version="7.1.0" />
+		<PackageReference Include="Sentry" Version="7.1.1" />
 		<!-- AppLogger reads this back via AssemblyMetadata at startup (see ResolveSentryDsn).
 		     Overridable per build: -p:SentryDsn= disables reporting entirely, and
 		     DAQIFI_SENTRY_DSN takes precedence at run time. -->

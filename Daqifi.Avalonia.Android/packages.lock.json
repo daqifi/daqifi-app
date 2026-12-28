@@ -96,8 +96,8 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "2.5.1",
-        "contentHash": "aKBOoWZjh+3rqOL88VzQGZj/YIgHOLL2nZi0PbkCI6uNkNLHqWYDWzO4wnoM9M7wgwLzueiZIHgUdXnu5hWaDw==",
+        "resolved": "2.5.2",
+        "contentHash": "//SaBudT1rKiZLLFUR++FiehjLWMcKfGJ+huiBk2OpX76FrdN8TFgeQRSjQO9WT5XE98yhK4VF8zD/fyGGUnBQ==",
         "dependencies": {
           "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
@@ -466,25 +466,25 @@
       },
       "Sentry": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "bI0DJ6Zr9Q1zjwPku5rTCQ/wiOCTKowqyOhlDCIsuVJSf1a0RbItjJsbH0fTvygJi2wC0KLLxGYqBRr+aA/9Qg==",
+        "resolved": "7.1.1",
+        "contentHash": "UKc4iypkkqxKZ4URnBZufsQJRKpH5WsjZO2jPT1LUzK/9RoWf78f+I1/S+khd4yj1VLKG7KnhPNXHjTJI/QkUA==",
         "dependencies": {
-          "Sentry.Android.AssemblyReader": "7.1.0",
-          "Sentry.Bindings.Android": "7.1.0"
+          "Sentry.Android.AssemblyReader": "7.1.1",
+          "Sentry.Bindings.Android": "7.1.1"
         }
       },
       "Sentry.Android.AssemblyReader": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "KpK+xTwPveo/Q+gdORBhTkT70BwSFxViXyBSBKbEd2K1avkvq8wj0U5O+6n0Tk5+B6lNAv5Y2VH4NTpDvn9zbg==",
+        "resolved": "7.1.1",
+        "contentHash": "Rwp7rwgRYEMx3LK066vyPcGJi6paBoRzYENRZkrJa87apbjHC6qs8MTSVDuuSyIj86fNEN1V2GGewhRkx/ydJg==",
         "dependencies": {
           "K4os.Compression.LZ4": "1.3.6"
         }
       },
       "Sentry.Bindings.Android": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "aSDz2r4p1UFprs+IV6JV4sfQb0XnZb6N/s12Yj5vP6hvLEYYvJnYgTaSjTNalkCuyHIzBAL0FWMLbaZrXwGG6g==",
+        "resolved": "7.1.1",
+        "contentHash": "JamjkKpB9L9WZUqYAWqhkHCuTEjwiHF812a6X72w81cnAqOCO75ZjwGjZHzZgp/O/zGsC5Sdyqt9sBKhdC/TNg==",
         "dependencies": {
           "Xamarin.AndroidX.Core": "1.17.0",
           "Xamarin.AndroidX.Lifecycle.Common.Java8": "2.9.2.1",
@@ -1291,7 +1291,7 @@
           "Avalonia.Fonts.Inter": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[2.5.1, )",
+          "Daqifi.Core": "[2.5.2, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[10.0.16, )",
@@ -1301,7 +1301,7 @@
           "OxyPlot.Avalonia": "[2.1.2, )",
           "OxyPlot.Core": "[2.2.1, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
-          "Sentry": "[7.1.0, )",
+          "Sentry": "[7.1.1, )",
           "System.IO.Ports": "[11.0.1, )",
           "Xaml.Behaviors.Interactions": "[12.2.0, )",
           "Xaml.Behaviors.Interactions.Custom": "[12.2.0, )",
