@@ -143,7 +143,8 @@ def comparable(packages: list[dict]) -> list[str]:
 def fingerprint(store: Store, packages: list[dict], version: str) -> str:
     """A short name for all of the draft that a release does not change: the listing, the properties,
     the availability, and the packages without their version."""
-    settings = [text.replace(version, "VERSION") for text in comparable(packages)]
+    # Only in the URL: a version in another setting is a setting that a person must look at.
+    settings = comparable([{**p, "packageUrl": p["packageUrl"].replace(version, "VERSION")} for p in packages])
     data = json.dumps([store.call("GET", "metadata"), settings], sort_keys=True)
     return hashlib.sha256(data.encode()).hexdigest()[:16]
 
