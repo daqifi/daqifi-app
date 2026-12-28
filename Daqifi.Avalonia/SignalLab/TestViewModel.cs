@@ -139,7 +139,7 @@ internal static class TestText
 public sealed partial class TestViewModel : ObservableObject
 {
     private readonly LimitSetStore _store;
-    private readonly Func<string, IRecording, RecordedTest, long, Task<string?>> _export;
+    private readonly Func<string, IRecording, RecordedTest, long, bool, Task<string?>> _export;
     private bool _isLoaded;
     private bool _isFilling;
     private LabSignal? _signal;
@@ -147,7 +147,7 @@ public sealed partial class TestViewModel : ObservableObject
     private (IRecording Recording, RecordedTest Result, long Origin)? _shown;
 
     /// <param name="export">Writes the report, for tests.</param>
-    public TestViewModel(LimitSetStore store, Func<string, IRecording, RecordedTest, long, Task<string?>>? export = null)
+    public TestViewModel(LimitSetStore store, Func<string, IRecording, RecordedTest, long, bool, Task<string?>>? export = null)
     {
         _store = store;
         _export = export ?? TestReportExport.RunAsync;
@@ -182,6 +182,12 @@ public sealed partial class TestViewModel : ObservableObject
     /// <summary>What went wrong, or an empty text.</summary>
     [ObservableProperty]
     private string _problem = string.Empty;
+
+    /// <summary>
+    /// The report names the device by its serial number. Off each time that the app starts, because a report is often sent to others.
+    /// </summary>
+    [ObservableProperty]
+    private bool _isSerialInReport;
 
     /// <summary>The app asks if it may delete the test.</summary>
     [ObservableProperty]
@@ -255,7 +261,7 @@ public sealed partial class TestViewModel : ObservableObject
     {
         if (_shown is not var (recording, result, origin)) { return; }
         Problem = string.Empty;
-        Problem = await _export(result.Test.Name, recording, result, origin) ?? string.Empty;
+        Problem = await _export(result.Test.Name, recording, result, origin, IsSerialInReport) ?? string.Empty;
     }
 
     /// <summary>The channel that a new limit is for.</summary>

@@ -141,7 +141,7 @@ and the numbers are of what you see. With cursors, they are of the part between 
 
 - **TEST** says if the whole recording passes your limits. Choose a channel, press **ADD LIMIT**, and write the lowest value,
   the highest value, or both. Then press **SAVE REPORT** for a PDF with the result, the limits and a plot of each channel. On
-  a phone, that opens the share menu.
+  a phone, that opens the share menu. The report has the serial number of the device only when you check **Serial number in report**.
 
 One sample past a limit is a **FAIL**. **INCOMPLETE** means that something could not be checked, for example a channel that is not in the
 recording. The app keeps your tests, and the next recording gets the one that you used last. Digital channels can't have a limit yet.

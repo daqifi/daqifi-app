@@ -10,14 +10,14 @@ namespace Daqifi.SignalLab;
 internal static class TestReportExport
 {
     /// <returns>What to tell the user, or null when the file is written or the user went back.</returns>
-    public static async Task<string?> RunAsync(string test, IRecording recording, RecordedTest result, long origin)
+    public static async Task<string?> RunAsync(string test, IRecording recording, RecordedTest result, long origin, bool withSerial)
     {
         try
         {
             return await LabExport.RunAsync("Save report as PDF", FileNameOf(test, result.Facts), LabFileKind.Pdf, () =>
             {
                 using var fonts = OpenFonts();
-                return TestReport.Create(recording, result, origin, DateTime.Now, fonts, RegionInfo.CurrentRegion.IsMetric);
+                return TestReport.Create(recording, result, origin, DateTime.Now, fonts, RegionInfo.CurrentRegion.IsMetric, withSerial);
             });
         }
         catch (OperationCanceledException)

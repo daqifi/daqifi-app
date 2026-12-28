@@ -47,6 +47,12 @@
             <Setter Property="MinHeight" Value="44"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
+        <Style Selector="labviews|TestView.touch CheckBox">
+            <Setter Property="MinHeight" Value="44"/>
+            <!-- In line with the box, which stays at the top. -->
+            <Setter Property="VerticalContentAlignment" Value="Top"/>
+            <Setter Property="Padding" Value="8,8,0,0"/>
+        </Style>
         <Style Selector="labviews|TestView.touch ComboBox">
             <Setter Property="MinHeight" Value="44"/>
         </Style>
@@ -99,6 +105,8 @@
                     <Button Theme="{StaticResource AccentPillButton}" Command="{Binding ExportCommand}" IsVisible="{Binding HasVerdict}" Content="Save report"
                             HorizontalAlignment="Left" AutomationProperties.AutomationId="SaveTestReport"
                             ToolTip.Tip="A PDF with the result, the limits and a plot of each channel"/>
+                    <CheckBox IsChecked="{Binding IsSerialInReport}" IsVisible="{Binding HasVerdict}" Content="Serial number in report" FontSize="{DynamicResource FontSizeSmall}"
+                              AutomationProperties.AutomationId="SerialInTestReport" ToolTip.Tip="Leave this off for a report that you send to others"/>
                     <TextBlock Classes="note" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                Foreground="{DynamicResource StatusAmber}" AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Spacing="4" IsVisible="{Binding HasTest}">

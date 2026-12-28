@@ -175,13 +175,46 @@ public sealed class RecordedTestTests : IDisposable
         var test = new LimitSet(Guid.NewGuid(), "Pump test with a name that is so long that it does not fit in one line of the page", limits);
         var result = RecordedTest.Run(recording, [(new SignalKey(Serial, "AI0"), "V")], test, default)!;
         using var fonts = Fonts();
-        var pdf = TestReport.Create(recording, result, T0, new DateTime(2026, 1, 2), fonts, isA4: true);
+        var pdf = TestReport.Create(recording, result, T0, new DateTime(2026, 1, 2), fonts, isA4: true, withSerial: true);
         if (Environment.GetEnvironmentVariable("DAQIFI_KEEP_REPORT") is { Length: > 0 } path) { File.WriteAllBytes(path, pdf); }
         var text = Encoding.Latin1.GetString(pdf);
         Assert.StartsWith("%PDF-", text);
         Assert.Contains("/Count 2", text);
         recording.IsGone = true;
-        Assert.Throws<RecordingGoneException>(() => TestReport.Create(recording, result, T0, DateTime.Now, fonts, isA4: true));
+        Assert.Throws<RecordingGoneException>(() => TestReport.Create(recording, result, T0, DateTime.Now, fonts, isA4: true, withSerial: true));
+    }
+
+    /// <summary>A report is often sent to others, so the serial number is in it only when the user wants that.</summary>
+    [Fact]
+    public void Report_NamesTheDevice_OnlyWhenAsked()
+    {
+        using var fonts = Fonts();
+        Assert.Equal(ReportOf("4711", withSerial: false), ReportOf("4712", withSerial: false));
+        Assert.NotEqual(ReportOf("4711", withSerial: true), ReportOf("4712", withSerial: true));
+
+        byte[] ReportOf(string serial, bool withSerial)
+        {
+            var recording = new ArrayRecording([1, 2, 3]);
+            var result = RecordedTest.Run(recording, [(new SignalKey(serial, "AI0"), "V")], new LimitSet(Guid.Empty, "Pump", [new ChannelLimit("AI0", serial, "V", 0, 5)]), default)!;
+            return TestReport.Create(recording, result, T0, new DateTime(2026, 1, 2), fonts, isA4: true, withSerial);
+        }
+    }
+
+    [Fact]
+    public async Task SavingAReport_LeavesTheSerialOut_UntilTheUserWantsIt()
+    {
+        var asked = new List<bool>();
+        var tests = new TestViewModel(new LimitSetStore(Path.Combine(_folder, "tests.json")), (_, _, _, _, withSerial) =>
+        {
+            asked.Add(withSerial);
+            return Task.FromResult<string?>(null);
+        });
+        var recording = new ArrayRecording([1, 2, 3]);
+        tests.Show(recording, RecordedTest.Run(recording, [(new SignalKey(Serial, "AI0"), "V")], new LimitSet(Guid.Empty, "Pump", [Limit("AI0", 0, 5)]), default)!, T0);
+        await tests.ExportCommand.ExecuteAsync(null);
+        tests.IsSerialInReport = true;
+        await tests.ExportCommand.ExecuteAsync(null);
+        Assert.Equal([false, true], asked);
     }
 
     private static ReportFonts Fonts()

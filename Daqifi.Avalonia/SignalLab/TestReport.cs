@@ -73,13 +73,14 @@ internal sealed class TestReport
 
     private float Width => _size.Width - 2 * Margin;
 
+    /// <param name="withSerial">Whether the report names the device by its serial number. A report is often sent to others.</param>
     /// <exception cref="RecordingGoneException">The recording is not there any more.</exception>
-    public static byte[] Create(IRecording recording, RecordedTest result, long origin, DateTime now, ReportFonts fonts, bool isA4)
+    public static byte[] Create(IRecording recording, RecordedTest result, long origin, DateTime now, ReportFonts fonts, bool isA4, bool withSerial)
     {
         var report = new TestReport(fonts, isA4 ? new SKSize(595, 842) : new SKSize(612, 792));
         try
         {
-            report.AddHead(result, now);
+            report.AddHead(result, now, withSerial);
             report.AddTable(result, origin);
             report.AddPlots(recording, result, origin);
             return report.Write(result.Test.Name);
@@ -90,7 +91,10 @@ internal sealed class TestReport
         }
     }
 
-    private void AddHead(RecordedTest result, DateTime now)
+    internal static IReadOnlyList<string> SerialsOf(RecordedTest result) =>
+        [.. result.Channels.Select(c => c.Signal?.DeviceSerial).OfType<string>().Distinct().Select(DeviceSerials.ToDisplay)];
+
+    private void AddHead(RecordedTest result, DateTime now, bool withSerial)
     {
         var verdict = TestText.Of(result.Verdict);
         var badge = Measure(verdict, 15, isBold: true) + 24;
@@ -116,8 +120,11 @@ internal sealed class TestReport
         }
 
         var channels = result.Channels.Where(c => c.Samples.Count > 0).ToArray();
-        var devices = result.Channels.Select(c => c.Signal?.DeviceSerial).OfType<string>().Distinct().Select(DeviceSerials.ToDisplay).ToArray();
-        if (devices.Length > 0) { Fact(devices.Length == 1 ? "Device" : "Devices", string.Join(", ", devices)); }
+        if (withSerial && SerialsOf(result) is { Count: > 0 } serials)
+        {
+            Fact(serials.Count == 1 ? "Device" : "Devices", string.Join(", ", serials));
+        }
+
         if (channels.Length > 0)
         {
             var length = channels.Max(c => c.Samples.LastTicks) - channels.Min(c => c.Samples.FirstTicks);
