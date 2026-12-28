@@ -2342,8 +2342,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.InitializeStreaming
     public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
     {
-        if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
-        StartLiveStream();
+        RefuseStartInReconnect();
+        try
+        {
+            if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
+            StartLiveStream();
+        }
+        catch (DeviceNotConnectedException ex)
+        {
+            RefuseStartInReconnect(ex);
+            throw;
+        }
     });
 
     private void StartCapture(DeviceMode target, Action start)
@@ -2421,7 +2430,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             channel.ResetRejectedScaleResults();
         }
 
+        // Again, because a drop during the preparation starts a reconnect too.
+        RefuseStartInReconnect();
         coreStreamingDevice.StartStreaming();
+        RefuseStartInReconnect();
         IsStreaming = coreStreamingDevice.IsStreaming;
         OnPropertyChanged(nameof(RunningStreamingFrequency));
         AppLogger.AddBreadcrumb("streaming", $"Streaming started at {RunningStreamingFrequency} Hz");

@@ -35,7 +35,8 @@ public abstract partial class AbstractStreamingDevice
 
     /// <summary>
     /// The channels that the user switched since the drop, and to what, while a silent reconnect runs;
-    /// null when none runs. Lock <see cref="_switchedInReconnectGate"/> for it.
+    /// null when none runs. It ends after Core has restored the channels, later than
+    /// <see cref="_silentReconnectPending"/>. Lock <see cref="_switchedInReconnectGate"/> for it.
     /// </summary>
     private Dictionary<string, bool>? _switchedInReconnect;
     private readonly Lock _switchedInReconnectGate = new();
@@ -120,6 +121,22 @@ public abstract partial class AbstractStreamingDevice
             }
 
             return true;
+        }
+    }
+
+    internal const string StartRefusedInReconnect =
+        "The connection to the device closed, and the app is connecting again. Wait a few seconds, then start again.";
+
+    /// <summary>
+    /// Refuses a stream while a silent reconnect runs. Core stops every stream when it sets the board up
+    /// again, so the app showed a stream, or a recording, that had no samples.
+    /// </summary>
+    /// <exception cref="CaptureStartBlockedException">A silent reconnect runs.</exception>
+    private void RefuseStartInReconnect(Exception? cause = null)
+    {
+        lock (_switchedInReconnectGate)
+        {
+            if (_switchedInReconnect != null) { throw new CaptureStartBlockedException(StartRefusedInReconnect, cause); }
         }
     }
 

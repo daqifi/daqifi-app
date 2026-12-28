@@ -709,6 +709,45 @@ public class WifiSilentReconnectTests
         }
     }
 
+    /// <summary>
+    /// The user starts a stream during the hidden attempt. Core stops it when it sets the board up again,
+    /// and the app showed a stream, or a recording, that never got a sample.
+    /// </summary>
+    [Theory]
+    [InlineData(DeviceState.Retrying)]
+    [InlineData(DeviceState.Initializing)]
+    [InlineData(DeviceState.Ready)]
+    public async Task A_start_during_the_hidden_attempt_is_refused_and_a_later_one_streams(DeviceState during)
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            device.AddChannel(device.DataChannels.OfType<AnalogChannel>().First());
+            Exception? refusal = null;
+            device.Core.StateChanged += (_, e) =>
+            {
+                if (e.CurrentState == during) { refusal = Record.Exception(device.InitializeStreaming); }
+            };
+
+            await DropAndReconnect(device, transport);
+
+            Assert.Equal(
+                AbstractStreamingDevice.StartRefusedInReconnect,
+                Assert.IsType<CaptureStartBlockedException>(refusal).Message);
+            Assert.False(device.IsStreaming);
+
+            device.InitializeStreaming();
+            Assert.True(device.IsStreaming);
+            Assert.True(device.Core.IsStreaming);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
     /// <summary>A change for an attempt that failed must not come back on the next connection.</summary>
     [Fact]
     public async Task Inputs_switched_during_an_attempt_that_failed_are_forgotten()
