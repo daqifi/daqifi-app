@@ -1,0 +1,1 @@
+Fixes and improvements. The full list is on github.com/daqifi/daqifi-app/releases.
