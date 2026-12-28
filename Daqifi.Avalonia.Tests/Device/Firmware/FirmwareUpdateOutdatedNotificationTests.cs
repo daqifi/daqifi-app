@@ -155,6 +155,24 @@ public class FirmwareUpdateOutdatedNotificationTests : IDisposable
         Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
     }
 
+    /// <summary>#1652: with a newer prerelease on GitHub, the notice names the final release and the update installs it.</summary>
+    [Fact]
+    public async Task A_newer_prerelease_is_not_offered_and_not_installed()
+    {
+        _downloads.NewerPreRelease = FakeFirmwareDownloadService.Release("9.9.0");
+        await ConnectOn(Previous);
+
+        var notice = Assert.Single(_host.Notifications, n => n.IsFirmwareUpdate);
+        Assert.Contains(Latest, notice.Message, StringComparison.Ordinal);
+
+        _downloads.LatestFirmwarePath = FirmwareFile();
+        _reader.Reported = Latest;
+        await RunUpdate();
+
+        Assert.Equal(["v" + Latest], _downloads.DownloadedTags);
+        Assert.DoesNotContain(_host.Notifications, n => n.IsFirmwareUpdate);
+    }
+
     /// <summary>
     /// "Before the success dialog", not merely "eventually": the user reads the bell while the
     /// dialog is open, and the shell's own <c>UpdateUi</c> is not coming to correct it.

@@ -160,7 +160,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
     }
 
     /// <summary>
-    /// Fetches the latest published firmware release and populates the dropdown so the user can flash
+    /// Fetches the latest final firmware release (no prerelease, #1652) and populates the dropdown so the user can flash
     /// the latest DAQiFi firmware without browsing for a .hex file. Best-effort: a failure leaves the
     /// dropdown empty and the user can still browse for a file.
     /// </summary>
@@ -169,7 +169,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
     {
         try
         {
-            var latestRelease = await _firmwareDownloadService.GetLatestReleaseAsync(includePreRelease: true);
+            var latestRelease = await _firmwareDownloadService.GetLatestReleaseAsync(includePreRelease: false);
             if (latestRelease == null)
             {
                 return;
@@ -294,7 +294,7 @@ public partial class FirmwareDialogViewModel : ObservableObject
             {
                 firmwarePath = await _firmwareDownloadService.DownloadLatestFirmwareAsync(
                     GetFirmwareDownloadDirectory(),
-                    includePreRelease: true,
+                    includePreRelease: false,
                     cancellationToken: _updateCts.Token);
             }
 

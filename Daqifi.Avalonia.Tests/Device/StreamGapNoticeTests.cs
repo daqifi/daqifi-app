@@ -97,6 +97,23 @@ public sealed class StreamGapNoticeTests : IDisposable
     }
 
     /// <summary>
+    /// #1640: while the device logs to its SD card, nothing of the log is on the live graph, so a gap
+    /// in frames that still reach the app gives no notice. It is counted, and the text log has it.
+    /// </summary>
+    [Fact]
+    public void A_gap_while_the_device_logs_to_its_card_raises_no_notice()
+    {
+        _harness.EnableAnalog(0);
+        _harness.Device.SwitchMode(DeviceMode.LogToDevice);
+        _harness.Core.StartStreaming();
+
+        var notices = NoticesRaisedWhile(() => Feed(0, 1, 2, 3, 6, 7));
+
+        Assert.Equal(1, _harness.Device.StreamGapCount);
+        Assert.Empty(notices);
+    }
+
+    /// <summary>
     /// Each session has its own count and its own notice: a gap in the second session is said
     /// again, and the count starts from zero.
     /// </summary>
