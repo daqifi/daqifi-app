@@ -185,6 +185,45 @@ public sealed class SessionMarksTests : IDisposable
         Assert.False(_writer.Marks.IsUnsaved);
     }
 
+    /// <summary>A slow write of another session does not keep a window from its new marker.</summary>
+    [Fact]
+    public async Task A_waiting_write_of_another_session_does_not_hold_the_markers_of_this_one()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        var start = _manager.AddMark()!;
+        await Stop();
+        LoggingSession first = Copy(), second = Copy();
+        SessionMark valve = new(start.Ticks + 1, "Valve open"), end = new(start.Ticks + 2, "End");
+        Assert.True(await SessionMarks.Save(_contexts, first, [start, valve]));
+        Assert.True(await SessionMarks.Save(_contexts, second, [start, end]));
+
+        using var held = new HeldContexts(_contexts);
+        var other = SessionMarks.Save(held, new LoggingSession(77, "Other"), [end]);
+
+        Assert.True(SessionMarks.TakeStored(second));
+        Assert.Equal([start, valve, end], SessionMarks.Read(second.Marks));
+        held.Release();
+        Assert.False(await other.WaitAsync(TimeSpan.FromSeconds(60)));
+    }
+
+    /// <summary>A database that does not answer until <see cref="Release"/>.</summary>
+    private sealed class HeldContexts(IDbContextFactory<LoggingContext> contexts) : IDbContextFactory<LoggingContext>, IDisposable
+    {
+        private readonly TaskCompletionSource _free = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public void Release() => _free.TrySetResult();
+
+        public LoggingContext CreateDbContext()
+        {
+            _free.Task.Wait();
+            return contexts.CreateDbContext();
+        }
+
+        public void Dispose() => Release();
+    }
+
     private LoggingSession Copy()
     {
         using var context = _contexts.CreateDbContext();

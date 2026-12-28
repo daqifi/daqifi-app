@@ -157,6 +157,9 @@ public class LoggingSession : ObservableObject
     /// <summary>For <see cref="SessionMarks.Save"/>. Null before the first one. Downstream addition.</summary>
     internal SavedMarks? SavedMarks { get; set; }
 
+    /// <summary>For <see cref="SessionMarks.Save"/>: its writes of this session that have not ended. Downstream addition.</summary>
+    internal int WaitingMarkSaves { get; set; }
+
     /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
     public double? MissingSeconds
     {

@@ -72,6 +72,7 @@ public static class SessionMarks
         {
             session.SavedMarks ??= new SavedMarks(session.Marks, session.Marks);
             session.Marks = json;
+            session.WaitingMarkSaves++;
             return LastSave = LastSave.ContinueWith(_ => SaveRow(contexts, session, json), TaskScheduler.Default);
         }
     }
@@ -85,7 +86,7 @@ public static class SessionMarks
         lock (Gate)
         {
             // A write that waits has changes of the marks that are known now.
-            if (IsSaving) { return false; }
+            if (session.WaitingMarkSaves > 0) { return false; }
             if (session.SavedMarks is not { } saved || session.Marks != saved.Known || saved.Stored == saved.Known) { return false; }
             session.Marks = saved.Stored;
             session.SavedMarks = new SavedMarks(saved.Stored, saved.Stored);
@@ -110,6 +111,7 @@ public static class SessionMarks
         var isSaved = TryWriteRow(contexts, session, json);
         lock (Gate)
         {
+            session.WaitingMarkSaves--;
             // A newer write has these marks too, so its result counts.
             if (ReferenceEquals(session.Marks, json)) { session.HasUnsavedMarks = !isSaved; }
         }
