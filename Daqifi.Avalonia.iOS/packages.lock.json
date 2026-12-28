@@ -458,16 +458,16 @@
       },
       "Sentry": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "bI0DJ6Zr9Q1zjwPku5rTCQ/wiOCTKowqyOhlDCIsuVJSf1a0RbItjJsbH0fTvygJi2wC0KLLxGYqBRr+aA/9Qg==",
+        "resolved": "7.1.1",
+        "contentHash": "UKc4iypkkqxKZ4URnBZufsQJRKpH5WsjZO2jPT1LUzK/9RoWf78f+I1/S+khd4yj1VLKG7KnhPNXHjTJI/QkUA==",
         "dependencies": {
-          "Sentry.Bindings.Cocoa": "7.1.0"
+          "Sentry.Bindings.Cocoa": "7.1.1"
         }
       },
       "Sentry.Bindings.Cocoa": {
         "type": "Transitive",
-        "resolved": "7.1.0",
-        "contentHash": "OVU7T9QyugyvY2yhI/Ark8qhRBlVhVrk9trh2o02cr5O+BUHI05zT3FG2hM4kdeogy6CYpSHgThxcBYUr+KbVg=="
+        "resolved": "7.1.1",
+        "contentHash": "T7lOWzWqrZc4yx/HMObnzxc6Zhw/IyXrHVYlGOD2gBeJiQssUt4u7n00ftZ1+GOFOVv7oMzO5TCmpDn8dKDfsg=="
       },
       "SkiaSharp": {
         "type": "Transitive",
@@ -601,7 +601,7 @@
           "OxyPlot.Avalonia": "[2.1.2, )",
           "OxyPlot.Core": "[2.2.1, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
-          "Sentry": "[7.1.0, )",
+          "Sentry": "[7.1.1, )",
           "System.IO.Ports": "[11.0.1, )",
           "Xaml.Behaviors.Interactions": "[12.2.0, )",
           "Xaml.Behaviors.Interactions.Custom": "[12.2.0, )",
