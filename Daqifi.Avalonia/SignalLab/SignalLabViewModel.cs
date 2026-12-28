@@ -29,8 +29,8 @@ public sealed class LabSignal
         Identity = new SignalKey(channel.DeviceSerialNo, channel.PhysicalName);
         _key = () => SignalKey.Of(channel);
         _name = () => channel.Name;
-        // Volts, or nothing when a scale expression makes something else of them.
-        _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        // Volts, or what a scale expression makes of them.
+        _unit = () => channel.AppliesScaling ? channel.ScaledUnit : "V";
         _scale = () => channel.AppliesScaling ? channel.ScaleExpression : null;
         _knownScale = _scale();
         Color = channel.ChannelColorBrush;

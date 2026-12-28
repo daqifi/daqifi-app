@@ -2417,7 +2417,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
-                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
+                if (sample.IsScaled)
+                {
+                    series.ScaledDecimals = sample.ScaledDecimals;
+                    if (!ReferenceEquals(series.ScaledUnit, sample.ScaledUnit)) { series.ScaledUnit = sample.ScaledUnit; }
+                }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }

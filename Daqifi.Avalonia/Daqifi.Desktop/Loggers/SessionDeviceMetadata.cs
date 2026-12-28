@@ -147,7 +147,11 @@ public class SessionDeviceMetadata
 /// <param name="Name">The name the samples carry (<see cref="Daqifi.Desktop.Channel.IChannel.RecordedName"/>).</param>
 /// <param name="Input">The input the channel reads, "AI5" or "DIO0".</param>
 /// <param name="Scaled">True when a valid scale expression was on at the start, so the values are not volts.</param>
-public sealed record RecordedChannel(string Name, string Input, bool Scaled)
+/// <param name="Unit">The unit of the scaled values, when the user gave one. Left out of the stored text when null, so
+/// that text is the one of the versions before.</param>
+public sealed record RecordedChannel(
+    string Name, string Input, bool Scaled,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Unit = null)
 {
     /// <summary>The analog unit when the source states none: the app records analog values in volts.</summary>
     public const string VOLTS = "V";
@@ -160,8 +164,8 @@ public sealed record RecordedChannel(string Name, string Input, bool Scaled)
     /// statistics both show (issues #805, #862). <see cref="DIGITAL_UNIT"/> for digital. For analog,
     /// <paramref name="analogUnit"/>, or <see cref="VOLTS"/> when that is null: a source names a unit
     /// when its analog values are not volts, as raw ADC counts from an uncalibrated SD import are.
-    /// Null for an analog channel whose scale expression was on: the expression can make anything
-    /// of volts (°C, psi, %), and the app does not know what. With no <paramref name="record"/> (an
+    /// For an analog channel whose scale expression was on, the unit that the user gave, or null: the expression can
+    /// make anything of volts (°C, psi, %), and the app does not know what. With no <paramref name="record"/> (an
     /// older session, or an import) the values are taken as volts, as the Logged Data plot takes them.
     /// Null too for an analog channel with no <paramref name="record"/> when
     /// <paramref name="deviceListsChannels"/>: the session lists its device's channels and this name
@@ -174,6 +178,7 @@ public sealed record RecordedChannel(string Name, string Input, bool Scaled)
         ChannelType.Analog when record is null && deviceListsChannels => null,
         ChannelType.Analog when record?.Scaled != true =>
             string.IsNullOrWhiteSpace(analogUnit) ? VOLTS : analogUnit,
+        ChannelType.Analog => record.Unit,
         _ => null
     };
 }

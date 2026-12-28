@@ -436,6 +436,36 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Single(imported.Select(s => (s.DeviceName, s.DeviceSerialNo)).Distinct());
     }
 
+    /// <summary>An import has the names, the inputs and the units of the recording that was exported.</summary>
+    [Fact]
+    public async Task An_export_with_units_of_scaled_channels_imports_with_them()
+    {
+        const string serial = "9090539562006014104";
+        RecordedChannel[] channels =
+            [new("Oven", "AI0", true, "°C"), new("AI1", "AI1", true, "bar"), new("Tank (old)", "AI2", true), new("AI3", "AI3", false)];
+        using (var context = Contexts().CreateDbContext())
+        {
+            context.Sessions.Add(new LoggingSession { ID = SourceId, Name = "Source", SessionStart = Start });
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = SourceId, DeviceSerialNo = serial, DeviceName = "Nq1", SamplingFrequencyHz = 100,
+                Channels = SessionDeviceMetadata.SerializeChannels(channels),
+            });
+            for (var r = 0; r < 3; r++)
+            {
+                foreach (var channel in channels) { context.Samples.Add(Sample(serial, channel.Name, ChannelType.Analog, r * TenMs, r)); }
+            }
+
+            context.SaveChanges();
+        }
+
+        var result = await Importer().ImportFromFileAsync(Export(SourceId, "units.csv", Time.Absolute, 1));
+
+        using var stored = Contexts().CreateDbContext();
+        var imported = stored.SessionDeviceMetadata.Single(m => m.LoggingSessionID == result.Session.ID).ReadChannels();
+        Assert.Equal(channels.OrderBy(c => c.Input), imported.OrderBy(c => c.Input));
+    }
+
     /// <summary>A header with no data rows makes no session, and says so without "rows could not be read".</summary>
     [Fact]
     public async Task An_export_with_no_rows_makes_no_session()

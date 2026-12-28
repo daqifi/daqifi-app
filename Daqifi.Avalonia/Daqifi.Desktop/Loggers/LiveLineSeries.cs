@@ -17,8 +17,20 @@ public sealed class LiveLineSeries : ChannelLineSeries
     /// </summary>
     public List<DataPoint>? TrackerPoints { get; set; }
 
-    /// <summary>True when a scale expression made a value of this line, so its unit is not known.</summary>
-    public bool IsScaled { get; set; }
+    /// <summary>The unit of every value of this line: volts, or what the user gave for scaled values. Null when it is not
+    /// known, also when the values have more than one, because the user changed the scaling.</summary>
+    public string? Unit { get; private set; }
+
+    private bool _hasUnit;
+
+    /// <summary>A value with <paramref name="unit"/> comes in. True when that changes <see cref="Unit"/>.</summary>
+    internal bool TakeUnit(string? unit)
+    {
+        if (_hasUnit && (Unit is null || Unit == unit)) { return false; }
+        Unit = _hasUnit ? null : unit;
+        _hasUnit = true;
+        return true;
+    }
 
     /// <summary>The channel's colour string that <c>Color</c> was made from, to see when a sample brings a new one.</summary>
     public string? RawColor { get; set; }
