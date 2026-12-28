@@ -189,7 +189,6 @@ internal sealed class ExportFileNamer
     /// would report success and write no file.
     /// </para>
     /// </remarks>
-    // @port: Daqifi.Desktop.ViewModels.ExportDialogViewModel.MakeSafeFileName
     internal static string SafeName(string? sessionName, int sessionId)
     {
         if (string.IsNullOrWhiteSpace(sessionName)) { return FallbackName(sessionId); }

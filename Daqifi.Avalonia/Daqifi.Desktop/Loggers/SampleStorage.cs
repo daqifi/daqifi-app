@@ -1,5 +1,3 @@
-// Downstream addition — no upstream counterpart, so no `// @port:` marker.
-
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Microsoft.Data.Sqlite;

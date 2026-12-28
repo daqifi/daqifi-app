@@ -42,7 +42,6 @@ namespace Daqifi.Desktop.ViewModels;
 /// All entirely. Skipping the one file and carrying on costs a failed download; aborting costs the
 /// user every later healthy file.
 /// </param>
-// @port: Daqifi.Desktop.ViewModels.SdCardFailure
 public sealed record SdCardFailure(
     SdCardState State,
     string StatusMessage,
@@ -60,7 +59,6 @@ public sealed record SdCardFailure(
 /// Before issue #754 the desktop let those escape to the generic Error path, which filed a
 /// Sentry issue for what is really "power-cycle the device" — and told the user nothing.
 /// </summary>
-// @port: Daqifi.Desktop.ViewModels.SdCardFailureClassifier
 public static class SdCardFailureClassifier
 {
     #region Constants

@@ -1,5 +1,3 @@
-// Downstream addition (#801) — no upstream counterpart, so no `// @port:` marker.
-
 using Microsoft.EntityFrameworkCore.Migrations;
 
 #nullable disable

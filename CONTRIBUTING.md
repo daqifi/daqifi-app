@@ -72,18 +72,6 @@ crashes that only reproduce on one platform, and it is invisible when looking at
 single project. The iOS head pins some Avalonia packages by hand, so it is the usual
 source of a split.
 
-### Do not delete the `// @port:` markers
-
-The source carries `// @port:` markers linking symbols back to the upstream WPF app they
-were ported from. They look like noise and they are not — they are how the port is tracked
-against upstream. They do not mark unfinished work. Leave them alone unless you are
-deliberately retiring one.
-
-They reference an internal correspondence map (`.portomatic/`) that tracks the port against
-upstream file by file. It is working state for the porting tool, so it is not published in
-this repository. The markers are one-way from a contributor's point of view: useful as "this
-came from upstream and may have diverged", not something you can follow.
-
 ### Tests
 
 The xUnit suite in `Daqifi.Avalonia.Tests` has several thousand tests, needs no board, and runs in

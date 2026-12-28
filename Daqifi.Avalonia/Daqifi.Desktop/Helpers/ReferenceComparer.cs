@@ -14,7 +14,6 @@ namespace Daqifi.Desktop.Helpers;
 /// so entries stay reachable even when a stored object mutates fields that participate in its value hash.
 /// </summary>
 /// <typeparam name="T">The reference type being compared by identity.</typeparam>
-// @port: Daqifi.Desktop.Helpers.ReferenceComparer
 public sealed class ReferenceComparer<T> : IEqualityComparer<T> where T : class
 {
     /// <summary>The shared, stateless instance.</summary>

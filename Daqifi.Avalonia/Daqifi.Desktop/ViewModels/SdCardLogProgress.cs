@@ -1,5 +1,3 @@
-// Avalonia-only: no upstream counterpart, so no @port marker.
-
 using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 

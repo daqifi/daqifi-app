@@ -38,8 +38,6 @@ internal sealed class ProfileLibrary(string filePath)
     /// </summary>
     public string? TakeRecoveryNotice() => _store.TakeQuarantineNotice();
 
-    // @port: Daqifi.Desktop.Logger.LoggingManager.SubscribeProfile
-    // @port: Daqifi.Desktop.Logger.LoggingManager.AddAndRemoveProfileXml (now Add, Remove and LoadAtStartup)
     /// <summary>Saves a profile and adds it to <see cref="Profiles"/>.</summary>
     /// <returns><c>true</c> when the profile is on disk.</returns>
     public bool Add(Profile profile)
@@ -63,7 +61,6 @@ internal sealed class ProfileLibrary(string filePath)
         }
     }
 
-    // @port: Daqifi.Desktop.Logger.LoggingManager.UpdateProfileInXml
     /// <summary>
     /// Writes an edited profile back to the file. A profile that is not in the file is added: after a
     /// damaged file was moved aside, the file is empty and the list still has the profiles.
@@ -118,7 +115,6 @@ internal sealed class ProfileLibrary(string filePath)
         }
     }
 
-    // @port: Daqifi.Desktop.Logger.LoggingManager.LoadProfilesFromXml
     /// <summary>
     /// Replaces <see cref="Profiles"/> with the profiles in the file. When the file cannot be read,
     /// the list stays as it is.
