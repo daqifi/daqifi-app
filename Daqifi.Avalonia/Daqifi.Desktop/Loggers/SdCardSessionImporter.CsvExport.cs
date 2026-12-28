@@ -6,6 +6,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
+using Microsoft.EntityFrameworkCore;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
@@ -278,8 +279,19 @@ public partial class SdCardSessionImporter
     private UsedTimes ReadUsedTimes(int sessionId)
     {
         using var context = _loggingContext.CreateDbContext();
-        return new UsedTimes(context.Samples
-            .Where(s => s.LoggingSessionID == sessionId).Select(s => s.TimestampTicks).Distinct());
+        context.Database.OpenConnection();
+        using var chunks = ChunkedSession.TryOpen(context.Database.GetDbConnection(), sessionId);
+        return new UsedTimes(chunks is null
+            ? context.Samples.Where(s => s.LoggingSessionID == sessionId).Select(s => s.TimestampTicks).Distinct()
+            : Times(chunks));
+
+        static IEnumerable<long> Times(ChunkedSession session)
+        {
+            for (var rows = session.ReadRows(); rows.Read();)
+            {
+                yield return rows.Ticks;
+            }
+        }
     }
 
     /// <summary>The times that the rows of a CSV have, for a file whose times go back.</summary>

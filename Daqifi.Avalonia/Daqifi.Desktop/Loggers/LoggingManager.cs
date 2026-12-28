@@ -294,15 +294,20 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal static string? RefusedScalingNotice(IEnumerable<IChannel> channels)
     {
-        var names = channels.Where(c => c.ShowsScaleExpressionError)
-            .OrderBy(c => c.Index)
-            .Select(c => string.IsNullOrWhiteSpace(c.Name) ? c.PhysicalName : c.Name)
-            .ToList();
-        return names.Count == 0
-            ? null
-            : $"{string.Join(", ", names)}: raw values, not scaled. The app cannot use the scale expression. "
-              + "Stop the recording and correct it in the channel settings.";
+        var names = RefusedScalingNames(channels);
+        return names.Length == 0 ? null : RefusedScalingText(names);
     }
+
+    /// <summary>The text of <see cref="RefusedScalingNotice"/> for the channels with these names.</summary>
+    internal static string RefusedScalingText(string names) =>
+        $"{names}: raw values, not scaled. The app cannot use the scale expression. "
+        + "Stop the recording and correct it in the channel settings.";
+
+    /// <summary>The names of the channels in <see cref="RefusedScalingNotice"/>, or an empty text.</summary>
+    internal static string RefusedScalingNames(IEnumerable<IChannel> channels) =>
+        string.Join(", ", channels.Where(c => c.ShowsScaleExpressionError)
+            .OrderBy(c => c.Index)
+            .Select(c => string.IsNullOrWhiteSpace(c.Name) ? c.PhysicalName : c.Name));
 
     /// <summary>
     /// Ends the open session, if there is one. A session with samples is listed and its sample count
