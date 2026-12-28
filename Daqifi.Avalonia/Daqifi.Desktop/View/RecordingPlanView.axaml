@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             x:DataType="vm:RecordingPlan"
+             x:CompileBindings="True"
+             x:Class="Daqifi.Desktop.View.RecordingPlanView">
+
+    <!-- When a recording stops and starts by itself: the content of a flyout on the desktop and on the phone. -->
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="STOP A RECORDING AFTER"
+                   FontSize="{DynamicResource FontSizeFootnote}" FontWeight="SemiBold"
+                   Foreground="{DynamicResource TextTertiary}"/>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8">
+            <!-- The view applies both when it closes. The 1 of 100 seconds would stop the recording that runs. -->
+            <TextBox Text="{Binding Amount, Mode=TwoWay}"
+                     PlaceholderText="No limit"
+                     AutomationProperties.AutomationId="RecordingLengthBox"
+                     AutomationProperties.Name="Length of a recording"
+                     FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"/>
+            <ComboBox Grid.Column="1"
+                      ItemsSource="{x:Static vm:RecordingPlan.Units}"
+                      SelectedItem="{Binding Unit, Mode=TwoWay}"
+                      AutomationProperties.Name="Unit of the length"
+                      FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+        </Grid>
+        <TextBlock Text="Give a number above 0. Without one, a recording has no limit."
+                   IsVisible="{Binding HasError}"
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource StatusRed}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="A new length counts when you close this panel, also for a recording that runs."
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <CheckBox Content="Start at an alarm"
+                  IsChecked="{Binding StartsOnAlarm, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="RecordAtAlarmCheck"
+                  FontSize="{DynamicResource FontSizeSmall}" Margin="0,6,0,0"/>
+        <TextBlock Text="Start the stream without recording. The next alarm then starts a recording. With a length, each alarm after that makes one more."
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+        <TextBlock Text="Set the alarms on Live Graph. This plan is off again when you start the app."
+                   FontSize="{DynamicResource FontSizeFootnote}"
+                   Foreground="{DynamicResource TextSecondary}"
+                   TextWrapping="Wrap"/>
+    </StackPanel>
+</UserControl>
