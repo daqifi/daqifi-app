@@ -1001,7 +1001,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.IsConnectionFatal
     internal static bool IsConnectionFatal(CoreStreamingDevice coreDevice, Exception ex) =>
         !coreDevice.IsConnected
-        || ex is DeviceNotConnectedException
         || IsTransportDisconnectedError(ex);
 
     /// <summary>
@@ -1034,9 +1033,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// ("… is not connected.", "… is no longer connected.") from the serial/TCP transports AND from
     /// DaqifiDevice.ExecuteTextCommandAsync during the SCPI-init exchange, so a substring match would
     /// miss the common silent-drop-mid-init case (the exact #588/#740 scenario). Shared by both transports.
+    /// A link that is already down when the initialization starts gives Core's
+    /// <see cref="DeviceNotConnectedException"/> instead (#1648).
     /// </summary>
     // @port: Daqifi.Desktop.Device.AbstractStreamingDevice.IsTransportDisconnectedError
-    internal static bool IsTransportDisconnectedError(Exception ex) => ex is TransportNotConnectedException;
+    internal static bool IsTransportDisconnectedError(Exception ex) =>
+        ex is TransportNotConnectedException or DeviceNotConnectedException;
 
     /// <summary>
     /// Tears down the Core device created by <see cref="Connect"/>: unsubscribes Core
@@ -1229,7 +1231,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             _gapMarkCarried = true;
         }
 
-        if (_losses.ReportGap(Name, e))
+        // Counted and logged for a log to the SD card too, but with no notice: that data is on the card,
+        // and frames that still reach the app say nothing about it (#1640).
+        if (_losses.ReportGap(Name, e) && Mode == DeviceMode.StreamToApp)
         {
             StreamGapDetected?.Invoke(
                 this, Notifications.ForDevice(DeviceSerialNo, StreamLossReport.DescribeGap(ShortLabel, e)));
@@ -1240,7 +1244,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Raised, on Core's consumer thread, for the FIRST gap Core finds in a streaming session of a
     /// device (issue #595), with the notice to show: its text
     /// (<see cref="StreamLossReport.DescribeGap"/>) and the device's serial. Once per device per
-    /// session, however many gaps follow.
+    /// session, however many gaps follow. Not while the device logs to its SD card.
     /// </summary>
     /// <remarks>
     /// <para>

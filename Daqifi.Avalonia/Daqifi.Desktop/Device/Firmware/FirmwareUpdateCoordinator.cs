@@ -985,7 +985,7 @@ public class FirmwareUpdateCoordinator
             // WaitAsync as well as the token: if the service does not honour the token, the wait
             // still ends at once, so a cancelled preparation never keeps the UPDATE command busy.
             var release = await _firmwareDownloadService
-                .GetLatestReleaseAsync(includePreRelease: true, cancellationToken)
+                .GetLatestReleaseAsync(includePreRelease: false, cancellationToken)
                 .WaitAsync(cancellationToken);
             if (release == null || string.IsNullOrWhiteSpace(release.TagName))
             {
@@ -1674,7 +1674,7 @@ public class FirmwareUpdateCoordinator
         var latestTag = _latestFirmwareTag;
         try
         {
-            var latestRelease = await _firmwareDownloadService.GetLatestReleaseAsync(includePreRelease: true);
+            var latestRelease = await _firmwareDownloadService.GetLatestReleaseAsync(includePreRelease: false);
             latestVersion = latestRelease?.Version.ToString() ?? string.Empty;
             latestTag = latestRelease?.TagName ?? string.Empty;
             _latestFirmwareVersion = latestVersion;

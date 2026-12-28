@@ -220,10 +220,41 @@ public sealed class SerialConnectFailureLoggingTests : IDisposable
         }
     }
 
+    /// <summary>#1648: a link that goes down before or during the setup is not a fault of the app.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public void A_link_lost_during_the_setup_is_a_warning_and_sends_no_event(bool usb, bool lostBeforeSetup)
+    {
+        Exception lost = lostBeforeSetup
+            ? new Daqifi.Core.Device.DeviceNotConnectedException("Device must be connected before initialization.")
+            : new TransportNotConnectedException("gone");
+
+        if (usb) { new LoggingProbe().Log(lost); }
+        else { new WifiLoggingProbe().Log(lost); }
+
+        lock (_breadcrumbs)
+        {
+            Assert.Contains(_breadcrumbs, message => message.Contains("disconnected during initialization", StringComparison.Ordinal));
+        }
+        lock (_events)
+        {
+            Assert.Empty(_events);
+        }
+    }
+
     private static SerialPortConnectException Failure(SerialPortConnectFailure reason) =>
         new("/dev/ttyACM0", reason, "Access to the port '/dev/ttyACM0' is denied.", new UnauthorizedAccessException());
 
     private sealed class LoggingProbe() : SerialStreamingDevice("/dev/ttyACM0")
+    {
+        public void Log(Exception ex) => LogConnectFailure(ex);
+    }
+
+    private sealed class WifiLoggingProbe()
+        : Daqifi.Desktop.Device.WiFiDevice.DaqifiStreamingDevice(System.Net.IPAddress.Loopback, 9760, "probe")
     {
         public void Log(Exception ex) => LogConnectFailure(ex);
     }

@@ -36,11 +36,11 @@ public sealed class SdCardImportReportTests : IDisposable
         { "everything", "Partial Import", $"Partially imported a.bin — 1,234 samples from 3 channels.\n\nadvice{Partial}{NoTime}" },
         { "1 row skipped", "Partial Import",
             "Partially imported a.bin — 1,234 samples from 3 channels.\n\n1 row could not be read and was left out. Keep the original file." },
-        { "empty", "Import Complete", "a.bin: advice" },
+        { "empty", "Nothing to Import", "a.bin: advice" },
         { "all incomplete", "Incomplete Recording", $"a.bin: advice{Partial}" },
-        { "all not a number", "Import Complete", "a.bin: advice" },
-        { "all not scaled", "Import Complete", "a.bin: advice" },
-        { "not finished", "Import Complete", "a.bin: advice" },
+        { "all not a number", "Nothing to Import", "a.bin: advice" },
+        { "all not scaled", "Nothing to Import", "a.bin: advice" },
+        { "not finished", "Import Not Finished", "a.bin: advice" },
     };
 
     [Theory]
