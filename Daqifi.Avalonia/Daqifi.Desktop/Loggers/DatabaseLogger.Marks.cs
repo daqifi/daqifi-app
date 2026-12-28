@@ -16,15 +16,22 @@ public partial class DatabaseLogger
     {
         var marks = SessionMarks.Read(CurrentSession?.Marks);
         Marks.Load(CurrentSession is null ? null : _firstTime, marks);
+        Marks.IsUnsaved = CurrentSession?.HasUnsavedMarks == true;
         DrawMarks();
     }
 
     private void OnMarksChanged(IReadOnlyList<SessionMark> marks)
     {
         if (CurrentSession is not { } session) { return; }
-        SessionMarks.Save(_loggingContext, session, marks);
+        _ = SaveMarksAsync(session, marks);
         DrawMarks();
         PlotModel.InvalidatePlot(false);
+    }
+
+    private async Task SaveMarksAsync(LoggingSession session, IReadOnlyList<SessionMark> marks)
+    {
+        await SessionMarks.Save(_loggingContext, session, marks);
+        if (CurrentSession == session) { Marks.IsUnsaved = session.HasUnsavedMarks; }
     }
 
     private void DrawMarks()

@@ -94,6 +94,54 @@ public sealed class SessionMarksTests : IDisposable
         Assert.Empty(_writer.PlotModel.Annotations);
     }
 
+    /// <summary>The database refuses the write, as a full disk does. The user sees it, and can try again.</summary>
+    [Fact]
+    public async Task A_marker_that_is_not_saved_says_so_until_a_write_succeeds()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        Sql("CREATE TRIGGER refuse BEFORE UPDATE OF Marks ON Sessions BEGIN SELECT RAISE(ABORT, 'refused'); END;");
+        Assert.NotNull(_manager.AddMark());
+        Assert.False(await SessionMarks.LastSave);
+        await Stop();
+
+        _writer.DisplayLoggingSession(_manager.Session);
+        Assert.True(_writer.Marks.IsUnsaved);
+        Assert.Single(_writer.Marks.Items);
+        Assert.Empty(await StoredMarks());
+        // Another start of the app has only what the database has.
+        using (var other = new DatabaseLogger(_contexts))
+        {
+            other.DisplayLoggingSession(_manager.LoadPersistedLoggingSessions().Single());
+            Assert.Empty(other.Marks.Items);
+            Assert.False(other.Marks.IsUnsaved);
+        }
+
+        _writer.Marks.Items[0].Name = "Pump on";
+        await SessionMarks.LastSave;
+        Assert.True(_writer.Marks.IsUnsaved);
+
+        Sql("DROP TRIGGER refuse;");
+        _writer.Marks.SaveCommand.Execute(null);
+        Assert.Equal("Pump on", Assert.Single(await StoredMarks()).Name);
+        await Eventually.True(() => !_writer.Marks.IsUnsaved, "the notice stays after a write that worked");
+    }
+
+    [Fact]
+    public async Task Markers_of_a_recording_that_is_gone_are_not_saved()
+    {
+        var gone = new LoggingSession(77, "Gone");
+        Assert.False(await SessionMarks.Save(_contexts, gone, [new SessionMark(1, "Marker 1")]));
+        Assert.True(gone.HasUnsavedMarks);
+    }
+
+    private void Sql(string text)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.Database.ExecuteSqlRaw(text);
+    }
+
     [Fact]
     public void A_list_has_the_order_of_time_and_a_free_name_for_the_next()
     {

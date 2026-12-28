@@ -159,6 +159,10 @@ public class LoggingSession : ObservableObject
     /// </summary>
     public string? Marks { get; set; }
 
+    /// <summary>The database does not have <see cref="Marks"/>, because its last write failed. Downstream addition.</summary>
+    [System.ComponentModel.DataAnnotations.Schema.NotMapped]
+    public bool HasUnsavedMarks { get; internal set; }
+
     /// <summary>The length of the gaps of <see cref="GapCount"/> together, of all devices. Downstream addition (#662).</summary>
     public double? MissingSeconds
     {

@@ -16,8 +16,11 @@ public static class SessionMarks
 {
     private static readonly Lock Gate = new();
 
-    /// <summary>The last write to the database. It ends without an exception.</summary>
-    internal static Task LastSave { get; private set; } = Task.CompletedTask;
+    /// <summary>The last write to the database: true when the marks are in it. It ends without an exception.</summary>
+    internal static Task<bool> LastSave { get; private set; } = Task.FromResult(true);
+
+    /// <summary>A write has not ended. A quit waits for it.</summary>
+    internal static bool IsSaving => !LastSave.IsCompleted;
 
     /// <summary>The marks in the order of time. Empty for a text that this version cannot read.</summary>
     public static IReadOnlyList<SessionMark> Read(string? json)
@@ -53,31 +56,49 @@ public static class SessionMarks
 
     /// <summary>
     /// Gives <paramref name="session"/> its marks now, and writes them to the database after that. The writes keep
-    /// their order. Call it on the UI thread.
+    /// their order. Call it on the UI thread. False when the database does not have them: the session keeps them, and
+    /// <see cref="LoggingSession.HasUnsavedMarks"/> says so until a later write brings them all.
     /// </summary>
-    public static Task Save(IDbContextFactory<LoggingContext> contexts, LoggingSession session, IEnumerable<SessionMark> marks)
+    public static Task<bool> Save(IDbContextFactory<LoggingContext> contexts, LoggingSession session, IEnumerable<SessionMark> marks)
     {
-        var json = session.Marks = Write(marks);
+        var json = Write(marks);
         lock (Gate)
         {
+            session.Marks = json;
             return LastSave = LastSave.ContinueWith(_ => SaveRow(contexts, session, json), TaskScheduler.Default);
         }
     }
 
-    private static void SaveRow(IDbContextFactory<LoggingContext> contexts, LoggingSession session, string? json)
+    private static bool SaveRow(IDbContextFactory<LoggingContext> contexts, LoggingSession session, string? json)
+    {
+        var isSaved = TryWriteRow(contexts, session, json);
+        lock (Gate)
+        {
+            // A newer write has these marks too, so its result counts.
+            if (ReferenceEquals(session.Marks, json)) { session.HasUnsavedMarks = !isSaved; }
+        }
+
+        return isSaved;
+    }
+
+    private static bool TryWriteRow(IDbContextFactory<LoggingContext> contexts, LoggingSession session, string? json)
     {
         try
         {
             using var context = contexts.CreateDbContext();
             // Only into the row of this recording: its ID can go to a new one after a delete.
             var recording = session.RecordingId;
-            context.Sessions.Where(s => s.ID == session.ID && s.RecordingId == recording)
+            var rows = context.Sessions.Where(s => s.ID == session.ID && s.RecordingId == recording)
                 .ExecuteUpdate(set => set.SetProperty(s => s.Marks, json));
+            if (rows > 0) { return true; }
+            AppLogger.Instance.Warning($"The markers of session {session.ID} have no recording to go to");
         }
         catch (Exception ex)
         {
             AppLogger.Instance.Error(ex, $"The markers of session {session.ID} could not be saved");
         }
+
+        return false;
     }
 }
 

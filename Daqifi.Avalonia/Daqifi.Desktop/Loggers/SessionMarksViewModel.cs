@@ -33,9 +33,15 @@ public sealed partial class SessionMarksViewModel(Action<double> show, Func<doub
 
     public bool HasAny => Items.Count > 0;
 
+    /// <summary>The database does not have the markers as they show here.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary))]
+    private bool _isUnsaved;
+
     /// <summary>For the tool tip of the button.</summary>
     public string Summary => Items.Count switch
     {
+        _ when IsUnsaved => "The markers are not saved",
         0 => "Markers: name a moment of the recording",
         1 => "1 marker",
         var count => $"{count} markers",
@@ -57,6 +63,10 @@ public sealed partial class SessionMarksViewModel(Action<double> show, Func<doub
 
         TellCount();
     }
+
+    /// <summary>TRY AGAIN, after a write that failed.</summary>
+    [RelayCommand]
+    private void Save() => changed(Current());
 
     [RelayCommand]
     private void Show(SessionMarkViewModel item) => show(item.X);

@@ -1183,8 +1183,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private bool IsUpdatingFirmware =>
         ConnectionManager.Instance.IsFirmwareUpdateInProgress || Firmware.IsFirmwareUploading;
 
-    /// <summary>True while recorded samples are not in the database yet. A test replaces it.</summary>
-    internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples;
+    /// <summary>True while recorded samples, or markers, are not in the database yet. A test replaces it.</summary>
+    internal Func<bool> QuitHasUnsavedSamples { get; set; } = static () => LoggingManager.Instance.HasUnsavedSamples || SessionMarks.IsSaving;
 
     /// <summary>
     /// True when the main window must do something before it closes (#1218): a run to end, a device
