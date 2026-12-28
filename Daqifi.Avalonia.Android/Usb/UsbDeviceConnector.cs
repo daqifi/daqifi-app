@@ -1,15 +1,11 @@
 // ============================================================================
-// EXPERIMENTAL — UNVALIDATED ON HARDWARE.
-//
 // Android-head glue for the phone->DAQiFi USB (OTG) path: enumerate a DAQiFi CDC
 // device, obtain USB permission, then build + connect a UsbStreamingDevice over an
 // AndroidUsbStreamTransport and publish it into the shared ConnectionManager (the
 // same bridge the mobile WiFi shell uses via RegisterConnectedDevice). None of this
 // touches the WiFi/TCP path.
 //
-// Needs on-device validation: the permission grant surviving replug, and that the
-// enumerated device is the CDC-ACM one the transport expects. See
-// docs/mobile-usb-feasibility.md §"Must be validated on device".
+// See docs/usb-on-android.md.
 //
 // NOTE on the namespace shadow: inside a `Daqifi.Avalonia.Android` namespace the root
 // `Android.*` namespace is shadowed — every Android type here is referenced UNqualified

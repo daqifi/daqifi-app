@@ -7,9 +7,7 @@
 // SerialPort. It is platform-neutral: it references only Core + the shared base, never
 // System.IO.Ports and never any Android type, so it lives in the shared library.
 //
-// EXPERIMENTAL, UNVALIDATED ON HARDWARE — see docs/mobile-usb-feasibility.md.
-// The transport it drives (the Android CDC-ACM implementation) needs on-device validation;
-// this class only wires that transport into the existing device/SD/streaming machinery.
+// See docs/usb-on-android.md.
 
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Transport;
