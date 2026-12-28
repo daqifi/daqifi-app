@@ -246,20 +246,26 @@ public sealed class RecordedTestTests : IDisposable
     }
 
     [Fact]
-    public async Task SavingAReport_LeavesTheSerialOut_UntilTheUserWantsIt()
+    public async Task SavingAReport_HasTheSerialOnlyInTheOneReportThatTheUserWantsItIn()
     {
         var asked = new List<bool>();
+        string? problem = null;
         var tests = new TestViewModel(new LimitSetStore(Path.Combine(_folder, "tests.json")), (_, _, _, _, withSerial) =>
         {
             asked.Add(withSerial);
-            return Task.FromResult<string?>(null);
+            return Task.FromResult(problem);
         });
         var recording = new ArrayRecording([1, 2, 3]);
         tests.Show(recording, RecordedTest.Run(recording, [(new SignalKey(Serial, "AI0"), "V")], new LimitSet(Guid.Empty, "Pump", [Limit("AI0", 0, 5)]), default)!, T0);
         await tests.ExportCommand.ExecuteAsync(null);
         tests.IsSerialInReport = true;
+        problem = "The report could not be written. Try again.";
         await tests.ExportCommand.ExecuteAsync(null);
         Assert.Equal([false, true], asked);
+        problem = null;
+        await tests.ExportCommand.ExecuteAsync(null);
+        await tests.ExportCommand.ExecuteAsync(null);
+        Assert.Equal([false, true, true, false], asked);
     }
 
     private static ReportFonts Fonts()

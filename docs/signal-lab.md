@@ -181,7 +181,7 @@ on each recording. A person may ship a product because the app says PASS, so the
 `RecordedTest` has these rules, and `LimitTests.json` has the tests. The report is a PDF that `TestReport` draws with Skia, which is
 in each head already. Its plots have the lowest and the highest sample of each of 600 columns, so the sample that failed is
 always in the picture. It has no serial number unless the user checks the box for it, because a report is often sent to others.
-The box is off each time that the app starts. A name in Chinese or Japanese makes the file about 10 MB, because the whole font of the system goes into it.
+The box is off again after each saved report. A name in Chinese or Japanese makes the file about 10 MB, because the whole font of the system goes into it.
 
 In `SignalLabRecordings.json` the tool is the limits, with a mark that it was the test: an older app would take a name that
 it does not know for a damaged file.

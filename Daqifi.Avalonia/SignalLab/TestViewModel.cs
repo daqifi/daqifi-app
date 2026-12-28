@@ -190,7 +190,8 @@ public sealed partial class TestViewModel : ObservableObject
     private string _problem = string.Empty;
 
     /// <summary>
-    /// The report names the device by its serial number. Off each time that the app starts, because a report is often sent to others.
+    /// The report names the device by its serial number. For one report only, because a report is often sent to others, and a
+    /// box that stays checked is easy to miss at the next recording.
     /// </summary>
     [ObservableProperty]
     private bool _isSerialInReport;
@@ -268,6 +269,8 @@ public sealed partial class TestViewModel : ObservableObject
         if (_shown is not var (recording, result, origin)) { return; }
         Problem = string.Empty;
         Problem = await _export(result.Test.Name, recording, result, origin, IsSerialInReport) ?? string.Empty;
+        // After a problem the user tries again and wants the same report.
+        if (Problem.Length == 0) { IsSerialInReport = false; }
     }
 
     /// <summary>The channel that a new limit is for.</summary>
