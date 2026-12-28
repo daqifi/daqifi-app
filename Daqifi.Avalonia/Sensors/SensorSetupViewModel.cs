@@ -48,9 +48,10 @@ public sealed partial class SensorFieldViewModel : ObservableObject
 /// </summary>
 public sealed partial class SensorSetupViewModel : ObservableObject
 {
-    /// <summary>A measured point is the mean of this many readings, because one reading has the noise of the input.</summary>
-    private const int Readings = 20;
-    private static readonly TimeSpan BetweenReadings = TimeSpan.FromMilliseconds(25);
+    /// <summary>A measured point is the mean of the samples of this time, because one sample has the noise of the input.</summary>
+    internal static readonly TimeSpan MeasureTime = TimeSpan.FromMilliseconds(500);
+    /// <summary>How long a measurement waits for its first sample. The slowest rate is one in a second.</summary>
+    internal static readonly TimeSpan LongestWait = TimeSpan.FromSeconds(3);
 
     private readonly TimeProvider _clock;
 
@@ -156,18 +157,45 @@ public sealed partial class SensorSetupViewModel : ObservableObject
             : $"Now {measured}, which this sensor cannot give.";
     }
 
-    /// <summary>The mean of the readings of the next half second, or null with no value.</summary>
+    /// <summary>
+    /// The mean of the samples that come in <see cref="MeasureTime"/> from now. Null when none came in
+    /// <see cref="LongestWait"/>, and <see cref="Problem"/> then says what to do.
+    /// </summary>
     internal async Task<double?> MeasureAsync()
     {
-        if (Channel.UnscaledValue is null || !Channel.IsActive) { return null; }
+        var gate = new Lock();
         double sum = 0;
-        for (var i = 0; i < Readings; i++)
+        var count = 0;
+        // On the device thread, once for each sample: the value that this sample brought.
+        void Take(object? sender, EventArgs e)
         {
-            if (i > 0) { await Task.Delay(BetweenReadings, _clock); }
-            sum += Channel.UnscaledValue ?? 0;
+            if (Channel.UnscaledValue is not { } volts) { return; }
+            lock (gate)
+            {
+                sum += volts;
+                count++;
+            }
         }
 
-        return sum / Readings;
+        Channel.SampleReceived += Take;
+        try
+        {
+            for (var waited = TimeSpan.Zero; waited < LongestWait; waited += MeasureTime)
+            {
+                await Task.Delay(MeasureTime, _clock);
+                lock (gate)
+                {
+                    if (count > 0) { return sum / count; }
+                }
+            }
+        }
+        finally
+        {
+            Channel.SampleReceived -= Take;
+        }
+
+        Problem = "No reading came from this input. Turn the channel on, start the live view, and measure again.";
+        return null;
     }
 
     /// <summary>Gives the channel the expression and the unit, and turns its scaling on.</summary>

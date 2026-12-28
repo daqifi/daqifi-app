@@ -85,11 +85,47 @@ public class SensorSetupTests
         var setup = Setup("Two known points", out var channel);
         channel.ScaleExpression = "x * 100";
         channel.IsScalingActive = true;
+        channel.ActiveSample = new DataSample { Value = 9 };
+
+        var measuring = setup.Fields[0].MeasureCommand.ExecuteAsync(null);
+        channel.ActiveSample = new DataSample { Value = 1 };
+        channel.ActiveSample = new DataSample { Value = 1.5 };
+        await measuring;
+
+        // The mean of the samples that came after the click, without the one before it.
+        Assert.Equal(1.25.ToString(CultureInfo.CurrentCulture), setup.Fields[0].Text);
+    }
+
+    [Fact]
+    public async Task Measure_waits_for_the_next_sample_of_a_slow_stream()
+    {
+        var setup = Setup("Two known points", out var channel);
+        channel.ActiveSample = new DataSample { Value = 9 };
+
+        var measuring = setup.Fields[0].MeasureCommand.ExecuteAsync(null);
+        await Task.Delay(SensorSetupViewModel.MeasureTime * 1.5);
+        Assert.False(measuring.IsCompleted);
+        channel.ActiveSample = new DataSample { Value = 2 };
+        await measuring;
+
+        Assert.Equal("2", setup.Fields[0].Text);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Measure_never_takes_an_old_voltage(bool isStopped)
+    {
+        var setup = Setup("Two known points", out var channel);
         channel.ActiveSample = new DataSample { Value = 1.25 };
+        if (isStopped) { channel.ActiveSample = null; }
+        setup.RefreshNow();
+        Assert.Equal(isStopped, setup.Now == "Start the channel to see its value here.");
 
         await setup.Fields[0].MeasureCommand.ExecuteAsync(null);
 
-        Assert.Equal(1.25.ToString(CultureInfo.CurrentCulture), setup.Fields[0].Text);
+        Assert.Empty(setup.Fields[0].Text);
+        Assert.StartsWith("No reading came from this input.", setup.Problem, StringComparison.Ordinal);
     }
 
     [Fact]

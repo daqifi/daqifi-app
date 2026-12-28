@@ -593,6 +593,11 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
                 Volatile.Write(ref _unscaledValue, value.Value);
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
+            else
+            {
+                // The stream stopped: the last voltage is no longer the one on the input.
+                Volatile.Write(ref _unscaledValue, double.NaN);
+            }
 
             if (expression != null && value != null && !TryScale(
                     expression, value, held?.Decimals ?? _scaledDecimals, held is not null ? held.Unit : Volatile.Read(ref _scaledUnit)))

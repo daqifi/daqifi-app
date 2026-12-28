@@ -2558,10 +2558,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         foreach (var channel in DataChannels)
         {
-            if (channel.ActiveSample != null)
-            {
-                channel.ActiveSample = null;
-            }
+            // Also when it is null: a channel whose scaling refused each sample still has their voltage.
+            channel.ActiveSample = null;
         }
     }
 
