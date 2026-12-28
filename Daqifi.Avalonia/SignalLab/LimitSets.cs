@@ -8,7 +8,21 @@ namespace Daqifi.SignalLab;
 public sealed record ChannelLimit(string Channel, string DeviceSerial, string Unit, double? Low, double? High);
 
 /// <summary>A test that a recording can pass or fail: a name, and a limit for each channel.</summary>
-public sealed record LimitSet(Guid Id, string Name, IReadOnlyList<ChannelLimit> Limits);
+public sealed record LimitSet(Guid Id, string Name, IReadOnlyList<ChannelLimit> Limits)
+{
+    /// <summary>
+    /// "Board 1" for the device of a limit, or an empty text when all the limits are for one device. Two devices have channels
+    /// with the same names, and a report that hides the serial numbers must still say which of them failed.
+    /// </summary>
+    public string BoardOf(ChannelLimit limit)
+    {
+        var devices = Limits.Select(l => l.DeviceSerial).Distinct().ToList();
+        return devices.Count > 1 ? $"Board {devices.IndexOf(limit.DeviceSerial) + 1}" : string.Empty;
+    }
+
+    /// <summary>The channel of a limit, with its board when there is more than one.</summary>
+    public string NameOf(ChannelLimit limit) => BoardOf(limit) is { Length: > 0 } board ? $"{limit.Channel}, {board}" : limit.Channel;
+}
 
 /// <summary>The file of <see cref="LimitSetStore"/>.</summary>
 public sealed record LimitSetFile

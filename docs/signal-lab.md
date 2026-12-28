@@ -174,6 +174,8 @@ on each recording. A person may ship a product because the app says PASS, so the
 - A new limit takes the old result away at once.
 - A limit belongs to a channel by its name. When two devices have that name, the device that the limit was made on
   decides. So one test serves each board, and a recording of two other boards is INCOMPLETE.
+- A test for two boards needs both. The table calls them Board 1 and Board 2 and shows their serial numbers, and the report has the
+  same names. One of them can be another board than the one in the test, but not both, because nobody could tell which is which.
 - A value has six digits, or all of them when six would hide on which side of the limit it is.
 
 `RecordedTest` has these rules, and `LimitTests.json` has the tests. The report is a PDF that `TestReport` draws with Skia, which is

@@ -92,7 +92,8 @@ internal sealed class TestReport
     }
 
     internal static IReadOnlyList<string> SerialsOf(RecordedTest result) =>
-        [.. result.Channels.Select(c => c.Signal?.DeviceSerial).OfType<string>().Distinct().Select(DeviceSerials.ToDisplay)];
+        [.. result.Channels.Where(c => c.Signal is not null)
+            .Select(c => $"{result.Test.BoardOf(c.Limit)} {DeviceSerials.ToDisplay(c.Signal!.Value.DeviceSerial)}".Trim()).Distinct()];
 
     private void AddHead(RecordedTest result, DateTime now, bool withSerial)
     {
@@ -163,7 +164,7 @@ internal sealed class TestReport
             var details = Wrap(TestText.Detail(channel, origin), 8.5f, Width).ToArray();
             string[][] cells =
             [
-                Wrap(channel.Limit.Channel, 9.5f, at[1] - at[0] - 8).ToArray(),
+                Wrap(result.Test.NameOf(channel.Limit), 9.5f, at[1] - at[0] - 8).ToArray(),
                 Wrap(RecordedTest.TextOf(channel.Limit.Low, channel.Limit.Unit), 9.5f, at[2] - at[1] - 8).ToArray(),
                 Wrap(RecordedTest.TextOf(channel.Limit.High, channel.Limit.Unit), 9.5f, at[3] - at[2] - 8).ToArray(),
                 Wrap(TestText.Measured(channel), 9.5f, right - at[3] - 78).ToArray(),
@@ -209,7 +210,7 @@ internal sealed class TestReport
         {
             var columns = PlotColumns.Read(recording, channel.Signal!.Value, from, to, PlotColumnsCount) ?? throw new RecordingGoneException();
             Need(PlotHeight + 46);
-            Text(channel.Limit.Channel, Margin, _y + 10, 10, Ink, isBold: true);
+            Text(result.Test.NameOf(channel.Limit), Margin, _y + 10, 10, Ink, isBold: true);
             _y += 18;
             AddPlot(channel, columns, (from - origin) / (double)TimeSpan.TicksPerMillisecond, (to - origin) / (double)TimeSpan.TicksPerMillisecond);
             _y += PlotHeight + 28;

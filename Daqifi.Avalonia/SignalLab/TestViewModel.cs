@@ -2,13 +2,14 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
 
 /// <summary>The limit of one channel in the table of a test, and what the recording says about it.</summary>
-public sealed partial class TestLimitViewModel(ChannelLimit limit, Action<TestLimitViewModel> changed, Action<TestLimitViewModel> removed, Action<LimitEvent> chosen)
+public sealed partial class TestLimitViewModel(ChannelLimit limit, string board, Action<TestLimitViewModel> changed, Action<TestLimitViewModel> removed, Action<LimitEvent> chosen)
     : ObservableObject
 {
     private LimitEvent? _first;
@@ -17,15 +18,20 @@ public sealed partial class TestLimitViewModel(ChannelLimit limit, Action<TestLi
 
     public string Channel => Limit.Channel;
 
+    /// <summary>The device of the limit when the test has more than one, or an empty text. The report has the same number for it.</summary>
+    public string Board => board.Length == 0 ? string.Empty : $"{board}, {DeviceSerials.ToDisplay(Limit.DeviceSerial)}";
+
     public string Unit => Limit.Unit;
 
-    public string LowName => $"Lowest value of {Channel}";
+    private string Name => board.Length == 0 ? Channel : $"{Channel} of {board}";
 
-    public string HighName => $"Highest value of {Channel}";
+    public string LowName => $"Lowest value of {Name}";
 
-    public string RemoveName => $"Remove the limit of {Channel}";
+    public string HighName => $"Highest value of {Name}";
 
-    public string ShowName => $"Show on the plot where {Channel} was past the limit first";
+    public string RemoveName => $"Remove the limit of {Name}";
+
+    public string ShowName => $"Show on the plot where {Name} was past the limit first";
 
     public string LowText { get => TextOf(Limit.Low); set => Change(Limit with { Low = LimitsViewModel.Read(value, Limit.Low) }); }
 
@@ -317,7 +323,7 @@ public sealed partial class TestViewModel : ObservableObject
     {
         IsAskingToDelete = false;
         Rows.Clear();
-        foreach (var limit in Selected?.Limits ?? []) { Rows.Add(new TestLimitViewModel(limit, OnLimitChanged, Remove, first => FailureChosen?.Invoke(first))); }
+        foreach (var limit in Selected?.Limits ?? []) { Rows.Add(new TestLimitViewModel(limit, Selected!.BoardOf(limit), OnLimitChanged, Remove, first => FailureChosen?.Invoke(first))); }
         ShowNothing(string.Empty);
         Changed?.Invoke();
     }

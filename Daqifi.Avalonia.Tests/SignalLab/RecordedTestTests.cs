@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Device;
 using System.Text;
 using Avalonia.Media;
 using Avalonia.Platform;
@@ -85,6 +86,50 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal(TestVerdict.Pass, On("SN1", "SN2"));
         // Nobody can tell which of the two it is for.
         Assert.Equal(TestVerdict.Incomplete, On("SN2", "SN3"));
+    }
+
+    /// <summary>One board must not stand in for two, whether they have the same channel or not.</summary>
+    [Theory]
+    [InlineData("SN1:AI0 SN2:AI0", TestVerdict.Pass)]
+    [InlineData("SN1:AI0", TestVerdict.Incomplete)]
+    [InlineData("SN1:AI0 SN3:AI0", TestVerdict.Pass)]
+    [InlineData("SN3:AI0", TestVerdict.Incomplete)]
+    [InlineData("SN3:AI0 SN4:AI0", TestVerdict.Incomplete)]
+    [InlineData("SN1:AI0 SN3:AI0 SN4:AI0", TestVerdict.Incomplete)]
+    [InlineData("SN3:AI0 SN3:AI1", TestVerdict.Incomplete, "AI1")]
+    [InlineData("SN1:AI0 SN1:AI1", TestVerdict.Incomplete, "AI1")]
+    public void TestForTwoBoards_NeedsBoth(string recorded, TestVerdict expected, string second = "AI0")
+    {
+        var test = new LimitSet(Guid.NewGuid(), "Test", [new ChannelLimit("AI0", "SN1", "V", 0, 5), new ChannelLimit(second, "SN2", "V", 0, 5)]);
+        var signals = recorded.Split(' ').Select(s => s.Split(':')).Select(s => (new SignalKey(s[0], s[1]), "V")).ToArray();
+        var result = RecordedTest.Run(new ArrayRecording([1, 2, 3]), signals, test, default)!;
+        Assert.Equal(expected, result.Verdict);
+        var measured = result.Channels.Select(c => c.Signal).OfType<SignalKey>().ToArray();
+        Assert.Equal(measured.Distinct(), measured);
+    }
+
+    [Fact]
+    public void TwoBoardsWithOneChannelName_HaveTheirOwnResultAndName()
+    {
+        var test = new LimitSet(Guid.NewGuid(), "Pumps", [new ChannelLimit("AI0", "4711", "V", 0, 5), new ChannelLimit("AI0", "4712", "V", 0, 2)]);
+        var recording = new ArrayRecording([1, 2, 3]);
+        var result = RecordedTest.Run(recording, [(new SignalKey("4711", "AI0"), "V"), (new SignalKey("4712", "AI0"), "V")], test, default)!;
+        Assert.Equal([("AI0, Board 1", TestVerdict.Pass), ("AI0, Board 2", TestVerdict.Fail)], result.Channels.Select(c => (test.NameOf(c.Limit), c.Verdict)));
+        Assert.Equal([$"Board 1 {DeviceSerials.ToDisplay("4711")}", $"Board 2 {DeviceSerials.ToDisplay("4712")}"], TestReport.SerialsOf(result));
+
+        var store = new LimitSetStore(Path.Combine(_folder, "tests.json"));
+        store.Save(test);
+        var editor = new TestViewModel(store);
+        editor.Load();
+        Assert.Equal([$"Board 1, {DeviceSerials.ToDisplay("4711")}", $"Board 2, {DeviceSerials.ToDisplay("4712")}"], editor.Rows.Select(r => r.Board));
+        Assert.Equal("Highest value of AI0 of Board 2", editor.Rows[1].HighName);
+        editor.Rows[1].RemoveCommand.Execute(null);
+        Assert.Equal(string.Empty, Assert.Single(editor.Rows).Board);
+
+        // For the eye: DAQIFI_KEEP_REPORT_TWO names a file for the report.
+        using var fonts = Fonts();
+        var pdf = TestReport.Create(recording, result, T0, new DateTime(2026, 1, 2), fonts, isA4: true, withSerial: false);
+        if (Environment.GetEnvironmentVariable("DAQIFI_KEEP_REPORT_TWO") is { Length: > 0 } path) { File.WriteAllBytes(path, pdf); }
     }
 
     [Fact]

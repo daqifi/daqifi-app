@@ -44,9 +44,10 @@ public sealed record RecordedTest(LimitSet Test, RecordingFacts? Facts, IReadOnl
     public static RecordedTest? Run(IRecording recording, IReadOnlyList<(SignalKey Key, string Unit)> signals, LimitSet test, CancellationToken cancellationToken)
     {
         var channels = new List<ChannelResult>();
+        var devices = DevicesOf(signals, test.Limits);
         foreach (var limit in test.Limits)
         {
-            var (signal, problem) = Find(signals, limit);
+            var (signal, problem) = Find(signals, limit, devices[limit.DeviceSerial]);
             if (problem.Length == 0) { problem = ProblemOf(limit); }
             if (signal is not { } key || problem.Length > 0)
             {
@@ -62,19 +63,43 @@ public sealed record RecordedTest(LimitSet Test, RecordingFacts? Facts, IReadOnl
     }
 
     /// <summary>
-    /// The channel that the limit is for: the one of its device, or the one with that name when the recording is of another device.
-    /// So one test serves each board that a user tests with.
+    /// The device of the recording for each device of the test. A device that is in both is itself. When one device of the test is
+    /// left, another one of the recording can stand in for it, so one test serves each board that a user tests with. Two devices
+    /// that are left get none: nobody can tell which is which, and one must not stand in for both.
     /// </summary>
-    private static (SignalKey? Signal, string Problem) Find(IReadOnlyList<(SignalKey Key, string Unit)> signals, ChannelLimit limit)
+    private static Dictionary<string, (string? Serial, string Problem)> DevicesOf(
+        IReadOnlyList<(SignalKey Key, string Unit)> signals, IReadOnlyList<ChannelLimit> limits)
     {
-        var named = signals.Where(s => s.Key.Name == limit.Channel).ToArray();
-        if (named.FirstOrDefault(s => s.Key.DeviceSerial == limit.DeviceSerial) is { Key.Name: not null } own) { named = [own]; }
-        return named switch
+        var recorded = signals.Select(s => s.Key.DeviceSerial).ToHashSet();
+        var tested = limits.Select(l => l.DeviceSerial).ToHashSet();
+        var devices = tested.Where(recorded.Contains).ToDictionary(d => d, d => ((string?)d, string.Empty));
+        string[] left = [.. tested.Except(recorded)];
+        var channels = limits.Where(l => left.Contains(l.DeviceSerial)).Select(l => l.Channel).ToHashSet();
+        string[] others = [.. signals.Where(s => !tested.Contains(s.Key.DeviceSerial) && channels.Contains(s.Key.Name)).Select(s => s.Key.DeviceSerial).Distinct()];
+        foreach (var device in left)
+        {
+            devices[device] = others switch
+            {
+                [] => (null, tested.Count > 1 ? "This board is not in the recording." : "This channel is not in the recording."),
+                [var other] when left.Length == 1 => (other, string.Empty),
+                _ when left.Length == 1 => (null, "More than one device has a channel with this name."),
+                _ => (null, "The recording is of other boards, and nobody can tell which of them this limit is for."),
+            };
+        }
+
+        return devices;
+    }
+
+    private static (SignalKey? Signal, string Problem) Find(
+        IReadOnlyList<(SignalKey Key, string Unit)> signals, ChannelLimit limit, (string? Serial, string Problem) device)
+    {
+        if (device.Serial is not { } serial) { return (null, device.Problem); }
+        var found = signals.Where(s => s.Key == new SignalKey(serial, limit.Channel)).ToArray();
+        return found switch
         {
             [] => (null, "This channel is not in the recording."),
-            [var one] when one.Unit != limit.Unit => (one.Key, $"The limit is in {NameOf(limit.Unit)}, and the recording is in {NameOf(one.Unit)}."),
-            [var one] => (one.Key, string.Empty),
-            _ => (null, "More than one device has a channel with this name."),
+            [var one, ..] when one.Unit != limit.Unit => (one.Key, $"The limit is in {NameOf(limit.Unit)}, and the recording is in {NameOf(one.Unit)}."),
+            [var one, ..] => (one.Key, string.Empty),
         };
 
         static string NameOf(string unit) => unit.Length == 0 ? "scaled values with no unit" : unit;

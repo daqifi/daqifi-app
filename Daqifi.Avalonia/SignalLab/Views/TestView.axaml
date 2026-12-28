@@ -136,6 +136,7 @@
                                         <TextBlock Text="{Binding Channel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="{DynamicResource FontSizeSmall}"
                                                    Foreground="{DynamicResource TextPrimary}" ToolTip.Tip="{Binding Channel}"/>
                                         <TextBlock Text="{Binding Unit}" Classes="readoutLabel" IsVisible="{Binding !!Unit.Length}"/>
+                                        <TextBlock Text="{Binding Board}" Classes="note" IsVisible="{Binding !!Board.Length}"/>
                                     </StackPanel>
                                     <TextBox Grid.Column="1" Classes="number" Text="{Binding LowText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding LowText, Mode=OneWay}"
                                              PlaceholderText="lowest" AutomationProperties.Name="{Binding LowName}"/>
