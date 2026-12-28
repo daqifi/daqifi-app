@@ -101,6 +101,9 @@
 		</PackageReference>
 		<PackageReference Include="NCalcSync" Version="7.7.0" />
 		<PackageReference Include="NLog" Version="6.2.2" />
+		<!-- Writes the PDF of a test report. It is the version that Avalonia.Skia brings to each head, so no
+		     head gets another file. Change the two together. -->
+		<PackageReference Include="SkiaSharp" Version="3.119.4" />
 		<PackageReference Include="Sentry" Version="7.1.1" />
 		<!-- AppLogger reads this back via AssemblyMetadata at startup (see ResolveSentryDsn).
 		     Overridable per build: -p:SentryDsn= disables reporting entirely, and

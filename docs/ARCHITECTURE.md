@@ -153,7 +153,7 @@ folder in the local application data of the user.
 | `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings |
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
-| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json` | the class with the same purpose |
+| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json` | the class with the same purpose |
 | `Logs/DAQifiAppLog.log` | `AppLogger` |
 
 **Set `DAQIFI_DATA_DIR` to an empty folder when you run the app for a test.** Use a full path.
@@ -244,6 +244,7 @@ missing part is there:
 | The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
 | The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |
 | The spectrum and the histogram of a recording | `RecordedLabViewModel`, `RecordedSpectrum`, `IRecording`, `RecordedLabPanel`, `RecordedLabPhoneView` |
+| A test with limits, and its PDF report | `RecordedTest` (the rules), `TestViewModel`, `LimitSetStore`, `TestReport` |
 | A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
 | The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |

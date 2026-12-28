@@ -26,6 +26,15 @@ public sealed record RecordedLabState
     public AlarmKind LimitKind { get; init; }
     public double? LimitLevel { get; init; }
     public double LimitHysteresis { get; init; }
+
+    /// <summary>
+    /// The tool was the test, and <see cref="Tool"/> is the limits. An older app would not know the name of the test, and
+    /// would take the file for a damaged one.
+    /// </summary>
+    public bool IsTest { get; init; }
+
+    /// <summary>The test that was selected.</summary>
+    public Guid? TestId { get; init; }
 }
 
 /// <summary>The file of <see cref="RecordedLabStore"/>.</summary>

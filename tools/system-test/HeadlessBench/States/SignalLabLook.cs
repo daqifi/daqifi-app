@@ -531,11 +531,13 @@ internal static partial class HeadlessBench
         var window = new Rect(main.Bounds.Size);
         // What is outside of the panel is cut off, also when the window is wider. A list that scrolls can be longer.
         var room = window.Intersect(new Rect(panel.Bounds.Size).TransformToAABB(panel.TransformToVisual(main)!.Value));
+        // What scrolls up and down can go on below the window, but not beside it.
+        var page = new Rect(window.X, -10_000, window.Width, 20_000);
         var outside = panel.GetVisualDescendants().OfType<Control>().Prepend(panel)
             .Where(c => c.IsEffectivelyVisible && c is TextBlock or Button or ComboBox or RadioButton or LabPlot or DockedPanel)
             .Where(c => c.FindAncestorOfType<BetaMark>() is null)
             .Where(c => c.Bounds.Width > 0 && c.TransformToVisual(main) is { } place
-                && !(c.FindAncestorOfType<ScrollViewer>() is null ? room : window).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
+                && !(c.FindAncestorOfType<ScrollViewer>() is { } scroll ? scroll.Extent.Height > scroll.Viewport.Height + 1 ? page : window : room).Inflate(0.5).Contains(new Rect(c.Bounds.Size).TransformToAABB(place)))
             .Select(c => c is TextBlock text ? $"\"{text.Text}\"" : c.GetType().Name).ToList();
         message = $"panel {panel.Bounds.Width:F0} x {panel.Bounds.Height:F0} in a window of {window.Width:F0} x {window.Height:F0}; outside: {(outside.Count == 0 ? "nothing" : string.Join(", ", outside))}; {BetaMarkOf(panel, out var isMarked)}";
         return outside.Count == 0 && isMarked;
@@ -835,6 +837,7 @@ internal static partial class HeadlessBench
             $"{lab.Histogram.Count} samples, mean {lab.Histogram.Mean}, RMS {lab.Histogram.Rms}", shot, 0);
         CheckRecordedTriggers(main, lab, id, expected);
         CheckRecordedLimits(main, lab, id, expected);
+        CheckRecordedTest(main, lab, id, expected);
         lab.IsSpectrum = true;
         PumpFor(TimeSpan.FromMilliseconds(300));
         if (id != 1) { return; }
@@ -851,6 +854,11 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(400));
         Step(1, "LAB-LOOK", "recorded-limits-smallest", FitsInWindow<RecordedLabPanel>(main, out var limitFit), limitFit,
             Capture(main, "lab-16-recorded-limits-smallest"), 0);
+        lab.IsTest = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(400));
+        Step(1, "LAB-LOOK", "recorded-test-smallest", FitsInWindow<RecordedLabPanel>(main, out var testFit), testFit,
+            Capture(main, "lab-18-recorded-test-smallest"), 0);
         lab.IsSpectrum = true;
         PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(400));
@@ -863,9 +871,9 @@ internal static partial class HeadlessBench
         CheckHeaderWidths<RecordedLabPanel>(main, "recorded-header", "RecordedLabSignal", tool =>
             {
                 // Not the buttons: the smallest panel has a list in their place.
-                (lab.IsCapture, lab.IsLimits, lab.IsHistogram, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Histogram", tool == "Spectrum");
+                (lab.IsCapture, lab.IsLimits, lab.IsTest, lab.IsHistogram, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Test", tool == "Histogram", tool == "Spectrum");
                 PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
-            }, ["Capture", "Limits", "Histogram", "Spectrum"],
+            }, ["Capture", "Limits", "Test", "Histogram", "Spectrum"],
             [RecordedLabPanel.WidthForNames, RecordedLabPanel.WidthForBeta, RecordedLabPanel.WidthForReadouts, RecordedLabPanel.WidthForLevels, RecordedLabPanel.WidthForBin]);
         main.Width = 1440;
         main.Height = 900;
@@ -917,6 +925,43 @@ internal static partial class HeadlessBench
         var count = lab.Limits.HasRows ? double.Parse(lab.Limits.Count, System.Globalization.NumberStyles.Number) : 0;
         Step(1, "LAB-LOOK", $"recorded-limits-{id}", isDone && Math.Abs(count - expected) <= 2 && lab.MarkerTo > lab.MarkerAt,
             $"{lab.Limits.Count} of about {expected:F0}, {lab.Limits.Total} in all, {lab.Limits.Farthest}; the search took {search} ms", shot, 0);
+    }
+
+    /// <summary>A test with two channels: one passes and one does not. The report has both.</summary>
+    private static void CheckRecordedTest(Window main, RecordedLabViewModel lab, int id, long samples)
+    {
+        lab.IsTest = true;
+        PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(main, $"lab-18-recorded-test-start-{id}");
+        var clock = Stopwatch.StartNew();
+        if (lab.Test.Rows.Count == 0)
+        {
+            foreach (var (signal, low, high) in new[] { ("AI0", "0.5", "3.3"), ("AI2", "3", "4") })
+            {
+                lab.SelectedSignal = lab.Signals.Single(s => s.Name == signal);
+                Pump();
+                Press(main, "AddTestLimit");
+                PumpFor(TimeSpan.FromMilliseconds(100));
+                TypeAndEnter(main, $"Lowest value of {signal}", low);
+                TypeAndEnter(main, $"Highest value of {signal}", high);
+            }
+
+            TypeAndEnter(main, "Name of the test", "Pump acceptance");
+            // This box has no number, so Enter does not apply it: leaving it does.
+            main.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "Highest value of AI2").Focus();
+        }
+
+        var isDone = PumpUntil(() => lab.Test.HasVerdict && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var elapsed = clock.ElapsedMilliseconds;
+        lab.Test.Rows[0].ShowFirstCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var shot = Capture(main, $"lab-18-recorded-test-{id}");
+        Step(1, "LAB-LOOK", $"recorded-test-{id}",
+            isDone && lab.Test is { VerdictText: "FAIL", Name: "Pump acceptance" } && lab.Test.Rows[0].IsFail && lab.Test.Rows[1].IsPass && double.IsFinite(lab.MarkerAt),
+            $"{lab.Test.Summary} {lab.Test.Rows[0].Detail} {samples:N0} samples of each channel in {elapsed} ms", shot, 0);
+        lab.SelectedSignal = lab.Signals[0];
     }
 
     /// <summary>What a person does: a tap on the box, the number in place of the old one, and Enter. The focus stays in the box.</summary>
@@ -1005,6 +1050,13 @@ internal static partial class HeadlessBench
             Step(1, "LAB-LOOK", $"phone-recorded-mark-{session.ID}", !viewer.Lab.IsOpen && marker.IsEffectivelyVisible && double.IsFinite(marker.At),
                 $"the mark is at {marker.At:F0} ms", Capture(host, $"lab-phone-recorded-mark-{session.ID}"), 0);
             Press(host, "ViewerLabButton");
+            viewer.Lab.IsTest = true;
+            var isTested = PumpUntil(() => viewer.Lab.Test.HasVerdict && !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var small = host.GetVisualDescendants().OfType<TestView>().Single().GetVisualDescendants().OfType<Control>()
+                .Where(c => c is Button or TextBox or ComboBox).Where(c => c.IsEffectivelyVisible && c.TemplatedParent is null && c.Bounds.Height < 44).ToArray();
+            Step(1, "LAB-LOOK", $"phone-recorded-test-{session.ID}", isTested && viewer.Lab.Test.IsFail && small.Length == 0,
+                $"{viewer.Lab.Test.Summary} Targets that are too small: {small.Length}", Capture(host, $"lab-phone-recorded-test-{session.ID}"), 0);
             viewer.Lab.IsSpectrum = true;
             Step(1, "LAB-LOOK", $"phone-recorded-{session.ID}", isDone && isWhole && peak.StartsWith("29.5", StringComparison.Ordinal),
                 $"{range}; the largest peak is at {peak}", shot, 0);
@@ -1027,7 +1079,9 @@ internal static partial class HeadlessBench
                 var text = host.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "RecordedLabWarning");
                 var place = new Rect(text.Bounds.Size).TransformToAABB(text.TransformToVisual(host)!.Value);
                 // The limits have a table in place of a plot.
-                Control plot = tool == RecordedTool.Limits
+                Control plot = tool == RecordedTool.Test
+                    ? host.GetVisualDescendants().OfType<TestView>().Single()
+                    : tool == RecordedTool.Limits
                     ? host.GetVisualDescendants().OfType<ListBox>().First(l => AutomationProperties.GetAutomationId(l) == "LimitRows")
                     : host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
                 var beta = BetaMarkOf(host.GetVisualDescendants().OfType<RecordedLabPhoneView>().Single(), out var isMarked);

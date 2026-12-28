@@ -15,6 +15,8 @@ internal sealed class ArrayRecording(double[] values, long[]? times = null) : IR
 
     public Guid? Id { get; init; }
 
+    public RecordingFacts? Facts { get; init; }
+
     /// <summary>The recording was deleted.</summary>
     public bool IsGone { get; set; }
 

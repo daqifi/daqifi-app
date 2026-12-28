@@ -1,0 +1,161 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:TestViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.TestView">
+
+    <!-- A test: its name, a lowest and a highest value for each channel, and whether the recording passes. The
+         verdict is at the left of a wide view and above the rows in a narrow one. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBox">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="MinWidth" Value="0"/>
+        </Style>
+        <Style Selector="TextBox.number">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="labviews:EnterKey.Applies" Value="True"/>
+        </Style>
+        <Style Selector="TextBlock.verdict">
+            <Setter Property="FontWeight" Value="Bold"/>
+            <Setter Property="Foreground" Value="{DynamicResource StatusAmber}"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.verdict.pass">
+            <Setter Property="Foreground" Value="{DynamicResource StatusGreen}"/>
+        </Style>
+        <Style Selector="TextBlock.verdict.fail">
+            <Setter Property="Foreground" Value="{DynamicResource StatusRed}"/>
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <!-- A finger needs more room than a pointer. -->
+        <Style Selector="labviews|TestView.touch Button">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+        <Style Selector="labviews|TestView.touch Button.labIcon">
+            <Setter Property="MinWidth" Value="44"/>
+        </Style>
+        <Style Selector="labviews|TestView.touch TextBox">
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="labviews|TestView.touch ComboBox">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+        <Style Selector="StackPanel.measured">
+            <Setter Property="Grid.Column" Value="3"/>
+        </Style>
+        <Style Selector="labviews|TestView.narrow StackPanel.measured">
+            <Setter Property="Grid.Row" Value="1"/>
+            <Setter Property="Grid.Column" Value="0"/>
+            <Setter Property="Grid.ColumnSpan" Value="5"/>
+            <Setter Property="Margin" Value="0,6,0,0"/>
+        </Style>
+    </UserControl.Styles>
+
+    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <DockPanel>
+            <Border x:Name="Side" DockPanel.Dock="Left" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,1,0" Padding="16,10,16,10">
+                <StackPanel Spacing="10">
+                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="2">
+                        <ComboBox ItemsSource="{Binding Tests}" SelectedItem="{Binding Selected, Mode=TwoWay}" PlaceholderText="No test yet"
+                                  HorizontalAlignment="Stretch" FontSize="{DynamicResource FontSizeSmall}"
+                                  AutomationProperties.AutomationId="TestChoice" AutomationProperties.Name="Test">
+                            <ComboBox.ItemTemplate>
+                                <DataTemplate x:DataType="lab:LimitSet">
+                                    <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                </DataTemplate>
+                            </ComboBox.ItemTemplate>
+                        </ComboBox>
+                        <Button Grid.Column="1" Classes="labIcon" Command="{Binding NewCommand}"
+                                AutomationProperties.AutomationId="NewTest" AutomationProperties.Name="New test" ToolTip.Tip="New test">
+                            <i:Icon Value="mdi-plus" FontSize="16"/>
+                        </Button>
+                        <Button Grid.Column="2" Classes="labIcon" Command="{Binding AskToDeleteCommand}"
+                                AutomationProperties.AutomationId="DeleteTest" AutomationProperties.Name="Delete this test" ToolTip.Tip="Delete this test">
+                            <i:Icon Value="mdi-delete-outline" FontSize="16"/>
+                        </Button>
+                    </Grid>
+                    <StackPanel Spacing="8" IsVisible="{Binding IsAskingToDelete}">
+                        <TextBlock Classes="note" Text="Delete this test and its limits? The recordings stay."/>
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <Button Theme="{StaticResource DangerPillButton}" Command="{Binding DeleteCommand}" Content="Delete test"/>
+                            <Button Theme="{StaticResource PillButton}" Command="{Binding KeepTestCommand}" Content="Keep"/>
+                        </StackPanel>
+                    </StackPanel>
+                    <StackPanel Spacing="2" IsVisible="{Binding HasVerdict}">
+                        <TextBlock Text="{Binding VerdictText}" FontSize="26" Classes="verdict" Classes.pass="{Binding IsPass}" Classes.fail="{Binding IsFail}"
+                                   AutomationProperties.AutomationId="TestVerdict" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock Classes="note" Text="{Binding Summary}" AutomationProperties.AutomationId="TestSummary"/>
+                    </StackPanel>
+                    <Button Theme="{StaticResource AccentPillButton}" Command="{Binding ExportCommand}" IsVisible="{Binding HasVerdict}" Content="Save report"
+                            HorizontalAlignment="Left" AutomationProperties.AutomationId="SaveTestReport"
+                            ToolTip.Tip="A PDF with the result, the limits and a plot of each channel"/>
+                    <TextBlock Classes="note" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Foreground="{DynamicResource StatusAmber}" AutomationProperties.LiveSetting="Polite"/>
+                    <StackPanel Spacing="4" IsVisible="{Binding HasTest}">
+                        <TextBlock Text="NAME" Classes="readoutLabel"/>
+                        <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxLength="80"
+                                 AutomationProperties.AutomationId="TestName" AutomationProperties.Name="Name of the test"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <StackPanel Margin="16,10,20,12" Spacing="10" MaxWidth="640" HorizontalAlignment="Stretch" x:Name="Body">
+                <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="note" MaxWidth="460" HorizontalAlignment="Left"/>
+                <ItemsControl ItemsSource="{Binding Rows}" Grid.IsSharedSizeScope="True" AutomationProperties.AutomationId="TestRows" AutomationProperties.Name="Limits">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="lab:TestLimitViewModel">
+                            <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1" Padding="0,8">
+                                <Grid ColumnSpacing="8" RowDefinitions="Auto,Auto,Auto">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <ColumnDefinition Width="80"/>
+                                        <!-- As wide as the widest one of all the rows, so that the boxes are in line. -->
+                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Measured"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding Channel}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" FontSize="{DynamicResource FontSizeSmall}"
+                                                   Foreground="{DynamicResource TextPrimary}" ToolTip.Tip="{Binding Channel}"/>
+                                        <TextBlock Text="{Binding Unit}" Classes="readoutLabel" IsVisible="{Binding !!Unit.Length}"/>
+                                    </StackPanel>
+                                    <TextBox Grid.Column="1" Classes="number" Text="{Binding LowText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding LowText, Mode=OneWay}"
+                                             PlaceholderText="lowest" AutomationProperties.Name="{Binding LowName}"/>
+                                    <TextBox Grid.Column="2" Classes="number" Text="{Binding HighText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding HighText, Mode=OneWay}"
+                                             PlaceholderText="highest" AutomationProperties.Name="{Binding HighName}"/>
+                                    <StackPanel Classes="measured" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+                                        <TextBlock Text="{Binding VerdictText}" FontSize="{DynamicResource FontSizeSmall}"
+                                                   Classes="verdict" Classes.pass="{Binding IsPass}" Classes.fail="{Binding IsFail}"/>
+                                        <TextBlock Text="{Binding Measured}" Classes="readoutValue"/>
+                                        <Button Classes="labIcon" Command="{Binding ShowFirstCommand}" IsVisible="{Binding IsFail}"
+                                                AutomationProperties.Name="{Binding ShowName}" ToolTip.Tip="Show the first time on the plot">
+                                            <i:Icon Value="mdi-map-marker-outline" FontSize="16"/>
+                                        </Button>
+                                    </StackPanel>
+                                    <Button Grid.Column="4" Classes="labIcon" Command="{Binding RemoveCommand}" VerticalAlignment="Center"
+                                            AutomationProperties.Name="{Binding RemoveName}" ToolTip.Tip="Remove this limit">
+                                        <i:Icon Value="mdi-close" FontSize="14"/>
+                                    </Button>
+                                    <TextBlock Grid.Row="2" Grid.ColumnSpan="5" Text="{Binding Detail}" Classes="note" Margin="0,4,0,0"
+                                               IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                </Grid>
+                            </Border>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Theme="{StaticResource PillButton}" Command="{Binding AddLimitCommand}" Content="{Binding AddText}" HorizontalAlignment="Left"
+                        AutomationProperties.AutomationId="AddTestLimit" ToolTip.Tip="A limit for the channel that is selected above"/>
+            </StackPanel>
+        </DockPanel>
+    </ScrollViewer>
+</UserControl>

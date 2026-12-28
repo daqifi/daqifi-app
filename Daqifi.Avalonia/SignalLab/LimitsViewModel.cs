@@ -153,7 +153,7 @@ public sealed partial class LimitsViewModel(Func<SignalKey, AlarmDefinition?> al
     }
 
     /// <summary>The number in a box. A text that is no number changes nothing.</summary>
-    private static double? Read(string? text, double? last)
+    internal static double? Read(string? text, double? last)
     {
         if (string.IsNullOrWhiteSpace(text)) { return null; }
         return double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) && double.IsFinite(value) ? value : last;

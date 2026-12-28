@@ -121,7 +121,7 @@ groups, the spectrum works better than this at the same percentage.
 
 ### A recording
 
-- The lab below the plot of a recording has the spectrum, the histogram, the triggers and the limits. It
+- The lab below the plot of a recording has the spectrum, the histogram, the triggers, the limits and a test. It
   looks at the part that the plot shows, or at the part between the cursors.
 - It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
@@ -148,6 +148,7 @@ groups, the spectrum works better than this at the same percentage.
   than 20 times the usual interval. When a WiFi stream lost some samples, the lab takes it that the signal
   stayed where it was: an hour past a limit is one line, and not one for each lost packet. The table
   has the first 10,000 times, and the sums are of all.
+- The test says whether the recording passes the limits of the user. See [the next part](#a-test-pass-or-fail).
 - A bin has the same frequency in each frame. So when the sample rate changes in the part, the spectrum is of
   the rate that most of the samples have, and the lab says how many samples are left out.
 - When a part has more samples than the lab reads, a line in the lab says which ones are in the result.
@@ -157,6 +158,30 @@ groups, the spectrum works better than this at the same percentage.
   starts with the last settings, without the levels of another channel.
 - `IRecording` is the only place that knows how a recording is stored. It asks
   `ChannelRangeReader`, which knows how a recording is stored, for one page of samples after the other.
+
+### A test: pass or fail
+
+A test is a name and, for each channel, a lowest value, a highest value, or both. The user makes it one time and uses it
+on each recording. A person may ship a product because the app says PASS, so these rules decide:
+
+- It checks **each sample of the whole recording**, wherever the plot and the cursors are. A pass of the part that
+  happens to show would look like a pass of the recording.
+- One sample past a limit is a FAIL. A value that is equal to the limit is not past it. There is no hysteresis.
+- PASS needs each channel of the test, checked, in a complete recording. When a channel is not in the recording, has another
+  unit or no samples, or when the import of the recording stopped, and nothing failed, the result is INCOMPLETE.
+- Missing samples do not change the result, because a WiFi stream often has some. The result says how long the time is that
+  nobody checked.
+- A new limit takes the old result away at once.
+- A limit belongs to a channel by its name. When two devices have that name, the device that the limit was made on
+  decides. So one test serves each board, and a recording of two other boards is INCOMPLETE.
+- A value has six digits, or all of them when six would hide on which side of the limit it is.
+
+`RecordedTest` has these rules, and `LimitTests.json` has the tests. The report is a PDF that `TestReport` draws with Skia, which is
+in each head already. Its plots have the lowest and the highest sample of each of 600 columns, so the sample that failed is
+always in the picture. A name in Chinese or Japanese makes the file about 10 MB, because the whole font of the system goes into it.
+
+In `SignalLabRecordings.json` the tool is the limits, with a mark that it was the test: an older app would take a name that
+it does not know for a damaged file.
 
 ### What stays, and what the app says
 

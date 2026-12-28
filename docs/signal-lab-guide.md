@@ -35,6 +35,7 @@ device, the button is there when you have kept captures. The button with the bel
 | What is the difference between two channels, or the power? | Math channel |
 | Tell me when the signal is too high. | Alarm |
 | How many times was it too high in this test? | Limits, in Logged Data |
+| Does this recording pass, and can I send somebody the proof? | Test, in Logged Data |
 
 ## Spectrum
 
@@ -137,6 +138,15 @@ and the numbers are of what you see. With cursors, they are of the part between 
   row to see the place on the plot. On a phone, then press **PLOT**, which closes the lab. Open it again for the next row.
 
 ![Each time that a recording was past a limit](images/signal-lab/limits.png)
+
+- **TEST** says if the whole recording passes your limits. Choose a channel, press **ADD LIMIT**, and write the lowest value,
+  the highest value, or both. Then press **SAVE REPORT** for a PDF with the result, the limits and a plot of each channel. On
+  a phone, that opens the share menu.
+
+One sample past a limit is a **FAIL**. **INCOMPLETE** means that something could not be checked, for example a channel that is not in the
+recording. The app keeps your tests, and the next recording gets the one that you used last. Digital channels can't have a limit yet.
+
+![A recording that does not pass a test](images/signal-lab/test.png)
 
 The lab shows a recording again as you left it.
 

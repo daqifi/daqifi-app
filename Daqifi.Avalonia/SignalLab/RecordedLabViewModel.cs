@@ -16,6 +16,7 @@ public enum RecordedTool
     Histogram,
     Capture,
     Limits,
+    Test,
 }
 
 /// <summary>A tool in the list of the phone.</summary>
@@ -53,8 +54,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     /// <param name="library">Where the captures are kept that the user keeps.</param>
     /// <param name="alarmOf">The alarm that a signal has in the live graph.</param>
     /// <param name="store">What the lab showed for each recording.</param>
+    /// <param name="tests">The tests of the user.</param>
     public RecordedLabViewModel(
-        Action<Action>? post = null, CaptureLibrary? library = null, Func<SignalKey, AlarmDefinition?>? alarmOf = null, RecordedLabStore? store = null)
+        Action<Action>? post = null, CaptureLibrary? library = null, Func<SignalKey, AlarmDefinition?>? alarmOf = null, RecordedLabStore? store = null,
+        LimitSetStore? tests = null)
     {
         _store = store ?? RecordedLabStore.CreateDefault();
         _post = post ?? (action => Dispatcher.UIThread.Post(action));
@@ -69,6 +72,9 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         {
             if (e.PropertyName == nameof(Limits.Selected)) { MarkLimit(); }
         };
+        Test = new TestViewModel(tests ?? LimitSetStore.CreateDefault());
+        Test.Changed += Compute;
+        Test.FailureChosen += MarkFailure;
     }
 
     public static IReadOnlyList<RecordedToolChoice> ToolChoices { get; } =
@@ -77,6 +83,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         new(RecordedTool.Histogram, "Histogram", "mdi-chart-histogram"),
         new(RecordedTool.Capture, "Triggered capture", "mdi-pulse"),
         new(RecordedTool.Limits, "Limits", "mdi-format-vertical-align-top"),
+        new(RecordedTool.Test, "Test", "mdi-clipboard-check-outline"),
     ];
 
     public SpectrumViewModel Spectrum { get; }
@@ -86,6 +93,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public CaptureViewModel Capture { get; }
 
     public LimitsViewModel Limits { get; }
+
+    public TestViewModel Test { get; }
 
     /// <summary>The analog channels of the recording.</summary>
     public ObservableCollection<LabSignal> Signals { get; } = [];
@@ -99,7 +108,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(HasPlace))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace))]
     private RecordedTool _tool;
 
     public RecordedToolChoice SelectedTool
@@ -135,8 +144,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     public bool IsLimits { get => Tool == RecordedTool.Limits; set => Choose(RecordedTool.Limits, value); }
 
+    public bool IsTest { get => Tool == RecordedTool.Test; set => Choose(RecordedTool.Test, value); }
+
     /// <summary>Whether the tool shows a detail of one place of the plot.</summary>
-    public bool HasPlace => IsCapture || IsLimits;
+    public bool HasPlace => IsCapture || IsLimits || IsTest;
 
     /// <summary>The place that the tool shows a detail of, on the time axis of the plot in milliseconds. NaN when there is none.</summary>
     [ObservableProperty]
@@ -166,6 +177,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         _last = null;
         _lastStatistics = null;
         _foundLimits = null;
+        _foundTest = null;
+        Test.ShowNothing(string.Empty);
         ForgetTriggers();
         _part = default;
         Signals.Clear();
@@ -247,6 +260,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Histogram.Show(value);
         Capture.Show(value);
         Limits.Show(value);
+        Test.Show(value);
         _foundLimits = null;
         ForgetTriggers();
         Range = RangeHint = Warning = string.Empty;
@@ -264,6 +278,13 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private void Compute()
     {
         Stop();
+        if (IsOpen && IsTest && _recording is { } whole && _part.To != 0)
+        {
+            if (SelectedSignal is { } chosen) { Keep(whole, chosen); }
+            RunTest(whole);
+            return;
+        }
+
         if (!IsOpen || SelectedSignal is not { } signal || _recording is not { } recording || _part.To == 0) { return; }
         if (_part.To <= _part.From)
         {
@@ -385,6 +406,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Histogram.ShowRecorded(null, message);
         Capture.ShowRecorded(null, message);
         Limits.ShowNothing(message);
+        Test.ShowNothing(message);
         ForgetTriggers();
     }
 }

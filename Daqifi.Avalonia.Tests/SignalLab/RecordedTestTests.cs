@@ -1,0 +1,210 @@
+using System.Text;
+using Avalonia.Media;
+using Avalonia.Platform;
+using Daqifi.SignalLab;
+using SkiaSharp;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.SignalLab;
+
+public sealed class RecordedTestTests : IDisposable
+{
+    private const string Serial = "SN1";
+    private static readonly long T0 = ArrayRecording.T0;
+    private readonly string _folder = Directory.CreateTempSubdirectory().FullName;
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Theory]
+    [InlineData(1.0, 3.0, TestVerdict.Pass)] // A value that is equal to its limit is not past it.
+    [InlineData(1.1, 3.0, TestVerdict.Fail)]
+    [InlineData(1.0, 2.9, TestVerdict.Fail)]
+    [InlineData(null, 3.0, TestVerdict.Pass)]
+    [InlineData(1.0, null, TestVerdict.Pass)]
+    [InlineData(null, null, TestVerdict.Incomplete)]
+    [InlineData(3.0, 1.0, TestVerdict.Incomplete)]
+    public void Verdict_IsOfEachSample(double? low, double? high, TestVerdict expected)
+    {
+        var result = Run(new ArrayRecording([2, 1, 2, 3, 2]), Limit("AI0", low, high));
+        Assert.Equal((expected, expected), (result.Verdict, result.Channels[0].Verdict));
+        Assert.Equal(expected == TestVerdict.Incomplete, result.Channels[0].Problem.Length > 0);
+    }
+
+    [Fact]
+    public void OneSampleOfMany_FailsTheTest_AndTheResultSaysWhereItIs()
+    {
+        var values = Enumerable.Repeat(2.0, 10_000).ToArray();
+        values[7_003] = 5.1;
+        values[8_000] = values[8_001] = -1;
+        var channel = Run(new ArrayRecording(values), Limit("AI0", 0, 5)).Channels[0];
+        Assert.Equal((TestVerdict.Fail, 2, 3 * TimeSpan.TicksPerMillisecond), (channel.Verdict, channel.Times, channel.PastTicks));
+        Assert.Equal((T0 + 7_003 * TimeSpan.TicksPerMillisecond, 5.1), (channel.First!.FromTicks, channel.First.Extreme));
+        Assert.Equal((-1, 5.1, 10_000), (channel.Samples.Minimum, channel.Samples.Maximum, channel.Samples.Count));
+        Assert.Contains("2 times, 3.0000 ms in all. The first time is at 0:07.003", TestText.Detail(channel, T0));
+    }
+
+    [Fact]
+    public void ChannelThatCouldNotBeChecked_IsNoPass_AndAFailureWins()
+    {
+        var recording = new ArrayRecording([1, 2, 3]);
+        var missing = Limit("AI7", 0, 5);
+        Assert.Equal(TestVerdict.Incomplete, Run(recording, Limit("AI0", 0, 5), missing).Verdict);
+        Assert.Equal(TestVerdict.Fail, Run(recording, Limit("AI0", 0, 2), missing).Verdict);
+        // The limits are in volts, and the channel has a scale expression now.
+        Assert.Equal(TestVerdict.Incomplete, Run(recording, Limit("AI1", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Incomplete, Run(new ArrayRecording([]), Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Incomplete, Run(recording).Verdict);
+    }
+
+    [Fact]
+    public void ImportThatStopped_IsNoPass()
+    {
+        var facts = new RecordingFacts("Part", new DateTime(2026, 1, 1), IsComplete: false, Missing: string.Empty);
+        Assert.Equal(TestVerdict.Incomplete, Run(new ArrayRecording([1, 2]) { Facts = facts }, Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Pass, Run(new ArrayRecording([1, 2]) { Facts = facts with { IsComplete = true } }, Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Fail, Run(new ArrayRecording([1, 9]) { Facts = facts }, Limit("AI0", 0, 5)).Verdict);
+    }
+
+    [Fact]
+    public void Gap_IsInTheResult()
+    {
+        var times = Enumerable.Range(0, 100).Select(n => T0 + (n < 50 ? n : n + 2000) * TimeSpan.TicksPerMillisecond).ToArray();
+        var channel = Run(new ArrayRecording(Enumerable.Repeat(1.0, 100).ToArray(), times), Limit("AI0", 0, 5)).Channels[0];
+        Assert.Equal((TestVerdict.Pass, 1, 2001 * TimeSpan.TicksPerMillisecond), (channel.Verdict, channel.Gaps, channel.GapTicks));
+        Assert.Contains("not checked", TestText.Detail(channel, T0));
+    }
+
+    [Fact]
+    public void Test_ServesAnotherBoard_ButNotTwoAtOnce()
+    {
+        var recording = new ArrayRecording([1, 2, 3]);
+        var test = new LimitSet(Guid.NewGuid(), "Test", [new ChannelLimit("AI0", "SN1", "V", 0, 5)]);
+        TestVerdict On(params string[] serials) =>
+            RecordedTest.Run(recording, [.. serials.Select(s => (new SignalKey(s, "AI0"), "V"))], test, default)!.Verdict;
+        Assert.Equal(TestVerdict.Pass, On("SN2"));
+        Assert.Equal(TestVerdict.Pass, On("SN1", "SN2"));
+        // Nobody can tell which of the two it is for.
+        Assert.Equal(TestVerdict.Incomplete, On("SN2", "SN3"));
+    }
+
+    [Fact]
+    public void Value_ShowsOnWhichSideOfTheLimitItIs()
+    {
+        var limit = Limit("AI0", 0, 5);
+        Assert.Equal("5.0000001 V", RecordedTest.TextOf(5.0000001, limit));
+        Assert.Equal("5 V", RecordedTest.TextOf(5, limit));
+        Assert.Equal("4.12346 V", RecordedTest.TextOf(4.123456789, limit));
+    }
+
+    [Fact]
+    public void Store_KeepsTheTestsOfAnotherCopyOfTheApp()
+    {
+        var path = Path.Combine(_folder, LimitSetStore.FileName);
+        var (one, other) = (new LimitSetStore(path), new LimitSetStore(path));
+        var (a, b) = (new LimitSet(Guid.NewGuid(), "A", [Limit("AI0", 0.1, null)]), new LimitSet(Guid.NewGuid(), "B", []));
+        one.Save(a);
+        other.Save(b);
+        one.Save(a with { Name = "A2" });
+        Assert.Equal(["A2", "B"], other.Load().Select(t => t.Name));
+        Assert.Equal(a.Limits, other.Load()[0].Limits);
+        other.Delete(a.Id);
+        Assert.Equal(["B"], one.Load().Select(t => t.Name));
+    }
+
+    [Fact]
+    public async Task Lab_ChecksTheWholeRecording_AlsoWhenThePlotShowsAPart()
+    {
+        var values = Enumerable.Repeat(1.0, 1000).ToArray();
+        values[900] = 9;
+        var lab = NewLab();
+        Open(lab, new ArrayRecording(values) { Id = Guid.NewGuid() });
+        lab.SetRange(T0, T0 + 100 * TimeSpan.TicksPerMillisecond);
+        lab.Test.AddLimitCommand.Execute(null);
+        await lab.Work;
+        Assert.Equal((TestVerdict.Incomplete, "Test 1"), (lab.Test.Verdict, lab.Test.Name));
+        lab.Test.Rows[0].HighText = "5";
+        // The verdict of the limits from before is not there while the app checks the new ones.
+        Assert.Null(lab.Test.Verdict);
+        await lab.Work;
+        Assert.Equal(TestVerdict.Fail, lab.Test.Verdict);
+        lab.Test.Rows[0].ShowFirstCommand.Execute(null);
+        Assert.True(double.IsFinite(lab.MarkerAt) && lab.MarkerTo > lab.MarkerAt);
+        lab.Test.Rows[0].HighText = "9";
+        await lab.Work;
+        Assert.Equal(TestVerdict.Pass, lab.Test.Verdict);
+    }
+
+    [Fact]
+    public async Task NextRecording_GetsTheSameTest_AndNoOldVerdict()
+    {
+        var lab = NewLab();
+        Open(lab, new ArrayRecording([1, 1, 1]) { Id = Guid.NewGuid() });
+        lab.Test.AddLimitCommand.Execute(null);
+        lab.Test.Rows[0].HighText = "5";
+        lab.Test.Name = "Pump";
+        await lab.Work;
+        Assert.Equal(TestVerdict.Pass, lab.Test.Verdict);
+        Open(lab, new ArrayRecording([1, 9, 1]) { Id = Guid.NewGuid() });
+        Assert.Null(lab.Test.Verdict);
+        await lab.Work;
+        Assert.Equal((TestVerdict.Fail, "Pump"), (lab.Test.Verdict, lab.Test.Name));
+    }
+
+    /// <summary>An older app does not know the tool, and would take the file for a damaged one.</summary>
+    [Fact]
+    public async Task TheFileOfTheLab_HasNoToolThatAnOlderAppDoesNotKnow()
+    {
+        var id = Guid.NewGuid();
+        var lab = NewLab();
+        Open(lab, new ArrayRecording([1, 1]) { Id = id });
+        lab.Test.NewCommand.Execute(null);
+        await lab.Work;
+        lab.IsOpen = false;
+        Assert.DoesNotContain("\"Tool\": \"Test\"", await File.ReadAllTextAsync(Path.Combine(_folder, "states.json")));
+        var again = NewLab();
+        again.SetRecording(new ArrayRecording([1, 1]) { Id = id }, Signals);
+        Assert.True(again.IsTest);
+    }
+
+    [Fact]
+    public void Report_HasEachPage_AndAnyName()
+    {
+        var values = Enumerable.Range(0, 20_000).Select(n => 2.5 + 2 * Math.Sin(n / 500.0) + (n == 12_345 ? 6 : 0)).ToArray();
+        var recording = new ArrayRecording(values) { Facts = new RecordingFacts("Pump under load", new DateTime(2026, 1, 1, 9, 30, 0), true, "2 gaps, approximately 1.2 s in all") };
+        ChannelLimit[] limits = [Limit("AI0", 0, 5), Limit("AI0", 0, 6), Limit("AI0", null, 6), Limit("AI9", 0, 1)];
+        var test = new LimitSet(Guid.NewGuid(), "Pump test with a name that is so long that it does not fit in one line of the page", limits);
+        var result = RecordedTest.Run(recording, [(new SignalKey(Serial, "AI0"), "V")], test, default)!;
+        using var fonts = Fonts();
+        var pdf = TestReport.Create(recording, result, T0, new DateTime(2026, 1, 2), fonts, isA4: true);
+        if (Environment.GetEnvironmentVariable("DAQIFI_KEEP_REPORT") is { Length: > 0 } path) { File.WriteAllBytes(path, pdf); }
+        var text = Encoding.Latin1.GetString(pdf);
+        Assert.StartsWith("%PDF-", text);
+        Assert.Contains("/Count 2", text);
+        recording.IsGone = true;
+        Assert.Throws<RecordingGoneException>(() => TestReport.Create(recording, result, T0, DateTime.Now, fonts, isA4: true));
+    }
+
+    private static ReportFonts Fonts()
+    {
+        var assets = new StandardAssetLoader();
+        return new ReportFonts(Open("Regular"), Open("SemiBold"));
+        SKTypeface Open(string weight) => SKTypeface.FromStream(assets.Open(new Uri($"avares://Avalonia.Fonts.Inter/Assets/Inter-{weight}.ttf")));
+    }
+
+    private static LabSignal[] Signals => [new(new SignalKey(Serial, "AI0"), Brushes.Red, "V")];
+
+    private RecordedLabViewModel NewLab() => new(
+        action => action(), new CaptureLibrary(_folder), _ => null, new RecordedLabStore(Path.Combine(_folder, "states.json")), new LimitSetStore(Path.Combine(_folder, "tests.json")));
+
+    private static void Open(RecordedLabViewModel lab, IRecording recording)
+    {
+        lab.SetRecording(recording, Signals);
+        (lab.IsOpen, lab.IsTest) = (true, true);
+        lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond);
+    }
+
+    private static ChannelLimit Limit(string channel, double? low, double? high) => new(channel, Serial, "V", low, high);
+
+    private static RecordedTest Run(IRecording recording, params ChannelLimit[] limits) => RecordedTest.Run(
+        recording, [(new SignalKey(Serial, "AI0"), "V"), (new SignalKey(Serial, "AI1"), string.Empty)], new LimitSet(Guid.NewGuid(), "Test", limits), default)!;
+}
