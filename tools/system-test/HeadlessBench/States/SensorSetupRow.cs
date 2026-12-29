@@ -26,7 +26,12 @@ internal static partial class HeadlessBench
             pane.OpenSettingsCommand.Execute(pane.AnalogInputs.First(tile => tile.Channel.Index == 1));
             pane.OpenSensorSetupCommand.Execute(null);
             var setup = pane.SensorSetup!;
-            var isMeasured = Fill(setup);
+            var isWarned = FillAlmostTheSame(setup);
+            BringIntoView(main);
+            Step(1, "SENSOR", "warns", isWarned && ByAutomationId(main, "SensorWarning") is { IsEffectivelyVisible: true },
+                setup.Warning ?? "no warning", Capture(main, "sensor-0-warning"));
+
+            var isMeasured = Fill(setup) && setup.Warning is null;
             BringIntoView(main);
             Step(1, "SENSOR", "opens", isMeasured && setup.Expression.Length > 0 && SensorView(main) is not null,
                 $"the setup is in the drawer; {setup.Expression}; {setup.Now}", Capture(main, "sensor-1-setup"));
@@ -65,6 +70,7 @@ internal static partial class HeadlessBench
     /// <summary>Two known points: the voltage now is 21.5 °C, and 4 V is 80 °C.</summary>
     private static bool Fill(SensorSetupViewModel setup)
     {
+        setup.Fields[0].Text = string.Empty;
         setup.Fields[0].MeasureCommand.Execute(null);
         var isMeasured = PumpUntil(() => setup.Fields[0].Text.Length > 0, TimeSpan.FromSeconds(5));
         setup.Fields[1].Text = "21.5";
@@ -73,6 +79,16 @@ internal static partial class HeadlessBench
         setup.Unit = "°C";
         PumpFor(TimeSpan.FromMilliseconds(500));
         return isMeasured;
+    }
+
+    /// <summary>Two points that only the last digits of the converter tell apart.</summary>
+    private static bool FillAlmostTheSame(SensorSetupViewModel setup)
+    {
+        string[] texts = ["0.0124", "20", "0.0118", "80"];
+        for (var i = 0; i < texts.Length; i++) { setup.Fields[i].Text = texts[i]; }
+        setup.Unit = "°C";
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        return setup.Warning is not null && setup.ApplyCommand.CanExecute(null);
     }
 
     private static SensorSetupView? SensorView(Window window) =>

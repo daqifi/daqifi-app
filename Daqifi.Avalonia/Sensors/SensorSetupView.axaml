@@ -58,6 +58,9 @@
 
             <TextBlock Classes="note" Text="{Binding Problem}" Foreground="{DynamicResource StatusAmber}"
                        IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+            <TextBlock Classes="note" Text="{Binding Warning}" Foreground="{DynamicResource StatusAmber}"
+                       IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"
+                       AutomationProperties.AutomationId="SensorWarning" AutomationProperties.LiveSetting="Polite"/>
             <TextBlock Classes="note" Text="{Binding Now}" Foreground="{DynamicResource TextPrimary}"
                        AutomationProperties.AutomationId="SensorNow"/>
 

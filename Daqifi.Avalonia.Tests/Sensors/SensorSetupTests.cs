@@ -71,6 +71,56 @@ public class SensorSetupTests
         Assert.False(setup.ApplyCommand.CanExecute(null));
     }
 
+    /// <summary>A board with 12 bits for 5 V, as the Nyquist 1. The first line is what a real one measured.</summary>
+    [Theory]
+    [InlineData("0.0124", "0.0118", true)]
+    [InlineData("0.0118", "0.0124", true)]
+    [InlineData("1", "1.006", true)]
+    [InlineData("1", "1.0062", false)]
+    [InlineData("0", "0.01", false)]
+    [InlineData("0.5", "4.5", false)]
+    public void Two_voltages_that_are_almost_the_same_give_a_warning_and_can_be_used(string first, string second, bool warns)
+    {
+        var setup = new SensorSetupViewModel(new FakeChannel("AI0", "SN-1"), voltageStep: 5.0 / 4096);
+        Fill(setup, first, "20", second, "80");
+
+        Assert.Equal(warns, setup.Warning is not null);
+        Assert.Null(setup.Problem);
+        Assert.True(setup.ApplyCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public void The_warning_says_how_far_the_result_can_jump_and_goes_when_the_points_are_good()
+    {
+        var setup = new SensorSetupViewModel(new FakeChannel("AI0", "SN-1"), voltageStep: 5.0 / 4096);
+        Fill(setup, "0.0124", "20", "0.0118", "80");
+        setup.Unit = "°C";
+        var mV = 1.2.ToString(CultureInfo.CurrentCulture);
+        Assert.Contains($"moves by about {mV} mV. The result can jump by 120 °C.", setup.Warning, StringComparison.Ordinal);
+
+        setup.Fields[2].Text = "1";
+        Assert.Null(setup.Warning);
+        setup.Fields[2].Text = "";
+        Assert.Null(setup.Warning);
+    }
+
+    /// <summary>A fine converter on an input with much noise: the steps say nothing, the samples do.</summary>
+    [Fact]
+    public async Task The_noise_of_a_measured_voltage_counts_until_the_user_types_another_one()
+    {
+        var channel = new FakeChannel("AI0", "SN-1");
+        var setup = new SensorSetupViewModel(channel, voltageStep: 0.00001);
+        Fill(setup, "", "20", "1.03", "80");
+
+        var measuring = setup.Fields[0].MeasureCommand.ExecuteAsync(null);
+        foreach (var volts in new[] { 0.98, 1.02, 0.98, 1.02 }) { channel.ActiveSample = new DataSample { Value = volts }; }
+        await measuring;
+        Assert.Contains("moves by about 80 mV", setup.Warning, StringComparison.Ordinal);
+
+        setup.Fields[0].Text = "1.001";
+        Assert.Null(setup.Warning);
+    }
+
     [Fact]
     public void A_resistor_of_zero_is_refused()
     {

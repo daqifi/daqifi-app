@@ -31,6 +31,9 @@ public sealed record SensorKind
     /// <summary>Why the numbers together have no answer, or null.</summary>
     public Func<IReadOnlyDictionary<string, double>, string?> Check { get; init; } = static _ => null;
 
+    /// <summary>How far apart two points are that the user can measure, or null for a sensor that has none.</summary>
+    public Func<IReadOnlyDictionary<string, double>, (double Volts, double Value)>? Distance { get; init; }
+
     /// <summary>The scale expression. Called only with all fields filled in and <see cref="Check"/> passed.</summary>
     public required Func<IReadOnlyDictionary<string, double>, string> Expression { get; init; }
 
@@ -52,6 +55,7 @@ public sealed record SensorKind
             ],
             Check = n => n["v1"] == n["v2"] ? "The two voltages must be different."
                 : n["y1"] == n["y2"] ? "The two values must be different." : null,
+            Distance = static n => (Math.Abs(n["v2"] - n["v1"]), Math.Abs(n["y2"] - n["y1"])),
             Expression = n => Line(n["v1"], n["y1"], n["v2"], n["y2"]),
         },
         new()

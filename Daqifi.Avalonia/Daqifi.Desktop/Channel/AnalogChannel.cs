@@ -98,6 +98,9 @@ public class AnalogChannel : AbstractChannel
 
     public uint Resolution => _coreChannel.FullScaleCount;
 
+    /// <summary>The voltage of one step of the converter: no smaller change can be seen on this input.</summary>
+    internal double VoltageStep => Math.Abs(GetScaledValue(1) - GetScaledValue(0));
+
     /// <summary>
     /// Gets the core channel for device communication
     /// </summary>

@@ -568,7 +568,7 @@ jobs:
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
-          required["sensor-setup"] = [("SENSOR", check) for check in ("opens", "scaled", "graph", "phone")]
+          required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]
           required["recording-plan"] = [("PLAN", check) for check in ("set", "alarm", "stop", "phone")]
           required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
