@@ -4,6 +4,7 @@
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:sensors="using:Daqifi.Sensors"
              x:Class="Daqifi.Avalonia.Views.Mobile.ChannelsMobileView"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True">
@@ -793,6 +794,32 @@
                          TextWrapping="Wrap"
                          IsVisible="{Binding SelectedChannel.HasRejectedScaleResults}" />
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,96,*">
+              <TextBlock Text="Unit" Classes="caption" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <Border Grid.Column="1" Classes="drawerTextField"
+                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource BorderDim}"
+                      BorderThickness="1" CornerRadius="8" Padding="10,2">
+                <Border.IsEnabled>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="SelectedChannel.IsScalingActive" />
+                    <Binding Path="!SelectedChannel.IsScalingLocked" />
+                  </MultiBinding>
+                </Border.IsEnabled>
+                <TextBox x:Name="ScaledUnitBox" AutomationProperties.Name="Unit of the scaled values" MaxLength="12"
+                         Text="{Binding SelectedChannel.ScaledUnit, UpdateSourceTrigger=LostFocus}"
+                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
+                         FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeCaption}" MinHeight="40"
+                         VerticalContentAlignment="Center" CaretBrush="{DynamicResource TextPrimary}" />
+              </Border>
+              <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Set up a sensor"
+                      HorizontalAlignment="Right" VerticalAlignment="Center" MinHeight="40"
+                      AutomationProperties.AutomationId="SetUpSensorButton"
+                      Command="{Binding OpenSensorSetupCommand}"
+                      IsEnabled="{Binding !SelectedChannel.IsScalingLocked}"
+                      IsVisible="{Binding SensorSetup, Converter={x:Static ObjectConverters.IsNull}}" />
+            </Grid>
+            <sensors:SensorSetupView DataContext="{Binding SensorSetup}"
+                                     IsVisible="{Binding $parent[UserControl].((vm:ChannelsPaneViewModel)DataContext).SensorSetup, Converter={x:Static ObjectConverters.IsNotNull}}" />
           </StackPanel>
 
         </StackPanel>

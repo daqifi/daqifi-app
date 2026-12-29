@@ -115,27 +115,32 @@ public sealed class CompareSessionsTests : IDisposable
         var volts = Session(1, "Volts", Start, ("S1", "AI0", 1), ("S1", "AI1", 2));
         var counts = Session(2, "Counts", Start, ("S1", "AI0", 40_000));
         counts.AnalogValuesAreRawCounts = true;
-        var scaled = Session(3, "Scaled", Start, ("S1", "AI0", 20), ("S1", "AI1", 3));
-        Units(3, new("AI0", "AI0", true), new("AI1", "AI1", false));
-        var scaled2 = Session(4, "Scaled again", Start, ("S1", "AI0", 30));
-        Units(4, new RecordedChannel("AI0", "AI0", true));
+        var celsius = Session(3, "Celsius", Start, ("S1", "AI0", 20), ("S1", "AI1", 3));
+        Units(3, new("AI0", "AI0", true, "°C"), new("AI1", "AI1", false));
+        var celsius2 = Session(4, "Celsius again", Start, ("S1", "AI0", 30));
+        Units(4, new RecordedChannel("AI0", "AI0", true, "°C"));
+        var noUnit = Session(5, "No unit", Start, ("S1", "AI0", 30));
+        Units(5, new RecordedChannel("AI0", "AI0", true));
 
         _logger.DisplayLoggingSession(volts);
         await _logger.CompareCommand.ExecuteAsync(counts);
         Assert.Empty(Compared());
         Assert.Contains("AI0 (V, here counts)", _logger.ComparisonNote, StringComparison.Ordinal);
 
-        await _logger.CompareCommand.ExecuteAsync(scaled);
-        Assert.Equal("AI1 · Scaled", Assert.Single(Compared()).Title);
-        Assert.Contains("AI0 (V, here no unit)", _logger.ComparisonNote, StringComparison.Ordinal);
+        await _logger.CompareCommand.ExecuteAsync(celsius);
+        Assert.Equal("AI1 · Celsius", Assert.Single(Compared()).Title);
+        Assert.Contains("AI0 (V, here °C)", _logger.ComparisonNote, StringComparison.Ordinal);
         // A new shift does not take the note away.
         _logger.ComparisonShift = "1";
-        Assert.Contains("AI0 (V, here no unit)", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.Contains("AI0 (V, here °C)", _logger.ComparisonNote, StringComparison.Ordinal);
 
-        _logger.DisplayLoggingSession(scaled);
-        await _logger.CompareCommand.ExecuteAsync(scaled2);
-        Assert.Equal("AI0 · Scaled again", Assert.Single(Compared()).Title);
+        _logger.DisplayLoggingSession(celsius);
+        await _logger.CompareCommand.ExecuteAsync(celsius2);
+        Assert.Equal("AI0 · Celsius again", Assert.Single(Compared()).Title);
         Assert.Empty(_logger.ComparisonNote);
+        await _logger.CompareCommand.ExecuteAsync(noUnit);
+        Assert.Empty(Compared());
+        Assert.Contains("AI0 (°C, here no unit)", _logger.ComparisonNote, StringComparison.Ordinal);
     }
 
     private void Units(int session, params RecordedChannel[] channels)

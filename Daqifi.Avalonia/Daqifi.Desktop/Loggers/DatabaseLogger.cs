@@ -502,7 +502,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             CurrentSessionChannelCount = 0;
             PlotModel.Series.Clear();
             PlotModelFactory.LayOutValueAxes(PlotModel);
-            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false);
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, []);
             LegendItems.Clear();
             AllChannelsHidden = false;
             DeviceLegendGroups.Clear();
@@ -586,7 +586,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     PlotModel.Title = string.Empty;
                     // The load finished; the session IS open, it just has nothing to draw.
                     CurrentSession = session;
-                    PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts);
+                    PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, []);
                     CurrentSessionSampleCount = 0;
                     CurrentSessionChannelCount = 0;
                     HasSessionData = false;
@@ -598,7 +598,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             var deviceLabels = DeviceLabels.ForSession(
                 initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
                 _sessionDataRepository.LoadSessionDeviceLabels(session.ID));
-            var unknownAnalogUnit = false;
+            var analogUnits = new List<string?>();
             // By device, as the legend shows them: the digital lanes have the order of the series.
             foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
             {
@@ -607,7 +607,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     deviceLabels[chInfo.DeviceSerialNo]);
                 legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
                 // Use the same unit decision as the per-channel statistics and CSV header.
-                unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
+                if (series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY) { analogUnits.Add(legendItem.Unit); }
                 tempSeriesList.Add(series);
                 tempLegendItemsList.Add(legendItem);
             }
@@ -636,7 +636,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
-                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, analogUnits);
                 PlotModel.Subtitle = readWholeSession ? string.Empty : "\nLoading full dataset...";
                 CurrentSessionSampleCount = sampleCount;
                 CurrentSessionChannelCount = tempSeriesList.Count;

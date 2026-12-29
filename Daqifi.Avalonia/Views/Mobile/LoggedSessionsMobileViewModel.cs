@@ -1206,7 +1206,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
             oneDevice ? new Dictionary<string, string>() : repo.LoadSessionDeviceLabels(sessionId));
         var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
-        var unknownAnalogUnit = false;
+        var analogUnits = new List<string?>();
         foreach (var channel in initial.Channels)
         {
             if (!points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var channelPoints)
@@ -1224,7 +1224,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
             series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
             legendItem.Unit = channel.RecordedUnit(recorded, analogUnit);
-            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
+            if (series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY) { analogUnits.Add(legendItem.Unit); }
             model.Series.Add(series);
             legend.Add(legendItem);
         }
@@ -1232,7 +1232,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // Same-colour traces get the desktop's dash patterns (#1090), so the user can tell them apart (#1178).
         TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
 
-        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
+        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, analogUnits);
         PlotModelFactory.LayOutValueAxes(model);
         return model.Series.Count == 0 ? null : (model, legend, sampledFrom, firstPlotted);
     }

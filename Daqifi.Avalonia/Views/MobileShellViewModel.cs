@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Demo;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -1130,6 +1131,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         ManualConnectCommand.NotifyCanExecuteChanged();
         ConnectUsbCommand.NotifyCanExecuteChanged();
+        TryDemoCommand.NotifyCanExecuteChanged();
         foreach (var item in Devices) { item.ConnectCommand.NotifyCanExecuteChanged(); }
     }
 
@@ -1182,6 +1184,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => new DaqifiStreamingDevice(ip, port, $"DAQiFi @ {ip}"),
             "Tap Connect to reconnect.");
     }
+
+    /// <summary>Connects the <see cref="DemoBoard"/>, for a person with no board. Then Start works as with a real one.</summary>
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private Task TryDemo() => RunConnectAsync(() =>
+        ConnectCoreAsync(DemoBoard.Name, DemoBoard.Name, DemoBoard.CreateDevice, "Tap Try the demo to start it again."));
 
     // USB (OTG) connect. The button shows only on a platform that registered a USB-host
     // connector (Android). See docs/usb-on-android.md.
@@ -2429,7 +2436,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
-                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
+                if (sample.IsScaled)
+                {
+                    series.ScaledDecimals = sample.ScaledDecimals;
+                    if (!ReferenceEquals(series.ScaledUnit, sample.ScaledUnit)) { series.ScaledUnit = sample.ScaledUnit; }
+                }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
@@ -3207,7 +3218,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var parts = new List<string>(2);
         var firmware = device.Metadata.FirmwareVersion;
         if (!string.IsNullOrWhiteSpace(firmware)) { parts.Add($"FW {firmware}"); }
-        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
+        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.DisplayIdentifier;
         if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         return parts.Count == 0 ? "Connected" : string.Join("  •  ", parts);
     }

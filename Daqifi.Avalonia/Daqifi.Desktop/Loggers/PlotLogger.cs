@@ -745,11 +745,11 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             seriesChanged = true;
         }
 
-        if (dataSample.IsScaled && !LoggedChannels[key].IsScaled)
+        // A preview can change scale on an existing series. Its history can then have more than one unit, even after
+        // the scaling is off, so the line has no unit until the plot is cleared.
+        if (dataSample.Type == ChannelType.Analog
+            && LoggedChannels[key].TakeUnit(dataSample.IsScaled ? dataSample.ScaledUnit : RecordedChannel.VOLTS))
         {
-            // A preview can change scale on an existing series. Its history can then have more than one unit, even
-            // after the scaling is off.
-            LoggedChannels[key].IsScaled = true;
             LabelAnalogAxesLocked();
         }
 
@@ -887,13 +887,13 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
         LabelAnalogAxesLocked();
     }
 
-    /// <summary>Each analog plot names volts when none of its own lines is scaled.</summary>
+    /// <summary>Each analog plot names the unit that its own lines share.</summary>
     private void LabelAnalogAxesLocked()
     {
         foreach (var axis in AnalogAxes)
         {
             PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false,
-                unknownUnit: LoggedChannels.Values.Any(line => line is { IsDigital: false, IsScaled: true } && line.YAxisKey == axis.Key),
+                LoggedChannels.Values.Where(line => line is { IsDigital: false, HasUnit: true } && line.YAxisKey == axis.Key).Select(line => line.Unit),
                 axis.Key);
         }
     }
@@ -1114,6 +1114,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
             Volatile.Write(ref _pendingOverflowed, 0);
             LoggedChannels.Clear();
             _buffers.Clear();
+            PlotModelFactory.LabelAnalogAxis(PlotModel, rawCounts: false, []);
             _sweepEchoes.Clear();
             PlotModel.Annotations.Clear();
             PlotModel.Series.Clear();
@@ -1246,7 +1247,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
                 .. LoggedChannels.Values
                     .Where(line => line.IsVisible && line.ItemsSource is List<DataPoint> { Count: > 0 })
                     .Select(line => new CursorSource(line.Title, CursorSource.BrushOf(line.Color),
-                        line.IsDigital || line.IsScaled ? string.Empty : "V", (List<DataPoint>)line.ItemsSource)),
+                        line.IsDigital ? string.Empty : line.Unit ?? string.Empty, (List<DataPoint>)line.ItemsSource)),
             ];
         }
     }
