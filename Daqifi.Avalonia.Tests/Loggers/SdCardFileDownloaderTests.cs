@@ -105,7 +105,7 @@ public sealed class SdCardFileDownloaderTests
     /// <summary>Each call makes its own downloader, as each import in the app does.</summary>
     private static Task DownloadAsync(
         RecordingStreamingDevice device, TimeSpan? stallTimeout = null, CancellationToken ct = default) =>
-        new SdCardFileDownloader(new RecordingAppLogger(), stallTimeout ?? LongStallTimeout)
+        new SdCardFileDownloader(stallTimeout ?? LongStallTimeout)
             .DownloadAsync(device, FileName, progress: null, ct)
             .WaitAsync(HangGuard, CancellationToken.None);
 

@@ -35,7 +35,7 @@ public class EnumDescriptionConverter : IValueConverter
 
         if (value is not Enum myEnum)
         {
-            return value.ToString();
+            return value.ToString()!;
         }
 
         var description = GetEnumDescription(myEnum);

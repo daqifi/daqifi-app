@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Diagnostics;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
-using Daqifi.Desktop.Common.Loggers;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 using ConnectionLostEventArgs = Daqifi.Desktop.Device.ConnectionLostEventArgs;
 
@@ -17,7 +16,7 @@ namespace Daqifi.Desktop.Loggers;
 /// enough. The idle limit does not end a USB read that hangs: then only Core's limit of 30 minutes
 /// does. And a DISCONNECT by the user waits for the download.
 /// </remarks>
-internal sealed class SdCardFileDownloader(IAppLogger logger, TimeSpan stallTimeout)
+internal sealed class SdCardFileDownloader(TimeSpan stallTimeout)
 {
     /// <summary>
     /// How long the device can send nothing before the download ends. Each chunk starts it again, so

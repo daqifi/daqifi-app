@@ -148,7 +148,7 @@ public class DialogService : IDialogService
     private async Task<bool?> ShowDialogAsync(object ownerViewModel, object viewModel, Type dialogType)
     {
         // Create dialog and set properties
-        var dialog = (Window)Activator.CreateInstance(dialogType);
+        var dialog = (Window)Activator.CreateInstance(dialogType)!;
         dialog.DataContext = viewModel;
         dialog.WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
@@ -266,7 +266,7 @@ public class DialogService : IDialogService
     /// </summary>
     /// <param name="view">The view.</param>
     /// <returns>The owning Window if found; otherwise null.</returns>
-    private Window GetOwner(Control view)
+    private Window? GetOwner(Control view)
     {
         return view as Window ?? TopLevel.GetTopLevel(view) as Window;
     }

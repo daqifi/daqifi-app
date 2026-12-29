@@ -291,9 +291,9 @@ internal sealed class ProfileXmlStore
     private static List<Profile> ReadProfiles(XDocument document) =>
         document.Descendants(ProfileElementName).Select(p => new Profile
         {
-            Name = (string)p.Element("Name"),
-            ProfileId = (Guid)p.Element("ProfileID"),
-            CreatedOn = (DateTime)p.Element("CreatedOn"),
+            Name = (string)p.Element("Name")!,
+            ProfileId = (Guid)p.Element("ProfileID")!,
+            CreatedOn = (DateTime)p.Element("CreatedOn")!,
             // <Devices> is defaulted the same way <Channels> is below, and for the same reason: a
             // container the writer may legitimately have left out is not a damaged file, and
             // passing the resulting null to ObservableCollection would throw and quarantine every
@@ -302,15 +302,15 @@ internal sealed class ProfileXmlStore
             // id can never be edited or deleted again.
             Devices = new ObservableCollection<ProfileDevice>(p.Element("Devices")?.Elements("Device").Select(d => new ProfileDevice
             {
-                DeviceName = (string)d.Element("DeviceName"),
-                DevicePartName = (string)d.Element("DevicePartNumber"),
+                DeviceName = (string)d.Element("DeviceName")!,
+                DevicePartName = (string)d.Element("DevicePartNumber")!,
                 // Absent in files saved before #1415 and for a board with no name. An older version
                 // ignores the element.
                 FriendlyName = (string?)d.Element("FriendlyName"),
-                MacAddress = (string)d.Element("MACAddress"),
-                DeviceSerialNo = ReadDeviceSerial(d),
+                MacAddress = (string)d.Element("MACAddress")!,
+                DeviceSerialNo = ReadDeviceSerial(d)!,
                 InvalidSerialHex = ReadInvalidSerialHex(d),
-                SamplingFrequency = (int)d.Element("SamplingFrequency"),
+                SamplingFrequency = (int)d.Element("SamplingFrequency")!,
                 // Files written before #184 omitted <Channels> entirely when a device had no
                 // active channels (the two writers disagreed about it; they are now one). Default
                 // to an empty list so those files still load and downstream code can call
@@ -318,8 +318,8 @@ internal sealed class ProfileXmlStore
                 Channels = d.Element("Channels")?.Elements("Channel").Select(c => new ProfileChannel
                 {
                     Name = ReadChannelName(c),
-                    Type = (string)c.Element("Type"),
-                    IsChannelActive = (bool)c.Element("IsActive"),
+                    Type = (string)c.Element("Type")!,
+                    IsChannelActive = (bool)c.Element("IsActive")!,
                     // Absent in files saved before PR #678's review; activation then matches by name.
                     Index = (int?)c.Element("Index"),
                     // Absent in files saved before #999; activation then changes no setting. An
@@ -327,7 +327,7 @@ internal sealed class ProfileXmlStore
                     Settings = c.Element(ChannelSettingsElement) is { } settings
                         ? ChannelUserSettings.FromXml(ReadChannelName(c), settings)
                         : null,
-                    SerialNo = ReadDeviceSerial(d)
+                    SerialNo = ReadDeviceSerial(d)!
                 }).ToList() ?? []
             }).ToList() ?? [])
         }).ToList();

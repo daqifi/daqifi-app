@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.IO;
@@ -75,7 +76,7 @@ public static class FirewallConfiguration
         }
     }
 
-    private static bool IsValidApplicationPath(string? path)
+    private static bool IsValidApplicationPath([NotNullWhen(true)] string? path)
     {
         if (string.IsNullOrWhiteSpace(path))
             return false;
@@ -209,7 +210,7 @@ public class WindowsFirewallWrapper
 
             // Add rule to policy
             var rules = policy.GetType().InvokeMember("Rules",
-                System.Reflection.BindingFlags.GetProperty, null, policy, null);
+                System.Reflection.BindingFlags.GetProperty, null, policy, null)!;
             rules.GetType().InvokeMember("Add",
                 System.Reflection.BindingFlags.InvokeMethod, null, rules, [rule]);
         }
