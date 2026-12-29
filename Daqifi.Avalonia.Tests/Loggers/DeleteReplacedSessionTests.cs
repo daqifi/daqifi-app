@@ -195,6 +195,8 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     [Fact]
     public async Task ARecordingReplacedBeforeItsSamplesAreCounted_IsNotShown()
     {
+        // As in the app: a read does not hold up the replacement. Without it, the replacement waited 30 s and failed.
+        Execute("PRAGMA journal_mode = WAL");
         Store(new LoggingSession(1, "Old") { SessionStart = OldStart }, samples: 3);
         await Repository().WhenDeletedSamplesRemoved();
         var listed = new LoggingSession(1, "Old").AsStored(DatabasePath);
@@ -204,10 +206,14 @@ public sealed class DeleteReplacedSessionTests : IDisposable
             Store(new LoggingSession(1, "New") { SessionStart = OldStart }, samples: 2);
         });
         using var logger = PlotLogger(new InterceptedContexts(DatabasePath, replace));
+        var gone = new List<int>();
+        logger.RecordingGone += gone.Add;
 
         logger.DisplayLoggingSession(listed);
 
         Assert.True(replace.Ran);
+        Assert.Equal("New", StoredName(1));
+        Assert.Equal([1], gone);
         Assert.Null(logger.CurrentSession);
         Assert.False(logger.HasSessionData);
     }

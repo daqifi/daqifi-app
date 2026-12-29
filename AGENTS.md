@@ -33,8 +33,9 @@ Use the SDK that `global.json` names, and no other.
 dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj --filter "FullyQualifiedName~SdCardCsv"
 ```
 
-A filter of one class takes some seconds after the build. Leave the filter out before you push. No test
-needs a board. The test doubles (UI thread, database, settings, board) and the traps are in
+A filter of one class takes some seconds after the build. Before you push, run all tests with
+`python3 .github/scripts/run_unit_tests.py`, which takes about 5 minutes. No test needs a board. The
+test doubles (UI thread, database, settings, board) and the traps are in
 [Tests and their traps](docs/ARCHITECTURE.md#tests-and-their-traps). Wait with
 `Daqifi.Avalonia.Tests/Eventually.cs`, not with a sleep.
 

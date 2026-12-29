@@ -733,7 +733,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
                     // Also when the seeks read every row: they keep only the first of the readings of a
                     // channel that have one timestamp, and an SD log can have such readings.
-                    ReadEverySample(session, phase2FirstTime.Value, tempSeriesList);
+                    ReadEverySample(session, phase2FirstTime!.Value, tempSeriesList);
                 });
             }
         }

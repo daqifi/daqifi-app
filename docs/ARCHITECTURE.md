@@ -228,7 +228,6 @@ missing part is there:
 
 | App code | Core has | What is missing |
 | --- | --- | --- |
-| `ParkedCommandFollower` | `ChannelStateChanged` (daqifi-core#1107) | No event for a parked command that is dropped, refused or changes nothing, so the app cannot know when all are done (daqifi-core#1226) |
 | `UsbReplugReconnector` | `ReconnectOptions.ReplugTimeout` (daqifi-core#1110) | It waits only while the port name is out of the list, and on Windows the name can stay there (daqifi-core#1227). It connects the same Core device again, but the app disposes that device after a loss |
 | `SerialPortHolderCheck` | Busy ports in discovery (daqifi-core#1098) | No check before a connect |
 | `BootloaderHoldService` | `Pic32BootloaderHold` (daqifi-core#1112) | No signal when the device goes away. It does not work on Linux |

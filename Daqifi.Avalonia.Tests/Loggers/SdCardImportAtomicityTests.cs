@@ -27,9 +27,17 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 ///
 /// <para>Everything runs against a real SQLite file, migrated by the app's own migrator, because
 /// the behaviour under test IS what is committed to that file.</para>
+///
+/// <para>Each test runs with both formats of the stored samples.</para>
 /// </summary>
-public sealed class SdCardImportAtomicityTests : IDisposable
+public abstract class SdCardImportAtomicityTests : IDisposable
 {
+    public sealed class InRows() : SdCardImportAtomicityTests(compact: false);
+
+    public sealed class InChunks() : SdCardImportAtomicityTests(compact: true);
+
+    private readonly bool _compact;
+
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "sd-import-" + Guid.NewGuid().ToString("N"));
 
@@ -38,8 +46,9 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     /// <summary>Fixed so nothing in a test depends on the wall clock.</summary>
     private static readonly DateTime SampleBase = new(2026, 9, 1, 12, 0, 0, DateTimeKind.Utc);
 
-    public SdCardImportAtomicityTests()
+    private SdCardImportAtomicityTests(bool compact)
     {
+        _compact = compact;
         Directory.CreateDirectory(_directory);
         DatabaseMigrator.ApplyMigrations(Factory(), DatabasePath);
     }
@@ -54,7 +63,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_import_that_throws_after_committing_samples_keeps_them_and_flags_the_session()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         await Assert.ThrowsAsync<InvalidDataException>(() => importer.ImportSessionAsync(
             Log("log_truncated.bin", ThrowAfter(SdCardSessionImporter.BatchSize)),
@@ -77,7 +86,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_import_that_throws_before_committing_anything_leaves_no_session_behind()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         await Assert.ThrowsAsync<InvalidDataException>(() => importer.ImportSessionAsync(
             Log("log_garbage.bin", ThrowAfter(0)),
@@ -98,7 +107,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task A_cancelled_import_leaves_no_session_behind_even_after_a_committed_batch()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
         using var cts = new CancellationTokenSource();
 
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => importer.ImportSessionAsync(
@@ -119,7 +128,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_import_holds_the_import_lease_until_it_ends()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
         var reclaimableDuringImport = new List<bool>();
 
         async IAsyncEnumerable<SdCardLogEntry> Watched()
@@ -149,7 +158,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task A_completed_import_leaves_a_session_that_is_marked_complete()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         var result = await importer.ImportSessionAsync(
             Log("log_good.bin", Entries(12)),
@@ -164,6 +173,10 @@ public sealed class SdCardImportAtomicityTests : IDisposable
         Assert.False(persisted.IsIncompleteImport);
         Assert.Equal(12, persisted.SampleCount);
         Assert.Equal(12, SampleCountFor(persisted.ID));
+
+        using var context = Factory().CreateDbContext();
+        Assert.Equal([_compact], context.AreCompact());
+        Assert.Equal(Enumerable.Range(0, 12).Select(i => i * 0.5), context.AllSamples().Select(sample => sample.Value));
     }
 
     #endregion
@@ -180,7 +193,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_empty_log_persists_no_session_and_reports_no_samples()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         var result = await importer.ImportSessionAsync(
             Log("log_empty.bin", Entries(0)),
@@ -205,7 +218,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_import_leaves_a_session_another_import_is_writing_alone()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         // A concurrent import of the same file: its row exists, marked Importing, with samples
         // already committed against it.
@@ -231,7 +244,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task An_import_that_fails_leaves_an_earlier_session_of_the_same_name_alone()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         var original = await importer.ImportSessionAsync(
             Log("log_good.bin", Entries(4)), progress: null, ct: CancellationToken.None);
@@ -254,7 +267,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     [Fact]
     public async Task Importing_the_same_file_twice_keeps_both_sessions()
     {
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
 
         var first = await importer.ImportSessionAsync(
             Log("log_good.bin", Entries(4)), progress: null, ct: CancellationToken.None);
@@ -291,7 +304,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     public async Task A_reload_lists_the_flagged_fragment_instead_of_deleting_or_normalising_it()
     {
         var factory = Factory();
-        var importer = new SdCardSessionImporter(factory);
+        var importer = NewImporter();
 
         await Assert.ThrowsAsync<InvalidDataException>(() => importer.ImportSessionAsync(
             Log("log_truncated.bin", ThrowAfter(SdCardSessionImporter.BatchSize)),
@@ -372,7 +385,7 @@ public sealed class SdCardImportAtomicityTests : IDisposable
         // No Sessions row anywhere, so MAX(Sessions.ID) + 1 would hand out 0 and collide.
         InsertSampleRow(loggingSessionId: 41);
 
-        var importer = new SdCardSessionImporter(Factory());
+        var importer = NewImporter();
         var result = await importer.ImportSessionAsync(
             Log("log_good.bin", Entries(3)),
             progress: null,
@@ -443,6 +456,9 @@ public sealed class SdCardImportAtomicityTests : IDisposable
 
     private IDbContextFactory<LoggingContext> Factory() => TestDatabase.Contexts(DatabasePath);
 
+    private SdCardSessionImporter NewImporter() =>
+        new(Factory(), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, newRecordingsInChunks: () => _compact);
+
     private LoggingManager NewManager(IDbContextFactory<LoggingContext> factory) =>
         new(factory, Path.Combine(_directory, "DAQifiProfilesConfiguration.xml"));
 
@@ -455,13 +471,13 @@ public sealed class SdCardImportAtomicityTests : IDisposable
     private long SampleCountFor(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.LongCount(s => s.LoggingSessionID == sessionId);
+        return context.AllSamples().LongCount(s => s.LoggingSessionID == sessionId);
     }
 
     private long TotalSampleRows()
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.LongCount();
+        return context.AllSamples().LongCount();
     }
 
     private static int InsertSession(

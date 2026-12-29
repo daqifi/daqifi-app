@@ -9,13 +9,12 @@ namespace Daqifi.Desktop.Device;
 /// its command has gone out.
 /// </summary>
 /// <remarks>
-/// Core's <see cref="CoreStreamingDevice.ChannelStateChanged"/> (daqifi-core#1107) cannot replace this
-/// class. Core raises it only for a real change. A parked command that Core drops, that the device
-/// refuses, or that changes nothing raises nothing, so <see cref="WhenSentAsync"/> could end too early
-/// or not at all. PR #971 tried it: <c>ParkedChannelChangeTests</c> has the three cases that failed.
-/// This class can go when Core tells when its parked commands are done (daqifi-core#1226).
+/// Core's <see cref="CoreStreamingDevice.ChannelStateChanged"/> cannot replace this class. Core raises it
+/// only for a real change, and says nothing about a parked command that it drops, that the device refuses
+/// or that changes nothing. PR #971 tried it: <c>ParkedChannelChangeTests</c> has the three cases that
+/// failed. <see cref="DaqifiDevice.WhenHeldBackSendsSettledAsync"/> knows when those are done too.
 /// </remarks>
-/// <param name="currentDevice">The Core device in use now, or null. A follow-up ends when it changes.</param>
+/// <param name="currentDevice">The Core device in use now, or null.</param>
 /// <param name="marshal">Runs an announcement on the UI thread.</param>
 /// <param name="window">How long a command is followed; ten minutes when null.</param>
 internal sealed class ParkedCommandFollower(
@@ -27,20 +26,6 @@ internal sealed class ParkedCommandFollower(
 {
     /// <summary>Generous on purpose: a command can wait behind an SD card download, which takes minutes.</summary>
     private static readonly TimeSpan DefaultWindow = TimeSpan.FromMinutes(10);
-
-    /// <summary>
-    /// How many parked commands Core sends when an exclusive operation ends: Core's private
-    /// <c>OperationSerializer.MaxDeferredSendsPerFlush</c>. A test compares the two.
-    /// </summary>
-    internal const int CoreParkedSendsPerRelease = 64;
-
-    /// <summary>
-    /// How many empty exclusive operations prove that every command parked before the first of
-    /// them has gone out. Core parks a limited number of commands, sends them in order and drops the
-    /// oldest on overflow, so the commands ahead of a followed one only shrink.
-    /// </summary>
-    private const int ReleasesThatDrainCore =
-        DaqifiDevice.DefaultMaximumDeferredSends / CoreParkedSendsPerRelease + 1;
 
     private readonly record struct FollowUp(Task Ended, CoreStreamingDevice Device);
 
@@ -78,27 +63,12 @@ internal sealed class ParkedCommandFollower(
     /// command that lands while that announcement's handlers run is still followed.
     /// </para>
     /// <para>
-    /// Core records a change only when its command goes out. It sends parked commands when the
-    /// operation holding the device ends. So the follow-up runs empty exclusive operations, each of
-    /// which ends with another release, until it knows the command has gone out.
-    /// </para>
-    /// <para>
-    /// It knows in one of two ways. The target reads the requested state (<paramref name="landed"/>)
-    /// when it did not before. Or <see cref="ReleasesThatDrainCore"/> releases have passed. The second
-    /// covers a command whose effect never shows: profile activation parks "disable all" and then
-    /// "enable the profile's channels", and a channel in the profile can read on throughout.
-    /// </para>
-    /// <para>
-    /// While an earlier follow-up of the target is open, what the target reads proves nothing: in
-    /// that profile switch, the two commands can go out in different releases, and the channel reads
-    /// off in between. So the target is followed even when it already reads the requested state, and
-    /// its state counts only once the earlier follow-up has ended. The announcement then waits for the
-    /// earlier one too: releases prove that a command went out, not that it was announced. Thus the
-    /// last announcement for a target comes after the last command for it.
+    /// While an earlier follow-up of a target is open, the target is followed also when Core parked
+    /// nothing, and the announcement waits for the earlier one. Thus the last announcement for a target
+    /// comes after the last command for it.
     /// </para>
     /// </remarks>
-    public void Follow<T>(
-        IEnumerable<T> targets, string property, Func<T, bool> landed, Action<IReadOnlyList<T>> announce)
+    public void Follow<T>(IEnumerable<T> targets, string property, Action<IReadOnlyList<T>> announce)
         where T : notnull
     {
         if (currentDevice() is not { IsConnected: true } coreDevice)
@@ -106,8 +76,10 @@ internal sealed class ParkedCommandFollower(
             return;
         }
 
+        var limit = new CancellationTokenSource(_window);
+        var sent = WhenSentByCoreAsync(coreDevice, limit.Token);
         var finished = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var earlier = new List<FollowUp>();
+        var earlier = new List<Task>();
         var pending = new List<T>();
         lock (_followUps)
         {
@@ -120,9 +92,14 @@ internal sealed class ParkedCommandFollower(
                         continue;   // the target is in the list twice
                     }
 
-                    earlier.Add(followUp);
+                    // Not one on a Core device from before a reconnect: it can stay open until its
+                    // window ends, and what it follows went away with that connection.
+                    if (followUp.Device == coreDevice)
+                    {
+                        earlier.Add(followUp.Ended);
+                    }
                 }
-                else if (landed(target))
+                else if (sent.IsCompleted)
                 {
                     continue;
                 }
@@ -134,12 +111,16 @@ internal sealed class ParkedCommandFollower(
 
         if (pending.Count == 0)
         {
+            limit.Dispose();
             return;
         }
 
         _ = Task.Run(async () =>
         {
-            await WaitUntilSentAsync(coreDevice, earlier, () => pending.All(landed)).ConfigureAwait(false);
+            using (limit)
+            {
+                await WaitAsync(Task.WhenAll([sent, .. earlier]), limit.Token).ConfigureAwait(false);
+            }
 
             try
             {
@@ -170,35 +151,28 @@ internal sealed class ParkedCommandFollower(
         });
     }
 
-    private async Task WaitUntilSentAsync(
-        CoreStreamingDevice coreDevice, List<FollowUp> earlier, Func<bool> landed)
+    private static Task WhenSentByCoreAsync(CoreStreamingDevice coreDevice, CancellationToken limit)
     {
-        bool InUse() => ReferenceEquals(currentDevice(), coreDevice) && coreDevice.IsConnected;
-
-        using var limit = new CancellationTokenSource(_window);
         try
         {
-            for (var releases = 0;
-                 releases < ReleasesThatDrainCore
-                 && !(earlier.All(followUp => followUp.Ended.IsCompleted) && landed()) && InUse();
-                 releases++)
-            {
-                // Waits for the operation holding the device; its end, and this one's, each send
-                // the next batch Core parked.
-                await coreDevice.RunExclusiveAsync(_ => Task.CompletedTask, limit.Token).ConfigureAwait(false);
-            }
-
-            if (InUse())
-            {
-                // Not a follow-up on a Core device from before a reconnect: it can stay open until its
-                // window ends, and what it follows went away with that connection.
-                await Task.WhenAll(earlier.Where(followUp => followUp.Device == coreDevice).Select(followUp => followUp.Ended))
-                    .WaitAsync(limit.Token).ConfigureAwait(false);
-            }
+            return coreDevice.WhenHeldBackSendsSettledAsync(limit);
         }
-        catch (Exception ex) when (ex is OperationCanceledException or DeviceNotConnectedException or ObjectDisposedException)
+        catch (InvalidOperationException)
         {
-            // Given up, or the device is gone. The views still read whatever Core recorded.
+            // The caller is inside its own exclusive operation. Core parks nothing of that caller.
+            return Task.CompletedTask;
+        }
+    }
+
+    private async Task WaitAsync(Task done, CancellationToken limit)
+    {
+        try
+        {
+            await done.WaitAsync(limit).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            // Given up. The views still read whatever Core recorded.
         }
         catch (Exception ex)
         {

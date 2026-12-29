@@ -1,5 +1,7 @@
+using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
+using Daqifi.Desktop.UpdateVersion;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO;
@@ -88,6 +90,7 @@ public class DaqifiSettings
     /// real <c>~/Library/Application Support/DAQiFi</c>.
     /// </summary>
     private readonly string _settingsXmlPath;
+    private readonly string? _appVersion;
 
     /// <summary>
     /// Set when a damaged file has been moved aside and not yet reported to anyone. Read once, by
@@ -122,6 +125,8 @@ public class DaqifiSettings
 
     /// <summary>The user's answer to "Receive beta updates" (#349); <c>null</c> until the user chooses.</summary>
     private bool? _receiveBetaUpdates;
+    private bool? _compactRecordings;
+    private bool _convertOldRecordings;
 
     /// <summary>
     /// The name, scaling and colour the user gave each input, by serial number and then by input
@@ -524,18 +529,20 @@ public class DaqifiSettings
     }
 
     /// <summary>
-    /// Whether new recordings and imports are stored in the compact format (<c>SampleChunkStore</c>). False
-    /// until someone writes <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> into the settings file: the
-    /// format is a trial, so no part of the app offers it. A recording stays readable with either value.
+    /// Whether new recordings and imports are stored in the compact format (<c>SampleChunkStore</c>): what
+    /// <c>&lt;CompactRecordings&gt;</c> in the settings file says, <c>true</c> or <c>false</c>. A file that does not say
+    /// it means yes in a beta and no in a stable release, until the checks in <c>docs/recording-engine/GO-NO-GO.md</c>
+    /// are done. No part of the app offers the choice. A recording stays readable with either value.
     /// </summary>
-    internal bool CompactRecordings { get; private set; }
+    internal bool CompactRecordings => _compactRecordings ?? UpdateChannel.IsPrerelease(_appVersion);
 
     /// <summary>
     /// Whether the app also moves the recordings that are there to the compact format, in the background
     /// (<c>OldRecordings</c>). False until someone writes <c>&lt;ConvertOldRecordings&gt;true&lt;/ConvertOldRecordings&gt;</c>
-    /// into the settings file, beside <see cref="CompactRecordings"/>: that one alone never changes a recording that is there.
+    /// into the settings file, and <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> too. The default of a beta
+    /// does not count: an earlier version left a file with only the first of the two after someone turned the format off.
     /// </summary>
-    internal bool ConvertOldRecordings { get; private set; }
+    internal bool ConvertOldRecordings => _convertOldRecordings && _compactRecordings == true;
 
     private void RaiseIfChanged(string previous)
     {
@@ -554,9 +561,15 @@ public class DaqifiSettings
     /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
     /// Daqifi.Avalonia.csproj.
     /// </summary>
-    internal DaqifiSettings(string settingsXmlPath)
+    internal DaqifiSettings(string settingsXmlPath) : this(settingsXmlPath, AppVersion.Semantic)
+    {
+    }
+
+    /// <summary>The same, for a test that names the version of the app.</summary>
+    internal DaqifiSettings(string settingsXmlPath, string? appVersion)
     {
         _settingsXmlPath = settingsXmlPath;
+        _appVersion = appVersion;
         LoadDAQiFiSettings();
     }
 
@@ -597,8 +610,8 @@ public class DaqifiSettings
             LoadStreamingFrequencies(settings);
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
-            CompactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) && compact;
-            ConvertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
+            _compactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) ? compact : null;
+            _convertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
             LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
@@ -1143,8 +1156,8 @@ public class DaqifiSettings
             StreamingFrequenciesToXml(),
             RecentWifiDevicesToXml(),
             ReceiveBetaUpdatesToXml(),
-            CompactRecordings ? new XElement(CompactRecordingsElement, true) : null,
-            ConvertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
+            _compactRecordings is { } compact ? new XElement(CompactRecordingsElement, compact) : null,
+            _convertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
             ChannelSettingsToXml());
 
     private static XElement DelimiterToXml(string delimiter, bool chosenByUser) =>
