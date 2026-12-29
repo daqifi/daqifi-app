@@ -81,12 +81,19 @@ public sealed class MobileDatabasePreparationTests : IDisposable
 
     /// <summary>
     /// The start-up asks for both: the space of an earlier version (#1039), and the conversion of the old
-    /// recordings, which is off until the settings file has both settings.
+    /// recordings, which is off until the settings file has both settings. Also in a beta, where the compact format is on
+    /// without a word in the file.
     /// </summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Start_up_gives_the_space_back_and_starts_the_conversion_only_when_it_is_on(bool isOn)
+    [InlineData("4.2.0", "true", "true", true)]
+    [InlineData("4.2.0", "false", "false", false)]
+    [InlineData("4.2.0-beta.1", "true", "true", true)]
+    [InlineData("4.2.0-beta.1", null, "true", false)]
+    [InlineData("4.2.0-beta.1", "on", "true", false)] // not an answer
+    [InlineData("4.2.0-beta.1", "false", "true", false)]
+    [InlineData("4.2.0-beta.1", "true", null, false)]
+    public async Task Start_up_gives_the_space_back_and_starts_the_conversion_only_when_it_is_on(
+        string version, string? compact, string? convert, bool isOn)
     {
         var contexts = MigratedContexts();
         InsertSessionWithOneSample(contexts, id: 9, SessionStatus.Complete);
@@ -94,10 +101,11 @@ public sealed class MobileDatabasePreparationTests : IDisposable
         var settingsPath = Path.Combine(_directory, "DAQifiConfiguration.xml");
         _ = new DaqifiSettings(settingsPath) { CsvDelimiter = ";" }; // writes the file
         var xml = XElement.Load(settingsPath);
-        xml.Add(new XElement("CompactRecordings", isOn), new XElement("ConvertOldRecordings", isOn));
+        if (compact != null) { xml.Add(new XElement("CompactRecordings", compact)); }
+        if (convert != null) { xml.Add(new XElement("ConvertOldRecordings", convert)); }
         xml.Save(settingsPath);
 
-        Daqifi.Desktop.App.PrepareMobileDatabase(contexts, DatabasePath, new DaqifiSettings(settingsPath));
+        Daqifi.Desktop.App.PrepareMobileDatabase(contexts, DatabasePath, new DaqifiSettings(settingsPath, version));
         await DeletedSamplePurge.Request(contexts, new RecordingAppLogger()).WaitAsync(TimeSpan.FromMinutes(1));
 
         Assert.Equal(2L, StorageTestData.AutoVacuum(DatabasePath));

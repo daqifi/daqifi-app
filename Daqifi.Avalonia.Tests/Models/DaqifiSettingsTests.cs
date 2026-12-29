@@ -1,6 +1,7 @@
 using System.Xml;
 using System.Xml.Linq;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.UpdateVersion;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Models;
@@ -330,24 +331,44 @@ public sealed class DaqifiSettingsTests : IDisposable
     }
 
     /// <summary>
-    /// The compact format of recordings is a trial: off in a new file and in a file that does not name it, and a
-    /// save of another setting must not turn it off again.
+    /// The compact format of recordings is a trial: on in a beta, and off in a stable release. The file can say
+    /// otherwise in both, and a save of another setting must not lose that.
     /// </summary>
     [Theory]
-    [InlineData(null, false)]
-    [InlineData("false", false)]
-    [InlineData("on", false)]
-    [InlineData("true", true)]
-    public void Compact_recordings_are_off_until_the_file_turns_them_on(string? stored, bool expected)
+    [InlineData("4.2.0-beta.1", null, true)]
+    [InlineData("4.2.0-beta.1", "on", true)] // not an answer
+    [InlineData("4.2.0-beta.1", "true", true)]
+    [InlineData("4.2.0-beta.1", "false", false)]
+    [InlineData("4.2.0", null, false)]
+    [InlineData("4.2.0", "on", false)]
+    [InlineData("4.2.0", "true", true)]
+    [InlineData("4.2.0", "false", false)]
+    [InlineData(null, null, false)]
+    public void Compact_recordings_are_on_in_a_beta_unless_the_file_says_otherwise(string? version, string? stored, bool expected)
     {
-        Assert.False(NewSettings().CompactRecordings);
+        DaqifiSettings Settings() => new(SettingsPath, version);
+        Assert.Equal(UpdateChannel.IsPrerelease(version), Settings().CompactRecordings);
         var xml = XElement.Load(SettingsPath);
         if (stored != null) { xml.Add(new XElement("CompactRecordings", stored)); }
         xml.Save(SettingsPath);
 
-        var settings = NewSettings();
+        var settings = Settings();
         Assert.Equal(expected, settings.CompactRecordings);
         settings.CsvDelimiter = ";";
-        Assert.Equal(expected, NewSettings().CompactRecordings);
+        Assert.Equal(expected, Settings().CompactRecordings);
     }
+
+    /// <summary>The stable release that replaces a beta must decide for itself, so a beta stores no answer.</summary>
+    [Fact]
+    public void A_beta_does_not_leave_compact_recordings_on_for_the_stable_release()
+    {
+        new DaqifiSettings(SettingsPath, "4.2.0-beta.1").CsvDelimiter = ";";
+
+        Assert.False(new DaqifiSettings(SettingsPath, "4.2.0").CompactRecordings);
+    }
+
+    /// <summary>A beta turns the format on, but the recordings that are there stay as they are.</summary>
+    [Fact]
+    public void A_beta_does_not_convert_old_recordings() =>
+        Assert.False(new DaqifiSettings(SettingsPath, "4.2.0-beta.1").ConvertOldRecordings);
 }

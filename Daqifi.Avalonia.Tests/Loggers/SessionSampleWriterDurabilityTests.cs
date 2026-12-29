@@ -37,9 +37,17 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// <para>The consumer polls every 100ms, so several of these tests are necessarily wall-clock bound.
 /// They are written to assert on relative outcomes (attempts in a window versus attempts in an equal
 /// quiet window) rather than absolute timings wherever a relative form was available.</para>
+///
+/// <para>Each test runs with both formats of the stored samples.</para>
 /// </summary>
-public sealed class SessionSampleWriterDurabilityTests : IDisposable
+public abstract class SessionSampleWriterDurabilityTests : IDisposable
 {
+    public sealed class InRows() : SessionSampleWriterDurabilityTests(compact: false);
+
+    public sealed class InChunks() : SessionSampleWriterDurabilityTests(compact: true);
+
+    private readonly bool _compact;
+
     /// <summary>The one session every sample in this fixture belongs to.</summary>
     private const int SessionId = 1;
 
@@ -52,8 +60,9 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
 
     private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
 
-    public SessionSampleWriterDurabilityTests()
+    private SessionSampleWriterDurabilityTests(bool compact)
     {
+        _compact = compact;
         Directory.CreateDirectory(_directory);
         _contexts = new FailableContexts(DatabasePath);
 
@@ -98,7 +107,8 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         Assert.True(writer.WaitForIdle(TimeSpan.FromSeconds(10)), "the writer did not drain");
 
         using var context = Verification();
-        Assert.Equal([1.5, 2.5], context.Samples.OrderBy(sample => sample.Value).Select(sample => sample.Value).ToList());
+        Assert.Equal([1.5, 2.5], context.AllSamples().Select(sample => sample.Value));
+        Assert.Equal([_compact], context.AreCompact());
     }
 
     /// <summary>
@@ -125,7 +135,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
 
         Assert.False(writer.HasUnsavedSamples);
         using var context = Verification();
-        Assert.Single(context.Samples);
+        Assert.Single(context.AllSamples());
     }
 
     /// <summary>
@@ -168,7 +178,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         using var context = Verification();
         Assert.Equal(
             [1d, 2d, 3d],
-            context.Samples.OrderBy(sample => sample.TimestampTicks).Select(sample => sample.Value).ToList());
+            context.AllSamples().Select(sample => sample.Value));
     }
 
     /// <summary>
@@ -403,7 +413,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         using var context = Verification();
         Assert.Equal(
             [1d, 2d, 3d, 4d, 5d],
-            context.Samples.OrderBy(sample => sample.TimestampTicks).Select(sample => sample.Value).ToList());
+            context.AllSamples().Select(sample => sample.Value));
 
         // Nothing stranded, so WaitForIdle above returned on a genuinely empty writer rather than
         // on its timeout, and LoggingManager's SampleCount COUNT sees the real total.
@@ -499,7 +509,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         using var context = Verification();
         Assert.Equal(
             [double.PositiveInfinity, double.NegativeInfinity, double.MaxValue, double.Epsilon],
-            context.Samples.OrderBy(sample => sample.TimestampTicks).Select(sample => sample.Value).ToList());
+            context.AllSamples().Select(sample => sample.Value));
 
         Assert.Equal(0, writer.PendingRetryCount);
         Assert.Empty(_appLogger.Warnings);
@@ -566,7 +576,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         writer.WaitForIdle(TimeSpan.FromSeconds(15));
 
         using var context = Verification();
-        var rows = context.Samples.OrderBy(sample => sample.TimestampTicks).ToList();
+        var rows = context.AllSamples();
         Assert.Equal([7.5, 1d], rows.Select(row => row.Value).ToList());
         Assert.Equal(string.Empty, rows[0].DeviceName);
 
@@ -591,7 +601,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         writer.WaitForIdle(TimeSpan.FromSeconds(15));
 
         using var context = Verification();
-        var row = Assert.Single(context.Samples.ToList());
+        var row = Assert.Single(context.AllSamples());
         Assert.Equal(string.Empty, row.DeviceName);
         Assert.Equal(
             ("AI0", "SN0001", "#FF2196F3", 2.5, offered.TimestampTicks),
@@ -624,7 +634,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
         writer.WaitForIdle(TimeSpan.FromSeconds(15));
 
         using var context = Verification();
-        var row = Assert.Single(context.Samples.ToList());
+        var row = Assert.Single(context.AllSamples());
         Assert.Equal(("COM7", "#FF2196F3"), (row.DeviceName, row.Color));
         Assert.Empty(_appLogger.Warnings);
     }
@@ -685,7 +695,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     }
 
     #region Fixture
-    private SessionSampleWriter NewWriter() => new(_contexts, _appLogger);
+    private SessionSampleWriter NewWriter() => new(_contexts, _appLogger, () => _compact);
 
     /// <summary>
     /// A sample belonging to the fixture's session. Timestamps ascend so a test can order by them
@@ -714,7 +724,7 @@ public sealed class SessionSampleWriterDurabilityTests : IDisposable
     private int CountSamples()
     {
         using var context = Verification();
-        return context.Samples.Count();
+        return context.AllSamples().Count;
     }
 
     /// <summary>
