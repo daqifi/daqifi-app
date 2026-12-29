@@ -690,7 +690,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _connectionLost = false;
         LostToOtherProgram = OtherProgramUse.None;
         WasTakeOverDeclined = false;
-        _missedAnswer = false;
+        _missedPowerAnswer = false;
         MayRetrySdCardLog = true;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {

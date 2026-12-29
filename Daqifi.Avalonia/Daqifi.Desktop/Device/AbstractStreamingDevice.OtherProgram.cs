@@ -1,3 +1,5 @@
+using Daqifi.Core.Device;
+
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
@@ -56,7 +58,7 @@ public abstract partial class AbstractStreamingDevice
         return !framesArrive && await AskTheBoardAsync(cancellationToken).ConfigureAwait(false) == OtherProgramUse.Known;
     }
 
-    /// <summary>Asks the board with <see cref="AskWhoStreams"/>, as a start does.</summary>
+    /// <summary>Asks the board with <see cref="AskWhoStreamsAsync"/>, as a start does.</summary>
     /// <remarks>
     /// A stream that an earlier program left on our link is stopped here. Nothing else would stop it
     /// before the restart, because <see cref="IsStreaming"/> is false.
@@ -68,36 +70,35 @@ public abstract partial class AbstractStreamingDevice
             return OtherProgramUse.None;
         }
 
-        BoardStream stream;
+        DeviceStreamOwner owner;
         try
         {
-            stream = await Task.Run(() => AskWhoStreams(coreDevice), cancellationToken)
+            owner = await Task.Run(() => AskWhoStreamsAsync(coreDevice, cancellationToken), cancellationToken)
                 .WaitAsync(cancellationToken).ConfigureAwait(false);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
             AppLogger.Information($"Device {DeviceSerialNo} did not say if it streams: {ex.Message}");
-            stream = BoardStream.NoClearAnswer;
+            owner = DeviceStreamOwner.Unknown;
         }
 
-        switch (stream)
+        switch (owner)
         {
-            case BoardStream.ThisConnection when !IsStreaming:
+            case DeviceStreamOwner.None:
+                return OtherProgramUse.None;
+            case DeviceStreamOwner.ThisConnection when !IsStreaming:
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} still streamed to this connection; stopping that first.");
                 await coreDevice.StopStreamingAsync(cancellationToken).ConfigureAwait(false);
                 return OtherProgramUse.None;
             // Our own stream, whose frames paused, or a run that started during the question.
-            case BoardStream.ThisConnection:
+            case DeviceStreamOwner.ThisConnection:
                 return OtherProgramUse.OwnStream;
-            case BoardStream.SdCard:
-            // It streams, but it did not say where: here the user can decide.
-            case BoardStream.AnotherProgram when !_missedAnswer:
+            case DeviceStreamOwner.OtherClient or DeviceStreamOwner.SdCard:
                 return OtherProgramUse.Known;
-            case BoardStream.AnotherProgram or BoardStream.NoClearAnswer:
+            // It did not say whether it streams, or where to: here the user can decide.
+            default:
                 // A device that has gone needs no question to the user: the callers see that it is gone.
                 return coreDevice.IsConnected ? OtherProgramUse.Possible : OtherProgramUse.None;
-            default:
-                return OtherProgramUse.None;
         }
     }
 
