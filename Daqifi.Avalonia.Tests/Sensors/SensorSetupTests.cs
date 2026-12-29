@@ -121,6 +121,27 @@ public class SensorSetupTests
         Assert.Null(setup.Warning);
     }
 
+    /// <summary>The boxes of one sensor must not be read as those of the next one.</summary>
+    [Fact]
+    public void Another_sensor_after_a_finished_one_starts_with_its_own_numbers()
+    {
+        var setup = Setup("Two known points", out _);
+        Fill(setup, "0.5", "20", "4.5", "80");
+        setup.Unit = "bar";
+
+        foreach (var kind in SensorKind.All.Skip(1).Concat(SensorKind.All.Reverse().Skip(1)))
+        {
+            setup.Kind = kind;
+            Assert.Equal(kind.Unit, setup.Unit);
+            Assert.Equal(kind.Fields, setup.Fields.Select(field => field.Field));
+            Assert.Null(setup.Warning);
+        }
+
+        setup.Kind = SensorKind.All.Single(kind => kind.Name == "4-20 mA transmitter");
+        Assert.Equal("x * 25 - 25", setup.Expression);
+        Assert.Null(setup.Problem);
+    }
+
     [Fact]
     public void A_resistor_of_zero_is_refused()
     {

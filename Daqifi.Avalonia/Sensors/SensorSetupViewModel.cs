@@ -120,8 +120,9 @@ public sealed partial class SensorSetupViewModel : ObservableObject
 
     private void Start()
     {
-        Unit = Kind.Unit;
+        // The boxes first: a new unit reads them.
         Fields = [.. Kind.Fields.Select(field => new SensorFieldViewModel(field, this))];
+        Unit = Kind.Unit;
         Refresh();
     }
 
