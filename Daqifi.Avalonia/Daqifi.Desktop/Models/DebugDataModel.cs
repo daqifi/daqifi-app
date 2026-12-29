@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.ComponentModel;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Helpers;
@@ -85,11 +87,18 @@ public partial class DebugDataCollection : ObservableObject
 {
     private const int MaxEntries = 100;
 
+    /// <summary>The shortest time between two updates of the view. A person cannot read more of them, and the grid
+    /// needs longer for its rows than the time between two frames of a fast stream.</summary>
+    private static readonly TimeSpan UpdateInterval = TimeSpan.FromMilliseconds(250);
+
     /// <summary>How this collection, which a view shows, reaches the UI thread.</summary>
     internal UiThread UiThread { get; set; } = UiThread.App;
 
-    [ObservableProperty]
-    private ObservableCollection<DebugDataModel> _entries = new();
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
+    public ObservableCollection<DebugDataModel> Entries => _entries;
+
+    private readonly EntryList _entries = [];
 
     [ObservableProperty]
     private DebugDataModel? _latestEntry;
@@ -98,6 +107,7 @@ public partial class DebugDataCollection : ObservableObject
     // Both are read and written under the lock of the queue.
     private readonly Queue<DebugDataModel> _pending = new();
     private bool _isUpdateQueued;
+    private long? _lastUpdate;
 
     /// <summary>
     /// Shows <paramref name="entry"/> as the newest one. Does not wait for the UI thread: the caller
@@ -105,6 +115,7 @@ public partial class DebugDataCollection : ObservableObject
     /// </summary>
     public void AddEntry(DebugDataModel entry)
     {
+        TimeSpan wait;
         lock (_pending)
         {
             // The list would drop the older ones too, so a UI that stops cannot fill the memory.
@@ -113,17 +124,22 @@ public partial class DebugDataCollection : ObservableObject
 
             if (_isUpdateQueued) { return; }
             _isUpdateQueued = true;
+            wait = _lastUpdate is { } last ? UpdateInterval - Clock.GetElapsedTime(last) : TimeSpan.Zero;
         }
 
-        if (UiThread.IsCurrent)
-        {
-            ShowPending();
-            return;
-        }
-
-        // Background, so that frames that come faster than the UI shows them do not hold up clicks.
-        UiThread.Post(ShowPending, DispatcherPriority.Background);
+        if (wait > TimeSpan.Zero) { _ = QueueUpdateAsync(wait); }
+        else if (UiThread.IsCurrent) { ShowPending(); }
+        else { QueueUpdate(); }
     }
+
+    private async Task QueueUpdateAsync(TimeSpan wait)
+    {
+        await Task.Delay(wait, Clock).ConfigureAwait(false);
+        QueueUpdate();
+    }
+
+    // Background, so that an update does not hold up clicks.
+    private void QueueUpdate() => UiThread.Post(ShowPending, DispatcherPriority.Background);
 
     private void ShowPending()
     {
@@ -138,9 +154,10 @@ public partial class DebugDataCollection : ObservableObject
         // Clear() can have taken them.
         if (added.Length == 0) { return; }
 
-        foreach (var entry in added) { Entries.Insert(0, entry); }
-        while (Entries.Count > MaxEntries) { Entries.RemoveAt(Entries.Count - 1); }
+        _entries.AddInFront(added);
         LatestEntry = added[^1];
+        // After the work, which the view does a part of here: the UI thread is free for the interval between.
+        lock (_pending) { _lastUpdate = Clock.GetTimestamp(); }
     }
 
     public void Clear()
@@ -151,5 +168,21 @@ public partial class DebugDataCollection : ObservableObject
             Entries.Clear();
             LatestEntry = null;
         });
+    }
+
+    /// <summary>The newest entry first.</summary>
+    private sealed class EntryList : ObservableCollection<DebugDataModel>
+    {
+        /// <summary>Tells the view once, however many there are: it lays out its rows again for each change.</summary>
+        public void AddInFront(DebugDataModel[] added)
+        {
+            CheckReentrancy();
+            List<DebugDataModel> shown = [.. added.Reverse(), .. Items];
+            Items.Clear();
+            foreach (var entry in shown.Take(MaxEntries)) { Items.Add(entry); }
+            OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+            OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+            OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+        }
     }
 }

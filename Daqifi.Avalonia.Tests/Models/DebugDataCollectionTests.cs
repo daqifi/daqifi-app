@@ -1,4 +1,5 @@
 using System.Collections.Specialized;
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Models;
 using Xunit;
 
@@ -26,9 +27,14 @@ public sealed class DebugDataCollectionTests
     [Fact]
     public void The_list_keeps_the_newest_100_entries_with_the_newest_first()
     {
-        var data = new DebugDataCollection();
+        var clock = new ManualClock();
+        var data = new DebugDataCollection { Clock = clock };
 
-        AddEntries(data, 0, 101);
+        for (var i = 0; i < 101; i++)
+        {
+            AddEntries(data, i, 1);
+            clock.Advance(TimeSpan.FromSeconds(1));
+        }
 
         Assert.Equal(Newest100Of(101), Shown(data));
         Assert.Same(data.Entries[0], data.LatestEntry);
@@ -38,10 +44,11 @@ public sealed class DebugDataCollectionTests
     public void A_ui_thread_that_stops_does_not_hold_the_device_thread_and_then_shows_the_newest_entries()
     {
         var ui = new TestUiThread();
-        var data = new DebugDataCollection { UiThread = ui };
-        var added = 0;
+        var clock = new ManualClock();
+        var data = new DebugDataCollection { UiThread = ui, Clock = clock };
+        var listChanges = new List<NotifyCollectionChangedAction>();
         var latestChanges = 0;
-        data.Entries.CollectionChanged += (_, e) => added += e.Action == NotifyCollectionChangedAction.Add ? 1 : 0;
+        data.Entries.CollectionChanged += (_, e) => listChanges.Add(e.Action);
         data.PropertyChanged += (_, e) => latestChanges += e.PropertyName == nameof(data.LatestEntry) ? 1 : 0;
 
         AddEntries(data, 0, 250);
@@ -54,13 +61,45 @@ public sealed class DebugDataCollectionTests
         Assert.Equal(Newest100Of(250), Shown(data));
         Assert.Same(data.Entries[0], data.LatestEntry);
 
-        // Only the entries that the list keeps waited for the UI thread.
-        Assert.Equal((100, 1), (added, latestChanges));
+        // The grid lays out its rows once, not once for each entry.
+        Assert.Equal([NotifyCollectionChangedAction.Reset], listChanges);
+        Assert.Equal(1, latestChanges);
 
+        clock.Advance(TimeSpan.FromSeconds(1));
         AddEntries(data, 250, 1);
         ui.RunPosted();
 
         Assert.Equal(Newest100Of(251), Shown(data));
+    }
+
+    [Fact]
+    public async Task Entries_that_come_soon_after_an_update_wait_and_then_come_together()
+    {
+        var ui = new TestUiThread();
+        var clock = new ManualClock();
+        var data = new DebugDataCollection { UiThread = ui, Clock = clock };
+        AddEntries(data, 0, 1);
+        ui.RunPosted();
+        var updates = 0;
+        data.Entries.CollectionChanged += (_, _) => updates++;
+
+        for (var i = 1; i < 20; i++)
+        {
+            AddEntries(data, i, 1);
+            ui.RunPosted();
+        }
+
+        Assert.Equal((1, 0), (data.Entries.Count, updates));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.FireDueTimers();
+        await Eventually.True(() =>
+        {
+            ui.RunPosted();
+            return data.Entries.Count == 20;
+        });
+
+        Assert.Equal(1, updates);
     }
 
     [Fact]
@@ -94,10 +133,13 @@ public sealed class DebugDataCollectionTests
         var allRead = Task.WhenAll(devices);
         while (!allRead.IsCompleted) { ui.RunPosted(); }
         await allRead;
-        ui.RunPosted();
+        await Eventually.True(() =>
+        {
+            ui.RunPosted();
+            return data.LatestEntry?.AnalogDataCount == EntriesOfEach - 1;
+        });
 
         Assert.Equal(100, data.Entries.Count);
-        Assert.Equal(EntriesOfEach - 1, data.LatestEntry!.AnalogDataCount);
         Assert.All(data.Entries.GroupBy(entry => entry.DeviceId), device =>
             Assert.Equal(Enumerable.Range(0, device.Count()).Select(i => EntriesOfEach - 1 - i),
                          device.Select(entry => entry.AnalogDataCount)));
