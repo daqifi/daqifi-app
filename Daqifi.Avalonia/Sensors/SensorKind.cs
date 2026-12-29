@@ -126,7 +126,8 @@ public sealed record SensorKind
     /// <summary>
     /// The resistance from an analog input of a Nyquist 1 to GND. Each input goes through 10 kΩ to the converter and from
     /// there through 10 kΩ to GND, which halves the 5 V for its 2.5 V reference (schematic v2.0.0, RP5; the data sheet
-    /// says 20 kΩ too). A sensor or a divider of some kΩ gives a lower voltage with this load.
+    /// says 20 kΩ too). A sensor or a divider of some kΩ gives a lower voltage with this load. One input of one board
+    /// measured 19.4 kΩ, which changes a 10 kΩ thermistor at 25 °C by less than 0.4 °C. So the value of the schematic stays.
     /// </summary>
     internal const double Nyquist1InputLoad = 20_000;
 

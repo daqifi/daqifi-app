@@ -74,6 +74,25 @@ public class SensorSetupTests
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
     }
 
+    /// <summary>
+    /// Measured on a Nyquist 1 on 2026-12-29: 5.02 V through a resistor of 9.85 kΩ, with nothing to GND but the input
+    /// itself, gave 3.3302 V.
+    /// </summary>
+    [Fact]
+    public void The_measured_voltage_of_a_real_board_gives_the_true_voltage()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { DeviceName = "Nq1" };
+        var setup = new SensorSetupViewModel(channel) { Kind = SensorKind.All.Single(kind => kind.Name == "Voltage divider") };
+        setup.Fields[0].Text = "9850";
+        setup.Fields[1].Text = "1000000000000000";
+        Assert.Equal("x * 1.4925", setup.Expression);
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = 3.3302 };
+
+        Assert.InRange(channel.ActiveSample.Value, 5.02 * 0.985, 5.02 * 1.015);
+    }
+
     /// <summary>An amplifier between the sensor and the input takes the load away, and so does a very large number.</summary>
     [Fact]
     public void The_user_can_change_the_load()
