@@ -89,3 +89,23 @@ updates:
         # README.md for the full history, and #132.
         exclude-patterns:
           - "Daqifi.Core"
+
+  # The workflows name each action by commit, with its version in a comment. A tag can be
+  # moved to other code, and release.yml holds the signing keys. Without this entry nobody
+  # would hear of a new version.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "06:00"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 5
+    commit-message:
+      prefix: "chore(deps)"
+      include: scope
+    groups:
+      actions:
+        update-types:
+          - minor
+          - patch

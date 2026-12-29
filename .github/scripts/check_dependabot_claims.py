@@ -87,13 +87,18 @@ PACKAGE_REF = re.compile(r"<PackageReference\b[^>]*>")
 ATTR = re.compile(r"""(\w+)\s*=\s*["']([^"']*)["']""")
 
 DEFAULT_CONFIG = os.path.join(".github", "dependabot.yml")
+ECOSYSTEM_KEY = re.compile(r"""^-?\s*package-ecosystem\s*:\s*["']?([\w-]+)""")
 DIRECTORIES_KEY = re.compile(r"^directories\s*:")
 DIRECTORY_KEY = re.compile(r"""^directory\s*:\s*["']?([^"'#]+)""")
 LIST_ITEM = re.compile(r"""^-\s*["']?([^"'#]+)""")
 
 
 def managed_directories(config_path: str) -> list[str]:
-    """Repo-relative directories Dependabot is configured to update.
+    """Repo-relative directories Dependabot is configured to update NuGet packages in.
+
+    Entries of other ecosystems are left out. The one for GitHub Actions says
+    `directory: /`, which here would mean every project of the repo, the iOS head
+    included.
 
     A deliberately small parser rather than a YAML dependency: this reads one
     well-known key out of one file we control, and PyYAML is not guaranteed on
@@ -101,10 +106,18 @@ def managed_directories(config_path: str) -> list[str]:
     """
     directories: list[str] = []
     in_list = False
+    is_nuget = True
     with open(config_path, encoding="utf-8") as handle:
         for raw in handle:
             stripped = raw.strip()
             if not stripped or stripped.startswith("#"):
+                continue
+            ecosystem = ECOSYSTEM_KEY.match(stripped)
+            if ecosystem:
+                is_nuget = ecosystem.group(1) == "nuget"
+                in_list = False
+                continue
+            if not is_nuget:
                 continue
             if DIRECTORIES_KEY.match(stripped):
                 in_list = True

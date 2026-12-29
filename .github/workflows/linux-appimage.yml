@@ -71,13 +71,13 @@ jobs:
     steps:
       # A release run builds the exact commit release.yml checked. A pull request run builds the
       # usual merge commit.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ inputs.ref }}
 
       # From global.json, never a floating 10.0.x: the SDK patch decides package versions the
       # lock files record (see build.yml and #107).
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -532,7 +532,7 @@ jobs:
           [ "${on_disk}" = "${VERSION}" ] || fail "The installed file is ${on_disk}, not ${VERSION}."
           echo "Updated 0.0.1-update-test to ${VERSION} in place at ${installed}; it restarted and kept its database." >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: linux-${{ steps.version.outputs.version }}
           path: ${{ runner.temp }}/upload
@@ -541,7 +541,7 @@ jobs:
           retention-days: ${{ github.event_name == 'pull_request' && 14 || 0 }}
 
       # Apart from the release files, so release.yml never attaches it.
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: linux-screenshot-${{ steps.version.outputs.version }}
