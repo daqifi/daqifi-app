@@ -25,23 +25,8 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// scripted board (<see cref="ScriptedReplyTransport"/>), except the first, which connects over a
 /// loopback TCP socket as the app does.
 /// </remarks>
-public class WifiSilentReconnectTests
+public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
 {
-    private static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
-    private static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
-    private static readonly string InterfaceQuery = ScpiMessageProducer.GetStreamInterface.Data.Trim();
-    private static readonly string StopCommand = ScpiMessageProducer.StopStreaming.Data.Trim();
-    private const string StreamQuery = "SYSTem:StreamData?";
-
-    /// <summary>The board's console idle timeout (firmware #663).</summary>
-    private static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);
-
-    /// <summary>
-    /// A ceiling for a wait that the test expects to end. It is not a timing assertion: it only
-    /// stops a broken build from hanging the run.
-    /// </summary>
-    private static readonly TimeSpan HangCeiling = TimeSpan.FromSeconds(60);
-
     [Fact]
     public async Task A_wifi_connect_leaves_cores_console_keep_alive_on_inside_the_board_idle_timeout()
     {
@@ -397,8 +382,35 @@ public class WifiSilentReconnectTests
         }
     }
 
-    #region The outputs after a hidden reconnect
+    [Fact]
+    public void A_drop_while_streaming_is_reported_at_once_and_core_does_not_reconnect()
+    {
+        var transport = ScriptedReplyTransport.Board(BoardStatus());
+        var device = new ScriptedWifiDevice(transport);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => lost++;
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            device.IsStreaming = true;
 
+            device.ReplayCoreState(DeviceState.Ready, DeviceState.Lost);
+
+            // The user must know that the stream stopped, and Core must not bring back a
+            // connection that the app now tears down.
+            Assert.Equal(1, lost);
+            Assert.False(device.Core.ReconnectOptions.Enabled);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+}
+
+/// <summary>The outputs after a hidden reconnect.</summary>
+public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
+{
     /// <summary>
     /// The board keeps a PWM output on when it loses its console, and Core records it as off. The app
     /// showed it as off after the reconnect, and its OFF then sent nothing, while the pin was driven.
@@ -559,69 +571,11 @@ public class WifiSilentReconnectTests
 
     private static DigitalChannel Pin(ScriptedWifiDevice device, int index) =>
         device.DataChannels.OfType<DigitalChannel>().Single(pin => pin.Index == index);
+}
 
-    /// <summary>
-    /// The board closes the console once it has every command sent so far, and Core reconnects.
-    /// <paramref name="meanwhile"/> runs before the attempt, which Core starts one second after the
-    /// drop. Returns the commands sent since the drop.
-    /// </summary>
-    private static async Task<Func<IReadOnlyList<string>>> DropAndReconnect(
-        ScriptedWifiDevice device, ScriptedReplyTransport transport, Action? meanwhile = null)
-    {
-        // Core writes in order, so the board has the test's commands once it has this one. The last of
-        // them is no such sign: the same command can be in the list two times.
-        const string marker = "TEST:MARKer";
-        device.Core.Send(new ScpiMessage(marker));
-        await Sent(() => transport.Commands, marker);
-        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        device.Core.Reconnected += (_, _) => reconnected.TrySetResult();
-        var before = transport.Commands.Count;
-
-        transport.Disconnect();
-        meanwhile?.Invoke();
-
-        await reconnected.Task.WaitAsync(HangCeiling);
-        return () => transport.Commands.Skip(before).ToArray();
-    }
-
-    /// <summary>Core writes a command on another thread, some time after the call.</summary>
-    private static Task Sent(Func<IReadOnlyList<string>> commands, string command) =>
-        Eventually.True(() => commands().Contains(command), saw: () => string.Join(" | ", commands()));
-
-    /// <summary>The direction bits of a status, where a set bit is an input.</summary>
-    private static ByteString Outputs(params int[] pins)
-    {
-        var inputs = pins.Aggregate(0xFFFF, (bits, pin) => bits & ~(1 << pin));
-        return ByteString.CopyFrom((byte)inputs, (byte)(inputs >> 8));
-    }
-
-    #endregion
-
-    [Fact]
-    public void A_drop_while_streaming_is_reported_at_once_and_core_does_not_reconnect()
-    {
-        var transport = ScriptedReplyTransport.Board(BoardStatus());
-        var device = new ScriptedWifiDevice(transport);
-        var lost = 0;
-        device.ConnectionLost += (_, _) => lost++;
-        try
-        {
-            Assert.True(device.Connect(), device.LastConnectError?.ToString());
-            device.IsStreaming = true;
-
-            device.ReplayCoreState(DeviceState.Ready, DeviceState.Lost);
-
-            // The user must know that the stream stopped, and Core must not bring back a
-            // connection that the app now tears down.
-            Assert.Equal(1, lost);
-            Assert.False(device.Core.ReconnectOptions.Enabled);
-        }
-        finally
-        {
-            device.Disconnect();
-        }
-    }
-
+/// <summary>The inputs after a hidden reconnect, and a start during it.</summary>
+public class WifiSilentReconnectInputTests : WifiSilentReconnectTestBase
+{
     /// <summary>
     /// A board that restarted has its analog inputs off and says so in its status. Core then switches
     /// them on again. The tiles showed them as off, and a tap to switch one on switched it off.
@@ -772,15 +726,71 @@ public class WifiSilentReconnectTests
             device.Disconnect();
         }
     }
+}
+/// <summary>
+/// What these tests have in common. Each waits some seconds for a reconnect, and xUnit runs the tests of one
+/// class one after the other, so they are in several classes.
+/// </summary>
+public abstract class WifiSilentReconnectTestBase
+{
+    private protected static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
+    private protected static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
+    private protected static readonly string InterfaceQuery = ScpiMessageProducer.GetStreamInterface.Data.Trim();
+    private protected static readonly string StopCommand = ScpiMessageProducer.StopStreaming.Data.Trim();
+    private protected const string StreamQuery = "SYSTem:StreamData?";
 
-    private static int StatusRequests(ScriptedReplyTransport transport) =>
+    /// <summary>The board's console idle timeout (firmware #663).</summary>
+    private protected static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);
+
+    /// <summary>
+    /// A ceiling for a wait that the test expects to end. It is not a timing assertion: it only
+    /// stops a broken build from hanging the run.
+    /// </summary>
+    private protected static readonly TimeSpan HangCeiling = TimeSpan.FromSeconds(60);
+
+    /// <summary>
+    /// The board closes the console once it has every command sent so far, and Core reconnects.
+    /// <paramref name="meanwhile"/> runs before the attempt, which Core starts one second after the
+    /// drop. Returns the commands sent since the drop.
+    /// </summary>
+    private protected static async Task<Func<IReadOnlyList<string>>> DropAndReconnect(
+        ScriptedWifiDevice device, ScriptedReplyTransport transport, Action? meanwhile = null)
+    {
+        // Core writes in order, so the board has the test's commands once it has this one. The last of
+        // them is no such sign: the same command can be in the list two times.
+        const string marker = "TEST:MARKer";
+        device.Core.Send(new ScpiMessage(marker));
+        await Sent(() => transport.Commands, marker);
+        var reconnected = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        device.Core.Reconnected += (_, _) => reconnected.TrySetResult();
+        var before = transport.Commands.Count;
+
+        transport.Disconnect();
+        meanwhile?.Invoke();
+
+        await reconnected.Task.WaitAsync(HangCeiling);
+        return () => transport.Commands.Skip(before).ToArray();
+    }
+
+    /// <summary>Core writes a command on another thread, some time after the call.</summary>
+    private protected static Task Sent(Func<IReadOnlyList<string>> commands, string command) =>
+        Eventually.True(() => commands().Contains(command), saw: () => string.Join(" | ", commands()));
+
+    /// <summary>The direction bits of a status, where a set bit is an input.</summary>
+    private protected static ByteString Outputs(params int[] pins)
+    {
+        var inputs = pins.Aggregate(0xFFFF, (bits, pin) => bits & ~(1 << pin));
+        return ByteString.CopyFrom((byte)inputs, (byte)(inputs >> 8));
+    }
+
+    private protected static int StatusRequests(ScriptedReplyTransport transport) =>
         transport.Commands.Count(command => command == StatusQuery);
 
     /// <summary>
     /// The bench Nq1's status reduced to what Core's connect reads. The firmware version is below
     /// v3.5.0, so Core does not ask for a capability document this board would not answer.
     /// </summary>
-    private static DaqifiOutMessage BoardStatus() => new()
+    private protected static DaqifiOutMessage BoardStatus() => new()
     {
         DevicePn = "Nq1",
         DeviceSn = 123,
@@ -794,7 +804,7 @@ public class WifiSilentReconnectTests
     /// The WiFi wrapper over a scripted board instead of a socket. Everything but the transport is
     /// the real WiFi device.
     /// </summary>
-    private sealed class ScriptedWifiDevice(IStreamTransport transport)
+    private protected sealed class ScriptedWifiDevice(IStreamTransport transport)
         : WifiStreamingDevice(IPAddress.Loopback, DaqifiDeviceFactory.DefaultTcpDataPort, "DAQiFi Nq1")
     {
         public CoreStreamingDevice Core => CoreDevice ?? throw new InvalidOperationException("Not connected.");
@@ -820,7 +830,7 @@ public class WifiSilentReconnectTests
     }
 
     /// <summary>The real WiFi wrapper and its real connect, to a board on a loopback port.</summary>
-    private sealed class TcpWifiDevice(int port)
+    private protected sealed class TcpWifiDevice(int port)
         : WifiStreamingDevice(IPAddress.Loopback, port, "DAQiFi Nq1")
     {
         public CoreStreamingDevice Core => CoreDevice ?? throw new InvalidOperationException("Not connected.");

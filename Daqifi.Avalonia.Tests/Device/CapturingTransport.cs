@@ -211,16 +211,17 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     {
     }
 
-    public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count), CancellationToken.None);
+    public override int Read(byte[] buffer, int offset, int count) =>
+        Read(buffer.AsSpan(offset, count), ScriptedReplyTransport.IdleRead, CancellationToken.None);
 
     public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
     {
-        return await Task.Run(() => Read(buffer.Span, cancellationToken), cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() => Read(buffer.Span, Timeout.InfiniteTimeSpan, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
-    // Park until an answer is queued or the stream is closed (then end-of-stream). Returning 0
+    // Park until an answer is queued, the stream is closed or the read times out. Returning 0
     // straight away would spin Core's consumer thread flat out for the life of the test.
-    private int Read(Span<byte> buffer, CancellationToken cancellationToken)
+    private int Read(Span<byte> buffer, TimeSpan idle, CancellationToken cancellationToken)
     {
         while (true)
         {
@@ -243,7 +244,13 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
                 return 0;
             }
 
-            WaitHandle.WaitAny([_closed.WaitHandle, _answerReady.AvailableWaitHandle, cancellationToken.WaitHandle]);
+            if (WaitHandle.WaitAny(
+                    [_closed.WaitHandle, _answerReady.AvailableWaitHandle, cancellationToken.WaitHandle], idle) ==
+                WaitHandle.WaitTimeout)
+            {
+                return 0;
+            }
+
             cancellationToken.ThrowIfCancellationRequested();
             _answerReady.Wait(0);
         }

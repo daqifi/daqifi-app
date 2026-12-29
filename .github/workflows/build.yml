@@ -292,44 +292,15 @@ jobs:
       - name: Guard — the unit suite opens no pooled SQLite connection
         run: python3 .github/scripts/check_test_sqlite_pooling.py --glob
 
-      # The unit suite. `dotnet test` builds Daqifi.Avalonia.Tests itself, so this is
+      # The unit suite. The script builds Daqifi.Avalonia.Tests itself, so this is
       # also that project's compile gate — there is no separate build line for it above.
+      # It runs the suite in several processes, and fails when one of them discovers no test;
+      # its docstring says why.
       #
       # It runs HERE, on ubuntu, and not on the macos job; the note in that job says what
       # would move it.
-      #
-      # THE EXIT CODE ALONE IS NOT TRUSTED, for the same reason the scripts job counts its
-      # self-tests before running them. The characteristic failure of a test project is not
-      # a failing test, it is a suite that DISCOVERS NOTHING: drop the runner package, let
-      # the adapter stop matching the target framework, or exclude the test file from
-      # compilation, and the run reports success having asserted nothing at all. That reads
-      # as coverage from the outside and is worse than having no suite, because it is
-      # believed. So the TRX counters are read back and a total of zero fails the job.
       - name: Test
-        run: |
-          set -euo pipefail
-          dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj \
-            -c Release --no-restore \
-            --logger "trx;LogFileName=results.trx" \
-            --results-directory "${RUNNER_TEMP}/testresults"
-          python3 - "${RUNNER_TEMP}/testresults/results.trx" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-
-          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-          counters = ET.parse(sys.argv[1]).getroot().find("t:ResultSummary/t:Counters", ns)
-          if counters is None:
-              print("::error::the TRX has no ResultSummary/Counters element, so the run "
-                    "cannot be verified. The logger or its schema has changed.")
-              raise SystemExit(1)
-          total = int(counters.get("total", "0"))
-          passed = int(counters.get("passed", "0"))
-          if total == 0:
-              print("::error::the test run discovered ZERO tests and exited 0 because "
-                    "there was nothing to fail. Check that xunit.runner.visualstudio is "
-                    "still referenced and still targets this framework.")
-              raise SystemExit(1)
-          print(f"{passed}/{total} tests passed")
-          PY
+        run: python3 .github/scripts/run_unit_tests.py --no-restore
 
       - name: Upload dependency graphs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
