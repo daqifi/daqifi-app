@@ -37,6 +37,8 @@ public sealed class FailureTextTests
     private static readonly (string State, Exception Error, string Text)[] States =
     [
         ("refused with a code", new DeviceCommandFailedException(Command, -200, Refusal), Refused),
+        // Core makes this state for a pulse measurement only, which the app does not use yet.
+        ("Refused", Made("Refused", Command, -200, Refusal, "Only some terminals can count."), Refused),
         ("an answer of 0, no error", new DeviceCommandFailedException(Command, 0, "0,\"No error\""), NotConfirmed),
         ("an answer with no code", new DeviceCommandFailedException(Command, "ERROR"), NotConfirmed),
         ("no answer", new DeviceCommandFailedException(Command), NotConfirmed),
@@ -106,7 +108,7 @@ public sealed class FailureTextTests
             .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
             .Where(method => method.ReturnType == typeof(DeviceCommandFailedException))
             .Select(method => method.Name);
-        Assert.Equal(["Contradicted", "NotSent", "StreamOwnerUnknown", "Unconfirmed"], factories.Order());
+        Assert.Equal(["Contradicted", "NotSent", "Refused", "StreamOwnerUnknown", "Unconfirmed"], factories.Order());
     }
 
     /// <summary>
