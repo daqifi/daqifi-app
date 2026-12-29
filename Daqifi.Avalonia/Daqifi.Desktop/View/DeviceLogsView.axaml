@@ -416,11 +416,11 @@
                             HorizontalAlignment="Center"
                             VerticalAlignment="Center"/>
                 </Border>
-                <TextBlock Text="CONNECT BY USB"
+                <TextBlock Text="{Binding NeedsUsbForSdCardTitle}"
                            AutomationProperties.AutomationId="DeviceLogsWifiNeedsUsbTitle"
                            Classes="emptyTitle"
                            Margin="0,0,0,10"/>
-                <TextBlock Text="Reading the SD card over WiFi is not supported on this firmware. Connect the device by USB to read its SD card."
+                <TextBlock Text="{Binding NeedsUsbForSdCardHint}"
                            Classes="emptyBody"/>
             </StackPanel>
 

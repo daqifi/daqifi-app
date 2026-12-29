@@ -66,6 +66,8 @@ internal static partial class HeadlessBench
             RunSimulatedBoardRow),
         new("sensor-setup", "SENSOR", "the sensor setup gives a channel its scale and its unit, on the desktop and on the phone",
             RunSensorSetupRow),
+        new("demo-board", "DEMO", "TRY THE DEMO shows live signals after one click, on the desktop and on the phone",
+            RunDemoBoardRow),
         new("session-marks", "MARKS", "a marker of a recording shows on the live plot, and Logged Data names it and goes to it",
             RunSessionMarksRow),
         new("recording-plan", "PLAN", "an alarm starts a recording, which stops after its length, and the preview goes on",
