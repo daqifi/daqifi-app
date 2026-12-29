@@ -1,3 +1,4 @@
+using Daqifi.Demo;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using System.Net;
@@ -647,8 +648,8 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Remembers a WiFi device that has just connected, so the next WiFi scan also asks its address
-    /// by unicast and finds it on a network that drops broadcast (issue #837). A USB device, or a
-    /// WiFi device without a serial number or an IP address, is not remembered.
+    /// by unicast and finds it on a network that drops broadcast (issue #837). A USB device, the demo
+    /// board, or a WiFi device without a serial number or an IP address, is not remembered.
     /// </summary>
     /// <remarks>
     /// Best effort: a failure here is logged and the connect goes on.
@@ -661,6 +662,7 @@ public partial class ConnectionManager : ObservableObject
         {
             if (settings is null
                 || device is not DaqifiStreamingDevice wifi
+                || device is DemoDevice
                 || string.IsNullOrWhiteSpace(wifi.DeviceSerialNo)
                 || !IPAddress.TryParse(wifi.IpAddress, out _))
             {

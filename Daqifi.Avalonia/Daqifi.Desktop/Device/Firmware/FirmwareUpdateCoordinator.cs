@@ -3,6 +3,7 @@ using Daqifi.Core.Channel;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.Network;
 using Daqifi.Core.Firmware;
+using Daqifi.Demo;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Models;
@@ -873,7 +874,8 @@ public class FirmwareUpdateCoordinator
     /// is not known counts as "no": a write to the wrong board can leave it unable to start (issue #1634).
     /// </summary>
     internal static bool IsNyquist(IStreamingDevice device) =>
-        device.DeviceType is DeviceType.Nyquist1 or DeviceType.Nyquist2 or DeviceType.Nyquist3;
+        device is not DemoDevice
+        && device.DeviceType is DeviceType.Nyquist1 or DeviceType.Nyquist2 or DeviceType.Nyquist3;
 
     private void RefuseNotANyquist(SerialStreamingDevice device)
     {

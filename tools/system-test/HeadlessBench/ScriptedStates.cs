@@ -64,6 +64,8 @@ internal static partial class HeadlessBench
             RunPendingDrawerValueRow),
         new("simulated-board", "SIM-BOARD", "the app starts, stops and starts the simulated board again, over the real link",
             RunSimulatedBoardRow),
+        new("demo-board", "DEMO", "TRY THE DEMO shows live signals after one click, on the desktop and on the phone",
+            RunDemoBoardRow),
         new("session-marks", "MARKS", "a marker of a recording shows on the live plot, and Logged Data names it and goes to it",
             RunSessionMarksRow),
         new("recording-plan", "PLAN", "an alarm starts a recording, which stops after its length, and the preview goes on",
