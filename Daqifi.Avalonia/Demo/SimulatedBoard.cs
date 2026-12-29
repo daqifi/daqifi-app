@@ -187,7 +187,8 @@ public static class SimulatedBoard
                 while (!stop.IsCancellationRequested)
                 {
                     using var frames = new MemoryStream();
-                    for (var due = (long)(clock.Elapsed.TotalSeconds * rate); sent < due; sent++)
+                    var due = (long)(clock.Elapsed.TotalSeconds * rate);
+                    for (sent = NextFrame(sent, due, rate); sent < due; sent++)
                     {
                         if (chance.NextDouble() * 100 < how.LostPercent) { continue; }
                         var frame = new DaqifiOutMessage { MsgTimeStamp = (uint)(ClockHz + sent * ClockHz / rate) };
@@ -217,6 +218,12 @@ public static class SimulatedBoard
             lock (_sending) { stream.Write(bytes); }
         }
     }
+
+    /// <summary>
+    /// The frame to send after <paramref name="sent"/> frames, when <paramref name="due"/> are due. After a night of
+    /// sleep of the computer millions are, and all of them at once would stop the app. A real board does not keep them.
+    /// </summary>
+    internal static long NextFrame(long sent, long due, int rate) => due - sent > 2L * rate ? due - 1 : sent;
 
     private static int Counts(int channel, double seconds, Behaviour behaviour)
     {

@@ -74,4 +74,12 @@ public sealed class DemoBoardTests
             }
         }
     }
+
+    [Theory]
+    [InlineData(500, 510, 500)]
+    [InlineData(500, 700, 500)]
+    [InlineData(500, 2_880_500, 2_880_499)]
+    public void After_a_pause_of_the_app_the_board_goes_on_with_the_present_and_does_not_send_what_was_missed(
+        long sent, long due, long next) =>
+        Assert.Equal(next, SimulatedBoard.NextFrame(sent, due, rate: 100));
 }
