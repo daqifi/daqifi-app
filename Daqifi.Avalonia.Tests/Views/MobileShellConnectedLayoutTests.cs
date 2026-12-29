@@ -35,7 +35,7 @@ public class MobileShellConnectedLayoutTests
     [InlineData("Text", "{Binding ManualIp}")]
     [InlineData("Text", "{Binding ManualPort}")]
     [InlineData("Command", "{Binding ManualConnectCommand}")]
-    [InlineData("Text", "Or connect by IP:")]
+    [InlineData("Text", "Or connect by IP and port:")]
     public void The_connect_by_ip_row_is_inside_the_panel_that_hides_while_connected(string attribute, string value)
     {
         var root = Root();
