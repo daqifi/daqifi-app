@@ -310,7 +310,7 @@ public class OptimizedLoggingSessionExporter
         // Fold the [0..100] per-session progress that core reports into the
         // overall (sessionIndex + p/100) * (100/totalSessions) shape the dialog
         // already binds to. Match the legacy ceiling so we never exceed 100.
-        IProgress<int> wrappedProgress = null;
+        IProgress<int>? wrappedProgress = null;
         if (progress != null && totalSessions > 0)
         {
             wrappedProgress = new Progress<int>(p =>

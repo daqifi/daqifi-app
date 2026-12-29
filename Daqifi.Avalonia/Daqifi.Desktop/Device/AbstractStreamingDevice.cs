@@ -1848,8 +1848,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The names and the colours are copied here too: Core waits for the board to confirm the
             // start, and the user can change them in that time (#1355, #1378).
-            var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
-            var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
+            var namesAtStart = channels.ToDictionary<IChannel, IChannel, string>(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+            var colorsAtStart = channels.ToDictionary<IChannel, IChannel, string?>(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
             var askedAt = SdLogClock.GetTimestamp();
             SdCardRecording recording;

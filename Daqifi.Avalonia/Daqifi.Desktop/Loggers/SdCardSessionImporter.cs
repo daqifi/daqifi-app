@@ -79,7 +79,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         Func<bool>? newRecordingsInChunks = null)
     {
         _logger = logger ?? AppLogger.Instance;
-        _downloader = new SdCardFileDownloader(_logger, downloadStallTimeout);
+        _downloader = new SdCardFileDownloader(downloadStallTimeout);
         _channelStore = channelStore ?? SdCardLogChannelStore.Default;
         _sessions = newRecordingsInChunks is null
             ? new ImportedSessionStore(loggingContext, _logger)
