@@ -56,19 +56,24 @@ public class FolderDisplayNameTests
     public async Task A_slow_provider_does_not_block_the_caller_and_times_out()
     {
         var release = new ManualResetEventSlim();
+        var started = new ManualResetEventSlim();
         var caller = Environment.CurrentManagedThreadId;
         var queriedOn = 0;
         await WithResolver(_ =>
         {
             queriedOn = Environment.CurrentManagedThreadId;
+            started.Set();
             release.Wait(TimeSpan.FromSeconds(30));
             return "late";
         }, async () =>
         {
             var lookup = FolderDisplayName.OfAsync(PickedTree, NameMustNotBeRead, TimeSpan.FromMilliseconds(200));
             Assert.False(lookup.IsCompleted);
-            Assert.Null(await lookup);
+            // Before the await: it gives this thread back, and on a busy computer the query can then
+            // start on it.
+            Assert.True(started.Wait(TimeSpan.FromSeconds(30)));
             Assert.NotEqual(caller, queriedOn);
+            Assert.Null(await lookup);
         });
         Assert.Equal(0, _nameReads);
         release.Set();
