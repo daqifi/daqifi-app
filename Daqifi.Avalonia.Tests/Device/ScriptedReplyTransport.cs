@@ -16,12 +16,18 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// wire, and it is why no test reached <c>InitializeAsync</c> over a transport before #669. Here the
 /// reply function gets each command as the device sees it (one line, trimmed) and returns the bytes
 /// the device sends back, or <c>null</c> for no answer. <see cref="Board"/> scripts the connect
-/// conversation of a board. The transport is its own stream: a read waits for an answer, and
-/// reports end-of-stream only after disposal, or after a new connect: the read of the old connection
-/// must not take an answer that belongs to the new one.
+/// conversation of a board. The transport is its own stream. A read returns nothing when no answer comes in
+/// time, and at once after disposal or a new connect: the read of the old connection must not take an
+/// answer that belongs to the new one.
 /// </remarks>
 internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stream, IStreamTransport
 {
+    /// <summary>
+    /// How long a read waits on a line without data, as with Core's serial and TCP transports. A connect
+    /// waits for such an empty read to know that the board does not stream, for 2 seconds at most.
+    /// </summary>
+    internal static readonly TimeSpan IdleRead = TimeSpan.FromMilliseconds(50);
+
     private readonly object _gate = new();
     private readonly StringBuilder _line = new();
     private readonly List<string> _commands = [];
@@ -156,9 +162,11 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public Task<int>? AsyncRead => _asyncRead;
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        _asyncRead = base.ReadAsync(buffer, offset, count, cancellationToken);
+        _asyncRead = Task.Run(() => Read(buffer, offset, count, Timeout.InfiniteTimeSpan), CancellationToken.None);
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer, offset, count, IdleRead);
+
+    private int Read(byte[] buffer, int offset, int count, TimeSpan idle)
     {
         lock (_gate)
         {
@@ -167,7 +175,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             {
                 if (BetweenAnswers?.Invoke() is not { } frame)
                 {
-                    Monitor.Wait(_gate);
+                    if (!Monitor.Wait(_gate, idle)) { return 0; }
                 }
                 else if (!Monitor.Wait(_gate, 5))
                 {
