@@ -174,7 +174,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
 
     public int Id { get; set; }
 
-    public void Reboot() { }
+    public Task RebootAsync() => Task.CompletedTask;
 
     public string Name { get; set; }
 
@@ -304,11 +304,11 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// a test act while the write is still running.</summary>
     internal ManualResetEventSlim FriendlyNameWriteStarted { get; } = new();
 
-    /// <summary>When set, <see cref="SetFriendlyName"/> waits for it before it records — a slow
+    /// <summary>When set, <see cref="SetFriendlyNameAsync"/> waits for it before it records — a slow
     /// device write.</summary>
     internal ManualResetEventSlim? FriendlyNameWriteGate { get; set; }
 
-    public void SetFriendlyName(string name)
+    public Task SetFriendlyNameAsync(string name)
     {
         FriendlyNameWriteStarted.Set();
         FriendlyNameWriteGate?.Wait(TimeSpan.FromSeconds(10));
@@ -318,6 +318,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
         }
 
         FriendlyNameWrites.Add(name);
+        return Task.CompletedTask;
     }
 
     /// <summary>Channels this device was told to enable, in order.</summary>

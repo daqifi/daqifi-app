@@ -176,16 +176,15 @@ public interface IStreamingDevice : IDevice
     string FriendlyName { get; }
 
     /// <summary>
-    /// Sets and persists a user-defined friendly name to the device's NVM via the
-    /// <c>SYSTem:DEVice:NAME</c> / <c>SYSTem:DEVice:NAME:SAVE</c> SCPI commands. A missing
-    /// or disconnected device logs and no-ops rather than throwing (same rationale as
-    /// <see cref="SetChannelOutputValue"/>).
+    /// Sets and persists a user-defined friendly name to the device's NVM. <see cref="FriendlyName"/>
+    /// changes only when this ends without an exception.
     /// </summary>
     /// <param name="name">
     /// 1-31 printable ASCII characters (0x20-0x7E); cannot contain <c>"</c> or <c>\</c>.
     /// </param>
     /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> fails validation.</exception>
-    void SetFriendlyName(string name);
+    /// <exception cref="Exception">The device is not connected, is busy, or did not take the name.</exception>
+    Task SetFriendlyNameAsync(string name);
 
     /// <summary>
     /// The channels of the device. Core changes them on its own thread, and other threads read them

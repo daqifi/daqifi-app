@@ -33,7 +33,7 @@ public sealed class DrawerReleasesParkedChannelTests
     /// <summary>A bench device whose disconnect touches no transport.</summary>
     /// <remarks>
     /// <c>Disconnect</c> clears the channels, as the production one does. REBOOT sends its command
-    /// to the capturing transport, then calls this <c>Disconnect</c>, so no board reboots.
+    /// to the capturing transport, and the manager then calls this <c>Disconnect</c>, so no board reboots.
     /// </remarks>
     private sealed class DrawerBenchDevice() : CoreBackedBenchDevice(analogInputs: 2)
     {
@@ -89,7 +89,13 @@ public sealed class DrawerReleasesParkedChannelTests
 
             if (command == "reboot")
             {
-                await viewModel.RebootDeviceCommand.ExecuteAsync(device);
+                var reboot = viewModel.RebootDeviceCommand.ExecuteAsync(device);
+                // The reboot waits for the operation of Core, and the parked enable goes out first.
+                await Task.Delay(200);
+                Assert.False(reboot.IsCompleted);
+                await release();
+                release = null;
+                await reboot.WaitAsync(Patience);
             }
             else
             {

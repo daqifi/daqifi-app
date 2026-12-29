@@ -635,7 +635,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// passed its connectivity guard — an ordinary race a long-lived sender should expect, not a
     /// defect". Every caller of this method is a UI command or property setter
     /// (<see cref="AddChannel"/>, <see cref="RemoveChannel"/>, <see cref="AddChannels"/>,
-    /// <see cref="RemoveAllChannels"/>, <see cref="SetFriendlyName"/>, the mode switches), so an
+    /// <see cref="RemoveAllChannels"/>, <see cref="SetFriendlyNameAsync"/>, the mode switches), so an
     /// escaping throw reaches <c>Dispatcher.UIThread.UnhandledException</c> and ends the process
     /// (issue #291). Core 1.7.0 offers no try/no-throw <c>Send</c> overload, so the app owns this.
     /// </para>
@@ -1291,6 +1291,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </remarks>
     protected virtual void OnCoreStatusChanged(object? sender, DeviceStateChangedEventArgs e)
     {
+        if (_isRebooting)
+        {
+            // Core starts its reconnect after this returns.
+            if (e.CurrentState == DeviceState.Lost && sender is CoreStreamingDevice rebooting)
+            {
+                rebooting.ReconnectOptions.Enabled = false;
+            }
+
+            return;
+        }
+
         if (IsPartOfSilentReconnect(sender as CoreStreamingDevice, e.CurrentState))
         {
             return;
@@ -2690,44 +2701,26 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _ => null,
     };
 
-    /// <summary>
-    /// Sets and persists a user-defined friendly name to the device's NVM.
-    /// </summary>
-    /// <remarks>
-    /// <c>ScpiMessageProducer</c> owns both commands — <c>SYSTem:DEVice:NAME "name"</c> then
-    /// <c>SYSTem:DEVice:NAME:SAVE</c> — and the name-acceptance rule behind them. They are
-    /// produced before the connected check so an invalid name is refused whether or not a device
-    /// is listening.
-    /// </remarks>
-    /// <param name="name">
-    /// 1-<see cref="ScpiMessageProducer.MaximumFriendlyNameLength"/> printable ASCII characters
-    /// (0x20-0x7E); cannot contain <c>"</c> or <c>\</c>. Core's rule matches firmware's
-    /// <c>daqifi_settings_FriendlyNameIsValid</c> exactly, so a name that passes here will not be
-    /// rejected by the device.
-    /// </param>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> fails validation.</exception>
-    public void SetFriendlyName(string name)
+    /// <inheritdoc />
+    public async Task SetFriendlyNameAsync(string name)
     {
         // Ahead of Core's validator, which treats null as merely invalid.
         ArgumentNullException.ThrowIfNull(name);
-
-        var stageName = ScpiMessageProducer.SetDeviceName(name);
-        var persistName = ScpiMessageProducer.SaveDeviceName;
-
-        if (CoreDevice is not { IsConnected: true })
+        if (!ScpiMessageProducer.IsFriendlyNameValid(name))
         {
-            AppLogger.Warning($"Ignored SetFriendlyName for device {DeviceDisplayName}: device is not connected.");
-            return;
+            throw new ArgumentException("The device does not accept this name.", nameof(name));
         }
 
-        SendMessage(stageName);
-        SendMessage(persistName);
+        var coreDevice = CoreDevice ?? throw new DeviceNotConnectedException();
+        using var limit = new CancellationTokenSource(NameLimit);
+        await coreDevice.SetFriendlyNameAsync(name, limit.Token).ConfigureAwait(false);
 
-        // Optimistic local update: the device does not echo the new name back synchronously,
-        // and it may not stream another status frame for a while (e.g. StreamToApp is idle).
+        // The device sends the new name with its next status message, which can take a while.
         FriendlyName = name;
     }
+
+    /// <summary>How long a new name can take, with the wait for another operation on the device.</summary>
+    private static readonly TimeSpan NameLimit = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// Disables all channels on the device.
@@ -3242,13 +3235,50 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void Reboot()
+    /// <inheritdoc />
+    public virtual async Task RebootAsync()
     {
         // Firmware 3.10.0 and later refuse a reboot while the device streams.
         StopStreamingBeforeTeardown();
-        SendMessage(ScpiMessageProducer.RebootDevice);
-        Disconnect();
+        if (CoreDevice is not { IsConnected: true } coreDevice)
+        {
+            AppLogger.Warning($"No reboot command for device {DeviceDisplayName}: it is not connected.");
+            return;
+        }
+
+        _isRebooting = true;
+        using var limit = new CancellationTokenSource(RebootLimit);
+        try
+        {
+            await Task.Run(() => coreDevice.RebootAsync(limit.Token)).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!coreDevice.IsConnected)
+        {
+            // Core ends the connection when the command went out and no clear answer came.
+            AppLogger.Warning(ex, $"The connection of device {DeviceDisplayName} ended during its reboot.");
+        }
+        catch
+        {
+            _isRebooting = false;
+            throw;
+        }
     }
+
+    /// <summary>
+    /// True from the reboot command on. The link that ends then is no lost connection: it needs no
+    /// message and no reconnect. Stays true after a reboot, because nothing uses this object again.
+    /// </summary>
+    private volatile bool _isRebooting;
+
+    /// <summary>
+    /// How long a reboot can take, with the wait for another operation on the device. Core itself waits
+    /// for an operation without a limit.
+    /// </summary>
+    private static readonly TimeSpan RebootLimit = TimeSpan.FromSeconds(20);
+
+    /// <summary>What the user reads when the device refused to restart, or was busy.</summary>
+    internal const string RebootRefused =
+        "The device did not reboot. Try again. If that does not help, switch the device off and on.";
 
     /// <summary>
     /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
