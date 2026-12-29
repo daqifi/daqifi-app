@@ -74,6 +74,24 @@ public partial class AnalogAxisLabelTests
         Assert.Equal("Analog (V)", Title());
     }
 
+    /// <summary>Scaled values with one unit name it, and two units leave the axis without one.</summary>
+    [Fact]
+    public void The_axis_has_the_unit_that_all_analog_lines_share()
+    {
+        var model = new PlotModelFactory().CreateMainPlotModel();
+        string Title(params string?[] units)
+        {
+            PlotModelFactory.LabelAnalogAxis(model, rawCounts: false, units);
+            return model.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
+        }
+
+        Assert.Equal("Analog (V)", Title("V", "V"));
+        Assert.Equal("Analog (°C)", Title("°C", "°C"));
+        Assert.Equal("Analog", Title("°C", "V"));
+        Assert.Equal("Analog", Title(null, "V"));
+        Assert.Equal("Analog", Title((string?)null));
+    }
+
     /// <summary>The issue's verification step 2: a logged session with a 2.5 mV range.</summary>
     [Fact]
     public void A_logged_session_with_a_2_5_mV_range_draws_distinct_labels()

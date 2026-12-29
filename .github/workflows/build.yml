@@ -478,7 +478,7 @@ jobs:
       # only states of the fifteen with a timing threshold (grep the rig for one before adding a
       # state here), so they are the only ones kept off a contended CPU.
       #
-      # session-marks and recording-plan run alone for another reason: like simulated-board, they need TCP port 9760
+      # session-marks, recording-plan and sensor-setup run alone for another reason: like simulated-board, they need TCP port 9760
       # for their board, and two states cannot have that port at the same time.
       - name: Run the HeadlessBench --scripted states
         env:
@@ -494,7 +494,7 @@ jobs:
                            drop-mid-stream legend-chip-trim name-refused sd-empty
                            number-box-kept-value
                            sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box pending-drawer-value session-marks recording-plan)
+          solo_states=(session-name-box pending-drawer-value session-marks recording-plan sensor-setup)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
@@ -568,6 +568,7 @@ jobs:
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
+          required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
           required["demo-board"] = [("DEMO", check) for check in (
               "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]

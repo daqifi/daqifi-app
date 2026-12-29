@@ -206,12 +206,15 @@ public sealed class PlotModelFactory
     /// <summary>
     /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.
     /// </summary>
-    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts, bool unknownUnit = false)
+    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts, IEnumerable<string?> units)
     {
         if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is { } analogAxis)
         {
+            var distinct = units.Distinct().ToList();
             analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE
-                : unknownUnit ? UNITLESS_ANALOG_TITLE : ANALOG_AXIS_TITLE;
+                : distinct is [] or [RecordedChannel.VOLTS] ? ANALOG_AXIS_TITLE
+                : distinct is [{ } unit] ? $"Analog ({unit})"
+                : UNITLESS_ANALOG_TITLE;
         }
     }
 
