@@ -9,8 +9,9 @@ namespace Daqifi.Desktop.Logger;
 
 /// <summary>
 /// Moves the recordings that are there to the compact format, one after the other in the background
-/// (<see cref="RecordingConverter"/>). <b>Off:</b> the user must write both <see cref="DaqifiSettings.CompactRecordings"/>
-/// and <see cref="DaqifiSettings.ConvertOldRecordings"/> into the settings file.
+/// (<see cref="RecordingConverter"/>). <b>Off, also in a beta:</b> the user must write
+/// <see cref="DaqifiSettings.ConvertOldRecordings"/> into the settings file, and
+/// <see cref="DaqifiSettings.CompactRecordings"/> must be on.
 /// </summary>
 /// <remarks>
 /// <para>The smallest recording comes first, so that a disk with little space does as many as it can. The rows of one are
