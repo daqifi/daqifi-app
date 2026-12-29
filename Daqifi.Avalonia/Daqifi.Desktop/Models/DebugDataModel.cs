@@ -103,10 +103,10 @@ public partial class DebugDataCollection : ObservableObject
     [ObservableProperty]
     private DebugDataModel? _latestEntry;
 
-    // The entries that the UI thread has not taken yet, and whether it was asked to take them.
+    // The entries that the UI thread has not taken yet, and whether an update is asked for or at work.
     // Both are read and written under the lock of the queue.
     private readonly Queue<DebugDataModel> _pending = new();
-    private bool _isUpdateQueued;
+    private bool _isUpdating;
     private long? _lastUpdate;
 
     /// <summary>
@@ -122,8 +122,8 @@ public partial class DebugDataCollection : ObservableObject
             if (_pending.Count == MaxEntries) { _pending.Dequeue(); }
             _pending.Enqueue(entry);
 
-            if (_isUpdateQueued) { return; }
-            _isUpdateQueued = true;
+            if (_isUpdating) { return; }
+            _isUpdating = true;
             wait = _lastUpdate is { } last ? UpdateInterval - Clock.GetElapsedTime(last) : TimeSpan.Zero;
         }
 
@@ -146,18 +146,34 @@ public partial class DebugDataCollection : ObservableObject
         DebugDataModel[] added;
         lock (_pending)
         {
-            _isUpdateQueued = false;
             added = [.. _pending];
             _pending.Clear();
+            // Clear() can have taken them.
+            if (added.Length == 0)
+            {
+                _isUpdating = false;
+                return;
+            }
         }
 
-        // Clear() can have taken them.
-        if (added.Length == 0) { return; }
+        var isMore = false;
+        try
+        {
+            _entries.AddInFront(added);
+            LatestEntry = added[^1];
+        }
+        finally
+        {
+            lock (_pending)
+            {
+                // The interval starts after the work, which the view does a part of here. So the UI thread is
+                // free in it, also when entries came during the work.
+                _lastUpdate = Clock.GetTimestamp();
+                _isUpdating = isMore = _pending.Count > 0;
+            }
+        }
 
-        _entries.AddInFront(added);
-        LatestEntry = added[^1];
-        // After the work, which the view does a part of here: the UI thread is free for the interval between.
-        lock (_pending) { _lastUpdate = Clock.GetTimestamp(); }
+        if (isMore) { _ = QueueUpdateAsync(UpdateInterval); }
     }
 
     public void Clear()

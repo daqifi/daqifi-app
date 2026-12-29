@@ -103,6 +103,35 @@ public sealed class DebugDataCollectionTests
     }
 
     [Fact]
+    public async Task An_entry_that_comes_while_the_view_updates_waits_too()
+    {
+        var ui = new TestUiThread();
+        var clock = new ManualClock();
+        var data = new DebugDataCollection { UiThread = ui, Clock = clock };
+        var updates = 0;
+        data.Entries.CollectionChanged += (_, _) =>
+        {
+            if (++updates == 1) { Task.Run(() => AddEntries(data, 1, 1)).GetAwaiter().GetResult(); }
+        };
+        AddEntries(data, 0, 1);
+
+        ui.RunPosted();
+        ui.RunPosted();
+
+        Assert.Equal((1, 1), (data.Entries.Count, updates));
+
+        clock.Advance(TimeSpan.FromSeconds(1));
+        clock.FireDueTimers();
+        await Eventually.True(() =>
+        {
+            ui.RunPosted();
+            return data.Entries.Count == 2;
+        });
+
+        Assert.Equal(2, updates);
+    }
+
+    [Fact]
     public void A_clear_also_removes_the_entries_that_wait_for_the_ui_thread()
     {
         var ui = new TestUiThread();

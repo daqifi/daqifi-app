@@ -32,6 +32,12 @@ public static class SimulatedBoard
     public const int DemoMaximumHz = 1000;
 
     private const uint ClockHz = 50_000_000;
+
+    /// <summary>The counter of a frame has 32 bits, and a pause longer than one turn of it looks shorter than it was. A
+    /// turn takes 86 s at <see cref="ClockHz"/> and 5 days at this rate, so a recording shows how long the computer
+    /// slept.</summary>
+    private const uint DemoClockHz = 10_000;
+
     private const int Channels = 16;
     private const int Steps = 4095;
     private const float Range = 5;
@@ -191,7 +197,7 @@ public static class SimulatedBoard
                     for (sent = NextFrame(sent, due, rate); sent < due; sent++)
                     {
                         if (chance.NextDouble() * 100 < how.LostPercent) { continue; }
-                        var frame = new DaqifiOutMessage { MsgTimeStamp = (uint)(ClockHz + sent * ClockHz / rate) };
+                        var frame = new DaqifiOutMessage { MsgTimeStamp = Stamp(sent, rate, how.IsDemo) };
                         var enabled = _enabled;
                         for (var channel = 0; channel < Channels; channel++)
                         {
@@ -225,6 +231,13 @@ public static class SimulatedBoard
     /// </summary>
     internal static long NextFrame(long sent, long due, int rate) => due - sent > 2L * rate ? due - 1 : sent;
 
+    /// <summary>The counter of the frame <paramref name="tick"/>. It starts at 1 second.</summary>
+    internal static uint Stamp(long tick, int rate, bool isDemo)
+    {
+        long clock = isDemo ? DemoClockHz : ClockHz;
+        return (uint)(clock + tick * clock / rate);
+    }
+
     private static int Counts(int channel, double seconds, Behaviour behaviour)
     {
         var volts = channel switch
@@ -236,7 +249,7 @@ public static class SimulatedBoard
         return (int)Math.Clamp(Math.Round(volts / Range * Steps), 0, Steps);
     }
 
-    private static DaqifiOutMessage Status(bool isDemo)
+    internal static DaqifiOutMessage Status(bool isDemo)
     {
         var status = new DaqifiOutMessage
         {
@@ -245,7 +258,7 @@ public static class SimulatedBoard
             DeviceFwRev = "3.9.1",
             DeviceSn = isDemo ? DemoBoard.Serial : 1,
             FriendlyDeviceName = isDemo ? DemoBoard.Name : "",
-            TimestampFreq = ClockHz,
+            TimestampFreq = isDemo ? DemoClockHz : ClockHz,
             AnalogInPortNum = Channels,
             AnalogInRes = Steps,
             DigitalPortNum = 16,
