@@ -13,6 +13,7 @@ import os
 import pathlib
 import re
 import sys
+import tempfile
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -72,6 +73,15 @@ check("no results file fails the run", main_with(0, None) == 1)
 check("results without counters fail the run", main_with(0, f'<TestRun xmlns="{rut.TRX["t"]}" />') == 1)
 with mock.patch.object(rut.subprocess, "run", return_value=mock.Mock(returncode=7)):
     check("a build that fails ends the run", rut.main([]) == 7)
+
+with tempfile.TemporaryDirectory() as supplied, mock.patch.dict(os.environ, DAQIFI_DATA_DIR=supplied):
+    folders: list[str] = []
+    with mock.patch.object(rut.subprocess, "run", side_effect=lambda command, env=None, **_: (
+            folders.append(env["DAQIFI_DATA_DIR"]) if env else None, mock.Mock(returncode=0))[1]), \
+            contextlib.redirect_stdout(io.StringIO()):
+        rut.main([])
+    check("each group gets a folder of its own in the caller's",
+          len(set(folders)) == len(rut.groups()) and all(os.path.dirname(f) == supplied for f in folders))
 
 if failures:
     print(f"{len(failures)} case(s) failed: {', '.join(failures)}")

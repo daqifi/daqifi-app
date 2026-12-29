@@ -17,6 +17,7 @@ Every argument goes to `dotnet build`. The configuration is always Release.
 from __future__ import annotations
 
 import concurrent.futures
+import os
 import pathlib
 import subprocess
 import sys
@@ -50,12 +51,17 @@ def counts(trx: pathlib.Path) -> tuple[int, int]:
 def run(group: str, chosen: str, folder: pathlib.Path) -> tuple[str, int, int, str, float]:
     """Runs one group: (its name, total, passed, what is wrong or "", seconds)."""
     trx, log = folder / f"{group}.trx", folder / f"{group}.log"
+    environment = dict(os.environ)
+    if supplied := environment.get("DAQIFI_DATA_DIR"):
+        # The caller's folder. Two processes in the same one would share a database.
+        environment["DAQIFI_DATA_DIR"] = os.path.join(supplied, group.replace(" ", "-"))
+        os.makedirs(environment["DAQIFI_DATA_DIR"], exist_ok=True)
     began = time.monotonic()
     with log.open("w", encoding="utf-8") as output:
         code = subprocess.run(
             ["dotnet", "test", PROJECT, "-c", "Release", "--no-build", "--filter", chosen,
              "--logger", f"trx;LogFileName={trx}"],
-            cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, check=False).returncode
+            cwd=ROOT, env=environment, stdout=output, stderr=subprocess.STDOUT, check=False).returncode
     total, passed = counts(trx)
     wrong = f"dotnet test ended with {code}" if code else "" if total else "it found ZERO tests"
     return group, total, passed, wrong, time.monotonic() - began
