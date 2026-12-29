@@ -1,6 +1,7 @@
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.ViewModels;
 
@@ -72,11 +73,14 @@ public sealed partial class SensorSetupViewModel : ObservableObject
     private readonly TimeProvider _clock;
     /// <summary>The smallest change of the voltage that the board can see, or 0 when the channel does not know it.</summary>
     private readonly double _voltageStep;
+    /// <summary>Only for the Nyquist 1 is the load known. The other boards have other converters, and get no correction.</summary>
+    private readonly bool _hasInputLoad;
 
     public SensorSetupViewModel(IChannel channel, TimeProvider? clock = null, double? voltageStep = null)
     {
         Channel = channel;
         _voltageStep = voltageStep ?? (channel as AnalogChannel)?.VoltageStep ?? 0;
+        _hasInputLoad = DeviceTypeDetector.DetectFromPartNumber(channel.DeviceName) == DeviceType.Nyquist1;
         _clock = clock ?? TimeProvider.System;
         _kind = Kinds[0];
         Start();
@@ -121,7 +125,7 @@ public sealed partial class SensorSetupViewModel : ObservableObject
     private void Start()
     {
         // The boxes first: a new unit reads them.
-        Fields = [.. Kind.Fields.Select(field => new SensorFieldViewModel(field, this))];
+        Fields = [.. Kind.Fields.Where(field => _hasInputLoad || !field.IsInputLoad).Select(field => new SensorFieldViewModel(field, this))];
         Unit = Kind.Unit;
         Refresh();
     }
