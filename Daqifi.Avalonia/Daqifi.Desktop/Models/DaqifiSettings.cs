@@ -126,6 +126,7 @@ public class DaqifiSettings
     /// <summary>The user's answer to "Receive beta updates" (#349); <c>null</c> until the user chooses.</summary>
     private bool? _receiveBetaUpdates;
     private bool? _compactRecordings;
+    private bool _convertOldRecordings;
 
     /// <summary>
     /// The name, scaling and colour the user gave each input, by serial number and then by input
@@ -538,10 +539,10 @@ public class DaqifiSettings
     /// <summary>
     /// Whether the app also moves the recordings that are there to the compact format, in the background
     /// (<c>OldRecordings</c>). False until someone writes <c>&lt;ConvertOldRecordings&gt;true&lt;/ConvertOldRecordings&gt;</c>
-    /// into the settings file. It needs <see cref="CompactRecordings"/> too, and that one alone, as in a beta, never
-    /// changes a recording that is there.
+    /// into the settings file, and <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> too. The default of a beta
+    /// does not count: an earlier version left a file with only the first of the two after someone turned the format off.
     /// </summary>
-    internal bool ConvertOldRecordings { get; private set; }
+    internal bool ConvertOldRecordings => _convertOldRecordings && _compactRecordings == true;
 
     private void RaiseIfChanged(string previous)
     {
@@ -610,7 +611,7 @@ public class DaqifiSettings
             LoadRecentWifiDevices(settings);
             LoadReceiveBetaUpdates(settings);
             _compactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) ? compact : null;
-            ConvertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
+            _convertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
             LoadChannelSettings(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
@@ -1156,7 +1157,7 @@ public class DaqifiSettings
             RecentWifiDevicesToXml(),
             ReceiveBetaUpdatesToXml(),
             _compactRecordings is { } compact ? new XElement(CompactRecordingsElement, compact) : null,
-            ConvertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
+            _convertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
             ChannelSettingsToXml());
 
     private static XElement DelimiterToXml(string delimiter, bool chosenByUser) =>

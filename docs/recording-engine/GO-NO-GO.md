@@ -33,9 +33,9 @@ A cut journal is what a loss of power can leave: the last writes are not on the 
 last commits then. This was made on a file, and not with a computer that lost its power.
 
 On 29 December 2026, with the version `4.2.0-beta.1`, so with the format on: 18 scripted app states, among them markers,
-the demo board and timed recordings, had the same results as with rows. About 200 unit tests failed, almost all because
-they look into the table `Samples` themselves or have a trigger on it. With tests that read both formats, no sample was
-missing or wrong.
+the demo board and timed recordings, had the same results as with rows. The tests of an interrupted import and of a save
+that is tried again run with both formats. The other tests that read the table `Samples` themselves store rows, whatever
+the version is.
 
 ## What the tests found, and what was corrected
 
@@ -69,7 +69,7 @@ missing or wrong.
   decides: on in a beta (a version with a `-`), off in a stable release. A recording stays in the format of its first
   commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads
   both, and so do 4.1.0 and 4.1.1.
-- `ConvertOldRecordings` in the same file: works only together with the first.
+- `ConvertOldRecordings` in the same file: works only with `true` for both in the file. The default of a beta does not count.
 - To go back: write `false` in both. A version that does not have the readers shows only the marker.
 
 ## Run it again
