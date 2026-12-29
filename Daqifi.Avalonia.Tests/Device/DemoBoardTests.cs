@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Daqifi.Core.Device;
 using Daqifi.Demo;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.Firmware;
@@ -73,5 +74,31 @@ public sealed class DemoBoardTests
                 Assert.InRange(DemoSignals.DemoVolts(channel, step / 1000.0), 0, 5);
             }
         }
+    }
+
+    [Theory]
+    [InlineData(500, 510, 500)]
+    [InlineData(500, 700, 500)]
+    [InlineData(500, 2_880_500, 2_880_499)]
+    public void After_a_pause_of_the_app_the_board_goes_on_with_the_present_and_does_not_send_what_was_missed(
+        long sent, long due, long next) =>
+        Assert.Equal(next, SimulatedBoard.NextFrame(sent, due, rate: 100));
+
+    [Theory]
+    [InlineData(86)]
+    [InlineData(200)]
+    [InlineData(8 * 3600)]
+    [InlineData(3 * 24 * 3600)]
+    public void A_recording_shows_how_long_the_computer_slept(int seconds)
+    {
+        const int Rate = 300;
+        var decoder = new TimestampProcessor();
+        decoder.SetTimestampFrequency("demo", SimulatedBoard.Status(isDemo: true).TimestampFreq);
+        var next = SimulatedBoard.NextFrame(500, 500 + (long)seconds * Rate, Rate);
+
+        var before = decoder.ProcessTimestamp("demo", SimulatedBoard.Stamp(499, Rate, isDemo: true)).Timestamp;
+        var after = decoder.ProcessTimestamp("demo", SimulatedBoard.Stamp(next, Rate, isDemo: true)).Timestamp;
+
+        Assert.Equal(seconds, (after - before).TotalSeconds, 0.001);
     }
 }

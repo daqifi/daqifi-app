@@ -624,34 +624,39 @@
             </StackPanel>
           </StackPanel>
 
-          <!-- DIGITAL OUTPUT STATE (digital output; desktop MultiBinding
-               IsDigital AND IsOutput -> nested IsVisible containers). -->
-          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsDigital}">
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsOutput}">
-              <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
-              <Border Background="{DynamicResource Surface}"
-                      BorderBrush="{DynamicResource BorderDim}"
-                      BorderThickness="1"
-                      CornerRadius="3"
-                      Padding="3">
-                <Grid ColumnDefinitions="*,*">
-                  <RadioButton Grid.Column="0"
-                               GroupName="outputstate"
-                               Theme="{StaticResource SegmentedToggle}"
-                               Content="LOW"
-                               MinHeight="44"
-                               AutomationProperties.AutomationId="OutputStateLowRadio"
-                               IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
-                  <RadioButton Grid.Column="1"
-                               GroupName="outputstate"
-                               Theme="{StaticResource SegmentedToggle}"
-                               Content="HIGH"
-                               MinHeight="44"
-                               AutomationProperties.AutomationId="OutputStateHighRadio"
-                               IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
-                </Grid>
-              </Border>
-            </StackPanel>
+          <!-- DIGITAL OUTPUT STATE (digital output; hidden while PWM runs, because the
+               board ignores the level then). -->
+          <StackPanel Spacing="8">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="SelectedChannel.IsDigital" />
+                <Binding Path="SelectedChannel.IsOutput" />
+                <Binding Path="!SelectedChannel.IsPwmEnabled" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
+            <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
+            <Border Background="{DynamicResource Surface}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="1"
+                    CornerRadius="3"
+                    Padding="3">
+              <Grid ColumnDefinitions="*,*">
+                <RadioButton Grid.Column="0"
+                             GroupName="outputstate"
+                             Theme="{StaticResource SegmentedToggle}"
+                             Content="LOW"
+                             MinHeight="44"
+                             AutomationProperties.AutomationId="OutputStateLowRadio"
+                             IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
+                <RadioButton Grid.Column="1"
+                             GroupName="outputstate"
+                             Theme="{StaticResource SegmentedToggle}"
+                             Content="HIGH"
+                             MinHeight="44"
+                             AutomationProperties.AutomationId="OutputStateHighRadio"
+                             IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
+              </Grid>
+            </Border>
           </StackPanel>
 
           <!-- PWM OUTPUT (PWM-capable channels only) -->
