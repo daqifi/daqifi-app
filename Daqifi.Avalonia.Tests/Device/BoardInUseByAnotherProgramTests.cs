@@ -519,6 +519,43 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         Assert.Equal(0, device.DisconnectCalls);
     }
 
+    /// <summary>
+    /// The link goes down while the reboot waits for another operation. No command went out, so it is a
+    /// lost connection like any other, and the reboot failed (review of PR #1691).
+    /// </summary>
+    [Fact]
+    public async Task The_link_that_drops_before_the_reboot_command_is_reported_as_lost()
+    {
+        _streams = 0;
+        using var link = NewLink();
+        using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
+        core.Connect();
+        await core.InitializeAsync();
+        var device = new UsbDevice(core);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var free = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var other = core.RunExclusiveAsync(async _ =>
+        {
+            held.SetResult();
+            await free.Task;
+        });
+        await held.Task.WaitAsync(Patience);
+
+        var reboot = device.RebootAsync();
+        link.Disconnect();
+        free.SetResult();
+        await other.WaitAsync(Patience);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => reboot.WaitAsync(Patience));
+        Assert.DoesNotContain(Reboot, link.Commands);
+        Assert.Equal(1, lost);
+        await Assert.ThrowsAsync<Daqifi.Core.Device.DeviceNotConnectedException>(device.RebootAsync);
+        Assert.Equal(1, lost);
+        device.Disconnect();
+    }
+
     /// <summary>The link that ends with a reboot is no lost connection: no message, and no reconnect.</summary>
     [Fact]
     public async Task The_link_that_drops_during_a_reboot_is_not_reported_as_lost()

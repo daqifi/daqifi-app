@@ -1297,6 +1297,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             if (e.CurrentState == DeviceState.Lost && sender is CoreStreamingDevice rebooting)
             {
                 rebooting.ReconnectOptions.Enabled = false;
+                _wasLostInReboot = true;
             }
 
             return;
@@ -3242,24 +3243,24 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         StopStreamingBeforeTeardown();
         if (CoreDevice is not { IsConnected: true } coreDevice)
         {
-            AppLogger.Warning($"No reboot command for device {DeviceDisplayName}: it is not connected.");
-            return;
+            throw new DeviceNotConnectedException();
         }
 
-        _isRebooting = true;
+        (_wasLostInReboot, _isRebooting) = (false, true);
         using var limit = new CancellationTokenSource(RebootLimit);
         try
         {
             await Task.Run(() => coreDevice.RebootAsync(limit.Token)).ConfigureAwait(false);
         }
-        catch (Exception ex) when (!coreDevice.IsConnected)
-        {
-            // Core ends the connection when the command went out and no clear answer came.
-            AppLogger.Warning(ex, $"The connection of device {DeviceDisplayName} ended during its reboot.");
-        }
         catch
         {
+            // Core returns without an error when the link drops behind the command. So this link went down
+            // before the command, or nothing says that the device restarts. That is a lost connection like
+            // any other, and nobody heard of it yet. A disconnect by the user is not one.
             _isRebooting = false;
+            if (_wasLostInReboot) { ReportConnectionLost("connection lost before the reboot"); }
+            else { RaiseIsConnectedChanged(); }
+
             throw;
         }
     }
@@ -3269,6 +3270,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// message and no reconnect. Stays true after a reboot, because nothing uses this object again.
     /// </summary>
     private volatile bool _isRebooting;
+
+    /// <summary>Whether the link went down since then.</summary>
+    private volatile bool _wasLostInReboot;
 
     /// <summary>
     /// How long a reboot can take, with the wait for another operation on the device. Core itself waits
