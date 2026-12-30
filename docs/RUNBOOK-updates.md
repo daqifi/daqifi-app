@@ -31,6 +31,21 @@ flowchart LR
 
 ## Results
 
+### 2026-12-29: v4.1.1 → v4.2.0-beta.1
+
+v4.2.0-beta.1 is commit `c6401bb4`. The same Windows VM and Mac as in the runs below. The updater did not
+change since v4.1.1, so only the normal update was tested, two times: with the draft from a local feed, and
+from GitHub after the beta was published at 01:06 UTC on 30 December, with "Receive beta updates" on.
+
+| | Windows, per-user | macOS, arm64 |
+|---|---|---|
+| 4.1.1 to the beta | Pass, both feeds | Pass, both feeds |
+| 4.1.1 with "Receive beta updates" off, from GitHub | Pass: "Up to date", nothing offered | The same |
+| After the update, 4.1.1 opens the data again, with a compact recording from the beta | Pass: it exports the recordings with the same CSV | The same |
+
+Pass has the same meaning as in the run below. Not tested: the machine install, Windows on ARM, an Intel
+Mac and Linux.
+
 ### 2026-12-28: v4.1.0 and v4.0.2 → v4.1.1
 
 v4.1.1 is commit `44ccff71`. The same Windows VM and Mac as in the run below. The updater did not change
