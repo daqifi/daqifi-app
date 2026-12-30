@@ -232,6 +232,47 @@ public sealed class ProfileActivationTests : IDisposable
     }
 
     /// <summary>
+    /// A click on the tile of an active profile after a channel or the rate changed gives both back,
+    /// and does not switch every channel off. The next click turns the profile off.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_click_on_a_changed_profile_restores_it_and_the_next_one_turns_it_off(bool changeChannels)
+    {
+        var device = Connect("PROFILE-CHANGED-1");
+        Enable(device, "AI0", "AI1");
+        device.StreamingFrequency = 200;
+        var profile = CaptureCurrentSettings("Restore me");
+        await _pane.ClickProfileCommand.ExecuteAsync(profile);
+        Assert.False(_pane.HasNotice);
+
+        if (changeChannels)
+        {
+            Disable(device, "AI0");
+            Enable(device, "AI2");
+        }
+        else
+        {
+            device.StreamingFrequency = 50;
+        }
+
+        await _pane.ClickProfileCommand.ExecuteAsync(profile);
+
+        Assert.True(profile.IsProfileActive);
+        Assert.Equal(["AI0", "AI1"], ActiveNames(device));
+        Assert.Equal(["AI0", "AI1"], SubscribedNames(device));
+        Assert.Equal(200, device.StreamingFrequency);
+        Assert.Equal(ProfilesPaneViewModel.AppliedAgainNotice, _pane.Notice);
+
+        await _pane.ClickProfileCommand.ExecuteAsync(profile);
+
+        Assert.False(profile.IsProfileActive);
+        Assert.Empty(ActiveNames(device));
+        Assert.False(_pane.HasNotice);
+    }
+
+    /// <summary>
     /// #670 through a profile: two channels the user gave one name, both switched on and captured.
     /// Activating the profile must switch on both inputs, not the first of them twice.
     /// </summary>
