@@ -50,8 +50,8 @@ public class DeviceMobileViewBindingTests
     /// values read at the tap, so an edit during the wait would not be sent. CanEditPassword is false then.
     /// </summary>
     [Theory]
-    [InlineData("SelectedItem", "{Binding NetworkSettings.Mode}", "{Binding !NetworkSettings.IsApplying}")]
-    [InlineData("SelectedItem", "{Binding NetworkSettings.SecurityType}", "{Binding !NetworkSettings.IsApplying}")]
+    [InlineData("SelectedValue", "{Binding NetworkSettings.Mode}", "{Binding !NetworkSettings.IsApplying}")]
+    [InlineData("SelectedValue", "{Binding NetworkSettings.SecurityType}", "{Binding !NetworkSettings.IsApplying}")]
     [InlineData("Text", "{Binding NetworkSettings.Ssid, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}", "{Binding !NetworkSettings.IsApplying}")]
     [InlineData("Text", "{Binding NetworkSettings.Password, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}", "{Binding NetworkSettings.CanEditPassword}")]
     public void The_network_boxes_are_disabled_while_an_apply_runs(string attribute, string binding, string enabled)
