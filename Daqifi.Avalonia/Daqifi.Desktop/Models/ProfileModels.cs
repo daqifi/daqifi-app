@@ -37,6 +37,7 @@ public partial class Profile : ObservableObject
 /// <summary>A device that a profile activation configured, and the rate and inputs it gave the device.</summary>
 /// <param name="Device">The device object the activation configured.</param>
 /// <param name="SamplingFrequency">The rate it set.</param>
+/// <param name="RateOnDevice">The rate the device had after that, which its own limit can lower.</param>
 /// <param name="Inputs">
 /// The channels it turned on, by channel type and input number, with the settings it gave each.
 /// </param>
@@ -44,6 +45,7 @@ public partial class Profile : ObservableObject
 internal sealed record ActivatedDevice(
     Daqifi.Desktop.Device.IStreamingDevice Device,
     int SamplingFrequency,
+    int RateOnDevice,
     IReadOnlyList<(string Type, int Index, ChannelUserSettings? Settings)> Inputs);
 
 public partial class ProfileDevice : ObservableObject

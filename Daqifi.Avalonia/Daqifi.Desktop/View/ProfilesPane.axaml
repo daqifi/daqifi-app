@@ -270,7 +270,7 @@
                             <Button Theme="{StaticResource TransparentButtonStyle}"
                                     Margin="0,0,0,8"
                                     AutomationProperties.Name="{Binding Name}"
-                                    Command="{Binding $parent[UserControl].DataContext.ActivateProfileCommand}"
+                                    Command="{Binding $parent[UserControl].DataContext.ClickProfileCommand}"
                                     CommandParameter="{Binding}">
                                 <Border Classes="profileTile"
                                         Classes.active="{Binding IsProfileActive}"

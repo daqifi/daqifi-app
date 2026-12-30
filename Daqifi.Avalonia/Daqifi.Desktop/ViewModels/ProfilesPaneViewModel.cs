@@ -209,6 +209,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
     // Downstream-only: no upstream counterpart.
     public const string StreamStartingNotice = "The stream is starting. Stop it to change the active profile.";
 
+    /// <summary>What the pane says when a click on an active profile gave the devices its channels and rate back.</summary>
+    // Downstream-only: no upstream counterpart.
+    public const string AppliedAgainNotice = "Applied again, because the channels or the rate had changed. Click once more to turn it off.";
+
     /// <summary>
     /// What the pane says when the phone stream had to stop for a profile change and the device
     /// refused the stop (#898). The profile is not changed: the device still streams its old channels.
@@ -339,6 +343,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
     public IAsyncRelayCommand<Profile> ActivateProfileCommand { get; }
 
     /// <summary>
+    /// A click on a profile's tile on the desktop, which has no label that says what it does. It
+    /// activates the profile, applies it again when the channels or the rate changed since, and
+    /// otherwise turns it off.
+    /// </summary>
+    // Downstream-only: upstream binds the tile to ActivateProfileCommand.
+    public IAsyncRelayCommand<Profile> ClickProfileCommand { get; }
+
+    /// <summary>
     /// Asks for confirmation, then deletes the supplied profile. Refused while logging, and while
     /// any profile is active.
     /// </summary>
@@ -400,6 +412,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         OpenNewDrawerCommand = new RelayCommand(OpenNewDrawer);
         CloseDrawerCommand = new RelayCommand(CloseDrawer);
         ActivateProfileCommand = new AsyncRelayCommand<Profile>(ActivateProfile);
+        ClickProfileCommand = new AsyncRelayCommand<Profile>(ClickProfile);
         DeleteProfileCommand = new AsyncRelayCommand<Profile>(DeleteProfile);
         DuplicateProfileCommand = new RelayCommand<Profile>(DuplicateProfile);
         SaveNewProfileCommand = new RelayCommand(SaveNewProfile, CanSaveNewProfile);
@@ -740,6 +753,49 @@ public partial class ProfilesPaneViewModel : ObservableObject
     }
 
     /// <summary>
+    /// Applies an active profile again when its devices no longer have its channels and rate.
+    /// Turning it off then, as <see cref="ActivateProfile"/> does, switched every channel off, and
+    /// the user who wanted the profile's channels back had to click a second time.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private Task ClickProfile(Profile? profile)
+    {
+        if (profile is not { IsProfileActive: true } || !DiffersFromActivation(profile)) return ActivateProfile(profile);
+
+        DrawerValuesNeeded?.Invoke();
+        Notice = string.Empty;
+        if (RefusedWhileLogging()) return Task.CompletedTask;
+
+        var matches = MatchProfileToConnected(profile);
+        if (RefusedMatches(profile, matches)) return Task.CompletedTask;
+
+        DrawerError = string.Empty;
+        string? notApplied = null;
+        ChangeDevices(() =>
+        {
+            notApplied = ApplyProfileToDevices(profile, matches);
+            Notice = AppliedAgainNotice;
+        });
+        if (notApplied != null) ShowError(profile, notApplied);
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
+    /// Whether a connected device that the activation configured now has other channels on, or
+    /// another rate. A device that is away does not count: there is nothing to apply to it.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    private static bool DiffersFromActivation(Profile profile)
+    {
+        var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
+        return profile.ActivatedDevices.Any(a =>
+            connected.Any(cd => ReferenceEquals(cd, a.Device))
+            && (a.Device.StreamingFrequency != a.RateOnDevice
+                || !a.Device.DataChannels.Where(c => c.IsActive).Select(c => (c.TypeString, c.Index)).ToHashSet()
+                    .SetEquals(a.Inputs.Select(i => (i.Type, i.Index)))));
+    }
+
+    /// <summary>
     /// Runs a change to the devices' channels and rate. During a phone stream with no recording the
     /// shell stops the stream around it and starts it again with the new channels and rate (#898),
     /// as the desktop does for a channel change in a live preview (#859). When the device refuses
@@ -1020,7 +1076,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         device.StreamingFrequency = rate;
         device.AddChannels(channels);
         foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
-        return new ActivatedDevice(device, rate, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());
+        return new ActivatedDevice(device, rate, device.StreamingFrequency, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());
     }
 
     /// <summary>
