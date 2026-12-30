@@ -154,12 +154,6 @@ public sealed partial class MobileDeviceSheetViewModel : ObservableObject, IDisp
 
     #region Network
 
-    /// <summary>The MODE choices, in the desktop drawer's order.</summary>
-    public IReadOnlyList<WifiMode> NetworkModes { get; } = [WifiMode.ExistingNetwork, WifiMode.SelfHosted];
-
-    /// <summary>The SECURITY choices, in the desktop drawer's order.</summary>
-    public IReadOnlyList<WifiSecurityType> SecurityTypes { get; } = [WifiSecurityType.None, WifiSecurityType.WpaPskPhrase];
-
     /// <summary>The boxes, their rule lines and APPLY. Each opening of the sheet makes a new one.</summary>
     public NetworkSettingsEditor NetworkSettings { get; }
 
