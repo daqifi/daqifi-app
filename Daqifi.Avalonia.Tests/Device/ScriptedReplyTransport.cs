@@ -46,7 +46,10 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     /// <summary>The answer to <see cref="IsConnectQuestion"/>.</summary>
     /// <param name="streamsTo">Where the stream goes: 0 USB, 1 WiFi, 2 SD card, 3 USB with the SD card. Null for no stream.</param>
     public static string ConnectAnswer(string? streamsTo) =>
-        $"DAQiFi,Nq1,7B,01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+        $"{Identification};{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+
+    /// <summary>The answer to <c>*IDN?</c>. Core puts that question around others, to know which answer is the last.</summary>
+    public const string Identification = "DAQiFi,Nq1,7B,01-02";
 
     /// <summary>
     /// A board that is on, does not stream, has an empty error queue, and answers a status request with
@@ -60,6 +63,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
             : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
+            : command == "*IDN?" && status != null ? Encoding.ASCII.GetBytes(Identification + "\r\n")
             : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == "SYSTem:POWer:STATe?" ? Encoding.ASCII.GetBytes("1\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")

@@ -11,28 +11,6 @@ using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
 
-/// <summary>Whose stream the board runs, as the board answers it.</summary>
-internal enum BoardStream
-{
-    /// <summary>The board does not stream or log.</summary>
-    None,
-
-    /// <summary>
-    /// The stream goes to the link of this connection. Only one program can hold that link, so it is
-    /// a stream that this app or an earlier one left running.
-    /// </summary>
-    ThisConnection,
-
-    /// <summary>The stream goes to the other link, or the board did not say where.</summary>
-    AnotherProgram,
-
-    /// <summary>The board records to its SD card. It does not say who started that.</summary>
-    SdCard,
-
-    /// <summary>The board did not say whether it streams.</summary>
-    NoClearAnswer
-}
-
 /// <summary>What the board said about its power, before a start switched it on.</summary>
 internal enum PowerBeforeStart
 {
@@ -53,8 +31,8 @@ internal enum PowerBeforeStart
 /// The board has one stream and one set of channels, and it obeys a start and a stop from any
 /// connection. A start while another program streams takes the stream away from that program, and
 /// the board keeps the channels of that program: its AI5 is then recorded here as AI0. Core
-/// asks only in StartStreamingAsync (daqifi-core#1377), and the app starts with StartStreaming, which
-/// cannot ask. When the app starts with StartStreamingAsync, the question of a start can go from here.
+/// has the question (<see cref="CoreStreamingDevice.GetStreamOwnerAsync"/>). The start of the app asks it itself, because
+/// Core's StartStreamingAsync also waits for the first sample, and a start of the app blocks the window.
 /// </remarks>
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
@@ -68,23 +46,23 @@ public abstract partial class AbstractStreamingDevice
     /// </summary>
     private static readonly TimeSpan BoardQuestionLimit = TimeSpan.FromSeconds(5);
 
-    /// <summary>Why a start was refused: <see cref="BoardStream.AnotherProgram"/>.</summary>
+    /// <summary>Why a start was refused: <see cref="DeviceStreamOwner.OtherClient"/> or <see cref="DeviceStreamOwner.SdCard"/>.</summary>
     internal const string StartRefusedForAnotherProgram =
         "The device already streams or logs data, probably for another program, so the app did not start it. "
         + "Let that end, or stop it in that program, then start again. If no other program uses the device, "
         + "disconnect it here and connect it again.";
 
-    /// <summary>Why a start was refused: <see cref="BoardStream.NoClearAnswer"/>.</summary>
+    /// <summary>Why a start was refused: <see cref="DeviceStreamOwner.Unknown"/>.</summary>
     internal const string StartRefusedWithoutAnswer =
         "The device did not say whether another program uses it, so the app did not start it. If no other "
         + "program uses the device, disconnect it here and connect it again.";
 
     /// <summary>
-    /// A question on this connection got no clear answer. The board answers in order, so a slow
-    /// answer would be read as the answer to a later question. No question is asked again on this
-    /// connection.
+    /// The question about the power got no clear answer on this connection. The board answers in order,
+    /// so a slow answer would be read as the answer to the next one. It is not asked again. Core looks
+    /// after this itself in its own questions.
     /// </summary>
-    private volatile bool _missedAnswer;
+    private volatile bool _missedPowerAnswer;
 
     /// <summary>
     /// Ends with the connection. Core's disconnect waits for a running question, so without this a
@@ -135,19 +113,16 @@ public abstract partial class AbstractStreamingDevice
     private void MakeSureBoardIsFree(CoreStreamingDevice coreDevice)
     {
         var connectionEnd = _connectionEnd.Token;
-        BoardStream stream;
+        DeviceStreamOwner owner;
         try
         {
-            stream = AskWhoStreams(coreDevice);
+            // Task.Run keeps Core's continuations off the caller's synchronization context, which waits here.
+            owner = Task.Run(() => AskWhoStreamsAsync(coreDevice, CancellationToken.None)).GetAwaiter().GetResult();
         }
-        catch (OperationCanceledException ex) when (!_missedAnswer && !connectionEnd.IsCancellationRequested)
-        {
-            throw new DeviceBusyException(BoardQuestionLimit, ex);
-        }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not DeviceBusyException)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it streams.");
-            stream = BoardStream.NoClearAnswer;
+            owner = DeviceStreamOwner.Unknown;
         }
 
         // The user disconnected during the question, or the link went down.
@@ -156,16 +131,52 @@ public abstract partial class AbstractStreamingDevice
             throw new DeviceNotConnectedException();
         }
 
-        switch (stream)
+        switch (owner)
         {
-            case BoardStream.AnotherProgram or BoardStream.SdCard:
-                throw new CaptureStartBlockedException(StartRefusedForAnotherProgram);
-            case BoardStream.NoClearAnswer:
-                throw new CaptureStartBlockedException(StartRefusedWithoutAnswer);
-            case BoardStream.ThisConnection:
+            case DeviceStreamOwner.None:
+                break;
+            case DeviceStreamOwner.ThisConnection:
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} still streamed to this connection; stopping that first.");
                 Task.Run(() => coreDevice.StopStreamingAsync()).GetAwaiter().GetResult();
                 break;
+            case DeviceStreamOwner.OtherClient or DeviceStreamOwner.SdCard or DeviceStreamOwner.NotSupported:
+                throw new CaptureStartBlockedException(StartRefusedForAnotherProgram);
+            default:
+                throw new CaptureStartBlockedException(StartRefusedWithoutAnswer);
+        }
+    }
+
+    /// <summary>
+    /// Whose stream the board runs. The question only reads, and the board answers it while it streams.
+    /// It takes about 0.3 s when the board is free.
+    /// </summary>
+    /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled, or the connection ended.</exception>
+    private async Task<DeviceStreamOwner> AskWhoStreamsAsync(CoreStreamingDevice coreDevice, CancellationToken cancellationToken)
+    {
+        using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _connectionEnd.Token);
+        var end = ends.Token;
+        ends.CancelAfter(StreamRate.BusyLimit);
+        try
+        {
+            var owner = DeviceStreamOwner.Unknown;
+            await coreDevice.RunExclusiveAsync(
+                async _ =>
+                {
+                    // The device is free now, and Core ends the question itself after 4 s.
+                    ends.CancelAfter(Timeout.InfiniteTimeSpan);
+                    owner = await coreDevice.GetStreamOwnerAsync(end).ConfigureAwait(false);
+                },
+                end).ConfigureAwait(false);
+
+            // Core gives a log to the card that this app started to this connection. It must not be stopped like
+            // a stream that was left on it.
+            return owner == DeviceStreamOwner.ThisConnection && coreDevice.IsLoggingToSdCard ? DeviceStreamOwner.SdCard : owner;
+        }
+        catch (OperationCanceledException ex)
+            when (!cancellationToken.IsCancellationRequested && !_connectionEnd.IsCancellationRequested)
+        {
+            throw new DeviceBusyException(StreamRate.BusyLimit, ex);
         }
     }
 
@@ -187,13 +198,13 @@ public abstract partial class AbstractStreamingDevice
     /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
     private PowerBeforeStart WakeBoard(CoreStreamingDevice coreDevice)
     {
-        if (_missedAnswer) { return PowerBeforeStart.Unknown; }
+        if (_missedPowerAnswer) { return PowerBeforeStart.Unknown; }
 
         var before = PowerBeforeStart.Unknown;
         var connectionEnd = _connectionEnd.Token;
         try
         {
-            // Task.Run for the same reason as in AskWhoStreams.
+            // Task.Run for the same reason as in MakeSureBoardIsFree.
             var isAwake = Task.Run(async () =>
             {
                 var power = await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false);
@@ -221,7 +232,7 @@ public abstract partial class AbstractStreamingDevice
                 AppLogger.Warning($"DAQiFi device {DisplayIdentifier} is still in standby {WakeLimit.TotalSeconds:0} s after the power-on.");
             }
         }
-        catch (OperationCanceledException ex) when (!_missedAnswer && !connectionEnd.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (!_missedPowerAnswer && !connectionEnd.IsCancellationRequested)
         {
             throw new DeviceBusyException(BoardQuestionLimit, ex);
         }
@@ -292,34 +303,8 @@ public abstract partial class AbstractStreamingDevice
     }
 
     /// <summary>
-    /// Asks the board whose stream it runs. The questions only read, and the board answers them while
-    /// it streams. This blocks the calling thread: 0.3 s when the board is free, and at most
-    /// <see cref="BoardQuestionLimit"/> for each of two questions.
-    /// </summary>
-    /// <exception cref="OperationCanceledException">
-    /// The limit ended, or the connection ends. <see cref="_missedAnswer"/> is false when the question
-    /// was not sent, because another operation held the device.
-    /// </exception>
-    internal BoardStream AskWhoStreams(CoreStreamingDevice coreDevice) => _missedAnswer
-        ? BoardStream.NoClearAnswer
-        // Task.Run keeps Core's continuations off the caller's synchronization context, which waits here.
-        : Task.Run(async () =>
-        {
-            // Firmware before v3.5.0 does not know SYSTem:STReam:DATA?. All versions know this one.
-            var streams = await AskNumberAsync(coreDevice, new ScpiMessage("SYSTem:StreamData?")).ConfigureAwait(false);
-            if (streams is null) { return BoardStream.NoClearAnswer; }
-            if (streams == 0) { return BoardStream.None; }
-
-            var goesTo = await AskNumberAsync(coreDevice, ScpiMessageProducer.GetStreamInterface).ConfigureAwait(false);
-            var ownLink = ConnectionType == ConnectionType.Usb ? StreamInterface.Usb : StreamInterface.Wifi;
-            return goesTo == (int)ownLink ? BoardStream.ThisConnection
-                : goesTo == (int)StreamInterface.SdCard ? BoardStream.SdCard
-                : BoardStream.AnotherProgram;
-        }).GetAwaiter().GetResult();
-
-    /// <summary>
     /// The one number that the board answers, or null when none came in time or there is more than one.
-    /// Never asks a second time; see <see cref="_missedAnswer"/>.
+    /// Never asks a second time; see <see cref="_missedPowerAnswer"/>.
     /// </summary>
     /// <exception cref="OperationCanceledException">
     /// Lines arrived without a pause until the limit, or the connection ends.
@@ -332,7 +317,7 @@ public abstract partial class AbstractStreamingDevice
             coreDevice,
             _ =>
             {
-                _missedAnswer = true;
+                _missedPowerAnswer = true;
                 coreDevice.Send(question);
                 return Task.CompletedTask;
             },
@@ -344,14 +329,13 @@ public abstract partial class AbstractStreamingDevice
         var numbers = lines.Select(line => line.Trim()).Where(line => line.Length > 0 && line.All(char.IsAsciiDigit)).ToList();
         if (numbers.Count != 1 || !int.TryParse(numbers[0], CultureInfo.InvariantCulture, out var number)) { return null; }
 
-        _missedAnswer = false;
+        _missedPowerAnswer = false;
         return number;
     }
 
     /// <summary>
     /// Core's text exchange. It is part of Core's public surface, but for subclasses only, and
-    /// Core's factory makes the device here. Remove this when Core has a public question for the
-    /// stream state.
+    /// Core's factory makes the device here. Remove this when Core can wake a board by itself.
     /// </summary>
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(ExecuteTextCommandAsync))]
     private static extern Task<IReadOnlyList<string>> ExecuteTextCommandAsync(

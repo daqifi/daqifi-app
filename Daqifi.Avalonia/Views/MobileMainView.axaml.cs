@@ -225,6 +225,7 @@ public partial class MobileMainView : UserControl
         if (_insets is not null) { _insets.SafeAreaChanged -= OnSafeAreaChanged; }
         _insets = null;
         ContentArea.Margin = default;
+        Mobile.KeyboardState.SetIsOpen(ContentArea, false);
         if (_activatable is not null) { _activatable.Deactivated -= OnAppDeactivated; }
         if (_activatable is not null) { _activatable.Activated -= OnAppActivated; }
         _activatable = null;
@@ -302,6 +303,7 @@ public partial class MobileMainView : UserControl
 
         var overlap = KeyboardInset.Overlap(slotBottom.Value.Y, keyboard);
         ContentArea.Margin = new Thickness(0, 0, 0, overlap);
+        Mobile.KeyboardState.SetIsOpen(ContentArea, overlap > 0);
         RevealKeyboardFocus();
     }
 

@@ -317,7 +317,7 @@ public abstract partial class AbstractStreamingDevice
     /// </para>
     /// <para>
     /// A stream that goes to WiFi is our own, left from before the drop
-    /// (<see cref="BoardStream.ThisConnection"/>). Core then stops it, as before.
+    /// (<see cref="DeviceStreamOwner.ThisConnection"/>). Core then stops it, as before.
     /// </para>
     /// <para>
     /// Only a clear answer lets Core go on. A connection that ends without need costs the user one
@@ -327,16 +327,17 @@ public abstract partial class AbstractStreamingDevice
     private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
     {
         // A new connection: a late answer to a question on the old one cannot arrive here.
-        _missedAnswer = false;
+        _missedPowerAnswer = false;
         try
         {
             // Core waits for this handler, so the questions run to their end here.
-            return AskWhoStreams(coreDevice) switch
+            return Task.Run(() => AskWhoStreamsAsync(coreDevice, CancellationToken.None)).GetAwaiter().GetResult() switch
             {
-                BoardStream.AnotherProgram => UsedByAnotherProgram,
-                BoardStream.SdCard => RecordsToSdCard,
-                BoardStream.NoClearAnswer => coreDevice.IsConnected ? NoClearAnswer : "connection lost",
-                _ => null
+                DeviceStreamOwner.None or DeviceStreamOwner.ThisConnection => null,
+                // Old firmware says that it streams, but not where to.
+                DeviceStreamOwner.OtherClient or DeviceStreamOwner.NotSupported => UsedByAnotherProgram,
+                DeviceStreamOwner.SdCard => RecordsToSdCard,
+                _ => coreDevice.IsConnected ? NoClearAnswer : "connection lost"
             };
         }
         catch (Exception ex)

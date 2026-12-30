@@ -25,7 +25,7 @@
                 BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="12"
                 ClipToBounds="True">
             <Grid RowDefinitions="Auto,*,Auto,Auto">
-                <Grid ColumnDefinitions="Auto,*,Auto" Margin="8,6,4,0">
+                <Grid Classes="labHead" ColumnDefinitions="Auto,*,Auto" Margin="8,6,4,0">
                     <ComboBox ItemsSource="{Binding Signals}"
                               SelectedItem="{Binding SelectedSignal, Mode=TwoWay}"
                               IsVisible="{Binding HasSignal}"
@@ -109,7 +109,7 @@
                                AutomationProperties.LiveSetting="Polite"
                                FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource StatusAmber}"/>
                 </DockPanel>
-                <Grid Grid.Row="3" ColumnDefinitions="*,Auto" Margin="12,2,4,2">
+                <Grid Grid.Row="3" Classes="labFooter" ColumnDefinitions="*,Auto" Margin="12,2,4,2">
                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" IsVisible="{Binding IsCapture}">
                         <Button Classes="labIcon" Command="{Binding PreviousTriggerCommand}" MinWidth="52" MinHeight="44"
                                 AutomationProperties.Name="Trigger before this one">
