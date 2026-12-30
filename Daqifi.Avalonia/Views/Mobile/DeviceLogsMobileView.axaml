@@ -154,7 +154,7 @@
                         IsVisible="{Binding SelectedDevice, Converter={x:Static ObjectConverters.IsNotNull}}">
               <Border Classes="chip">
                 <StackPanel Orientation="Horizontal" Spacing="4">
-                  <TextBlock Text="LINK" />
+                  <TextBlock Text="LINK" Classes="chipLabel" />
                   <TextBlock Text="{Binding SelectedDevice.ConnectionType, Converter={StaticResource EnumDescription}}"
                              Classes="chipValue" />
                 </StackPanel>
