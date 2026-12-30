@@ -31,6 +31,18 @@ internal static class WifiIdentity
         return null;
     }
 
+    /// <summary>
+    /// The key that the desktop lists a board by: its serial number, which a broadcast reply and an mDNS
+    /// record both carry (#333), then its MAC address, then its address and port. <c>null</c> when the
+    /// reply has none of them. A serial number of 0 and a placeholder MAC address are not a key, because
+    /// two boards can send the same one.
+    /// </summary>
+    internal static string? Key(string? serialNumber, string? macAddress, string? address, int? port) =>
+        Serial(serialNumber) is { } serial ? $"sn:{serial}"
+        : Mac(macAddress) is { } mac ? "mac:" + mac.ToUpperInvariant()
+        : !string.IsNullOrWhiteSpace(address) ? $"ep:{address}:{port}"
+        : null;
+
     // Compare only connect and identity fields. UDP and mDNS can report different names,
     // host casing, local interfaces and power state on every pass. Do not replace the
     // control under a user's finger when none of the connection details changed.

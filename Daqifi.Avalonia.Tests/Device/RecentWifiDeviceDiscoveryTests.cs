@@ -124,6 +124,22 @@ public sealed class RecentWifiDeviceDiscoveryTests : IDisposable
             Assert.Equal(["192.168.1.30", "192.168.1.31"], targets.Select(a => a.ToString()).Order()));
     }
 
+    /// <summary>Core gives the serial number "0" for a board that sent none, so it does not say which board it is.</summary>
+    [Fact]
+    public async Task Two_boards_that_send_no_serial_number_are_both_announced()
+    {
+        static DeviceInfo NoSerial(string address, string mac) =>
+            new() { Name = "Nq1", SerialNumber = "0", IpAddress = IPAddress.Parse(address), MacAddress = mac, Port = 9760 };
+        var announced = new List<string?>();
+        using var finder = new RecentWifiDeviceFinder(
+            new BroadcastFinder(NoSerial("192.168.1.40", "F8-F0-05-00-00-01"), NoSerial("192.168.1.41", "F8-F0-05-00-00-02")), []);
+        finder.DeviceDiscovered += (_, e) => announced.Add(e.DeviceInfo.IpAddress?.ToString());
+
+        await finder.DiscoverAsync(TimeSpan.FromMilliseconds(50));
+
+        Assert.Equal(["192.168.1.40", "192.168.1.41"], announced);
+    }
+
     [Fact]
     public async Task A_board_that_answers_only_the_unicast_query_is_found()
     {

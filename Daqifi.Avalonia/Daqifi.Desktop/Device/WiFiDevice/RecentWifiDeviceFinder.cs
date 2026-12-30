@@ -259,12 +259,9 @@ public sealed class RecentWifiDeviceFinder : IDeviceFinder
     private static bool HasUsablePort(IDeviceInfo device) => device.Port is >= 1 and <= 65535;
 
     /// <summary>
-    /// Whether two replies are from one board: the same serial number. A broadcast reply always has
-    /// one; when an mDNS record from a responder that does not advertise one is compared, the same
-    /// IP address.
+    /// Whether two replies are from one board (<see cref="WifiIdentity.SameBoard"/>), or from the same
+    /// IP address when they have no usable serial number or MAC address in common.
     /// </summary>
     private static bool SameDevice(IDeviceInfo a, IDeviceInfo b) =>
-        !string.IsNullOrWhiteSpace(a.SerialNumber) && !string.IsNullOrWhiteSpace(b.SerialNumber)
-            ? string.Equals(a.SerialNumber, b.SerialNumber, StringComparison.OrdinalIgnoreCase)
-            : Equals(a.IpAddress, b.IpAddress);
+        WifiIdentity.SameBoard(a, b) ?? Equals(a.IpAddress, b.IpAddress);
 }
