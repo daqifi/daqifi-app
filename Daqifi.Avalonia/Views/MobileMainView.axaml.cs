@@ -47,6 +47,8 @@ public partial class MobileMainView : UserControl
     private IInputPane? _inputPane;
     private IInsetsManager? _insets;
     private bool _keyboardRefreshPending;
+    private Rect _keyboard;
+    private readonly PopupAboveKeyboard _popupAboveKeyboard = new();
 
     // Standalone, WPF-free notifications VM (like the mobile SettingsViewModel). Shared between the
     // top-bar bell badge and the Notifications overlay list (#11).
@@ -191,6 +193,7 @@ public partial class MobileMainView : UserControl
         _backSource = TopLevel.GetTopLevel(this);
         _backSource?.RequestAnimationFrame(_ => OnFirstFrame());
         if (_backSource is not null) { _backSource.BackRequested += OnBackRequested; }
+        _backSource?.AddHandler(GotFocusEvent, OnFocusMoved, RoutingStrategies.Bubble, handledEventsToo: true);
         AbstractChannel.ScaleResultsRejected += OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected += OnStreamGapDetected;
         Services.BackgroundActivityStatus.RecordingEndedEarly += OnRecordingEndedEarly;
@@ -210,6 +213,9 @@ public partial class MobileMainView : UserControl
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
         if (_backSource is not null) { _backSource.BackRequested -= OnBackRequested; }
+        _backSource?.RemoveHandler(GotFocusEvent, OnFocusMoved);
+        _popupAboveKeyboard.Release();
+        _keyboard = default;
         _backSource = null;
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected -= OnStreamGapDetected;
@@ -288,12 +294,24 @@ public partial class MobileMainView : UserControl
         var top = TopLevel.GetTopLevel(this);
         if (top is null) { return; }
 
+        _keyboard = keyboard;
+        _popupAboveKeyboard.Update(top, keyboard, _insets?.SafeAreaPadding.Top ?? 0);
+
         var slotBottom = ContentSlot.TranslatePoint(new Point(0, ContentSlot.Bounds.Height), top);
         if (slotBottom is null) { return; }
 
         var overlap = KeyboardInset.Overlap(slotBottom.Value.Y, keyboard);
         ContentArea.Margin = new Thickness(0, 0, 0, overlap);
         RevealKeyboardFocus();
+    }
+
+    /// <summary>The user went to another box while the keyboard is open, possibly one in a popup.</summary>
+    private void OnFocusMoved(object? sender, RoutedEventArgs e)
+    {
+        if (_keyboard.Height > 0 && TopLevel.GetTopLevel(this) is { } top)
+        {
+            _popupAboveKeyboard.Update(top, _keyboard, _insets?.SafeAreaPadding.Top ?? 0);
+        }
     }
 
     private void RevealKeyboardFocus()
