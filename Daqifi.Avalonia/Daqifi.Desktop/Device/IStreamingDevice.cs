@@ -48,6 +48,13 @@ public interface IStreamingDevice : IDevice
     IReadOnlyList<SdCardFile> SdCardFiles { get; }
 
     /// <summary>
+    /// Whether the device had to skip a part of its card, so that <see cref="SdCardFiles"/> does not
+    /// hold all of it. A file that is not in the list can then still be on the card.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsSdCardListPartial => false;
+
+    /// <summary>
     /// Gets or sets the SD card logging format used when starting SD card logging.
     /// </summary>
     SdCardLogFormat SdCardLogFormat { get; set; }

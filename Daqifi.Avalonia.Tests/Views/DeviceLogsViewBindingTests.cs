@@ -382,6 +382,7 @@ public class DeviceLogsViewBindingTests
     /// 59 since both COPY DIAGNOSTICS buttons say "Copied" for a short time (two bindings each).
     /// 60 since issue #1286 added the IMPORTED mark.
     /// 62 since the demo board has its own title and hint for the SD card.
+    /// 64 since the notice above a list that is not all of the card.
     /// </para>
     /// </summary>
     [Fact]
@@ -393,7 +394,7 @@ public class DeviceLogsViewBindingTests
             .Count(attribute => attribute.Value.TrimStart().StartsWith("{Binding", StringComparison.Ordinal));
         var elementBindings = root.Descendants().Count(element => element.Name.LocalName == "Binding");
 
-        Assert.Equal(62, attributeBindings + elementBindings);
+        Assert.Equal(64, attributeBindings + elementBindings);
     }
 
     /// <summary>

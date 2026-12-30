@@ -150,9 +150,9 @@ public class SdCardFailureClassifierTests
         { new SdCardOperationException("list failed", [], "-200,\"Execution error\""), SdCardFailureClassifier.OPERATION_FAILED_GUIDANCE },
     };
 
-    /// <summary>Only the card fault text speaks of a format, and it says what a format erases.</summary>
+    /// <summary>Only two texts speak of a format, and each says what a format erases and what to do before it.</summary>
     [Fact]
-    public void The_only_text_with_a_format_says_that_it_erases_all_recordings()
+    public void The_texts_with_a_format_say_that_it_erases_all_recordings()
     {
         var texts = typeof(SdCardFailureClassifier)
             .GetFields(BindingFlags.Static | BindingFlags.NonPublic)
@@ -160,7 +160,9 @@ public class SdCardFailureClassifierTests
             .Select(field => (string)field.GetRawConstantValue()!)
             .Where(text => text.Contains("format", StringComparison.OrdinalIgnoreCase));
 
-        Assert.Equal([SdCardFailureClassifier.CARD_FAULT_GUIDANCE], texts);
+        Assert.Equal([SdCardFailureClassifier.CARD_FAULT_GUIDANCE, SdCardFailureClassifier.PARTIAL_LIST_NOTICE], texts);
+        Assert.Contains("Import the recordings below first.", SdCardFailureClassifier.PARTIAL_LIST_NOTICE, StringComparison.Ordinal);
+        Assert.Contains("erases everything on the card", SdCardFailureClassifier.PARTIAL_LIST_NOTICE, StringComparison.Ordinal);
         Assert.Contains("erases all recordings on the card, so first copy them", SdCardFailureClassifier.CARD_FAULT_GUIDANCE, StringComparison.Ordinal);
     }
 
@@ -342,6 +344,17 @@ public class SdCardFailureClassifierTests
         Assert.Equal(SdCardState.Error, failure.State);
         Assert.True(failure.IsExpectedDeviceCondition);
         Assert.True(failure.IsCardUnavailable);
+    }
+
+    /// <summary>A device that is on USB must not be told to connect it by USB.</summary>
+    [Fact]
+    public void On_USB_an_unfinished_file_listing_does_not_offer_USB()
+    {
+        var failure = SdCardFailureClassifier.Classify(new SdCardListIncompleteException([]), onUsb: true);
+
+        Assert.Equal(SdCardFailureClassifier.LIST_INCOMPLETE_ON_USB_GUIDANCE, failure.Guidance);
+        Assert.DoesNotContain("USB", failure.Guidance, StringComparison.Ordinal);
+        Assert.DoesNotContain("WiFi", failure.Guidance, StringComparison.Ordinal);
     }
 
     /// <summary>

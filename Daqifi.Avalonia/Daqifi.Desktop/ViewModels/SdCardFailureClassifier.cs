@@ -67,7 +67,7 @@ public static class SdCardFailureClassifier
 
     /// <summary>
     /// Guidance for an error of the card's file system, the only evidence of a card fault the device
-    /// gives. The only text that speaks of a format, and never without what a format erases (#1439).
+    /// gives. Only this text and <see cref="PARTIAL_LIST_NOTICE"/> speak of a format, and never without what a format erases (#1439).
     /// </summary>
     internal const string CARD_FAULT_GUIDANCE =
         "Refresh the file list. If the error stays, the card can have a fault. Use a different card, " +
@@ -254,6 +254,20 @@ public static class SdCardFailureClassifier
         "Refresh to try again. If the listing keeps failing over WiFi, connect the device to the " +
         "DAQiFi desktop app over USB to read its SD card.";
 
+    /// <summary><see cref="LIST_INCOMPLETE_GUIDANCE"/> for a device that is already on USB.</summary>
+    internal const string LIST_INCOMPLETE_ON_USB_GUIDANCE =
+        "Refresh to try again. If the listing keeps failing, the SD card may be damaged. Put it in the " +
+        "card reader of a computer and copy your recordings.";
+
+    /// <summary>
+    /// The notice above a list from a device that had to skip a part of its card, as it does for a
+    /// damaged folder entry. The recordings come first, because a format erases them.
+    /// </summary>
+    internal const string PARTIAL_LIST_NOTICE =
+        "This list is not complete. The device could not read a part of the SD card, so the card may be " +
+        "damaged. Import the recordings below first. Then format the card as FAT32 in a computer. " +
+        "Formatting erases everything on the card, also recordings that are missing here.";
+
     /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
     internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =
         "The device was disconnected before the file was complete. Connect the device and try again.";
@@ -281,8 +295,10 @@ public static class SdCardFailureClassifier
     /// user to the desktop app instead of to a USB connection on this device.
     /// </param>
     /// <param name="onPhone">True on a phone: a storage fault then names the phone, not a computer.</param>
+    /// <param name="onUsb">True for a device on USB: the guidance then does not offer USB.</param>
     /// <returns>The UI-facing description of the failure.</returns>
-    public static SdCardFailure Classify(Exception ex, bool canUseUsb = true, bool onPhone = false)
+    public static SdCardFailure Classify(
+        Exception ex, bool canUseUsb = true, bool onPhone = false, bool onUsb = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
 
@@ -426,7 +442,7 @@ public static class SdCardFailureClassifier
             SdCardListIncompleteException => new SdCardFailure(
                 State: SdCardState.Error,
                 StatusMessage: "The device did not finish listing the SD card.",
-                Guidance: canUseUsb ? LIST_INCOMPLETE_GUIDANCE : LIST_INCOMPLETE_NO_USB_GUIDANCE,
+                Guidance: onUsb ? LIST_INCOMPLETE_ON_USB_GUIDANCE : canUseUsb ? LIST_INCOMPLETE_GUIDANCE : LIST_INCOMPLETE_NO_USB_GUIDANCE,
                 IsExpectedDeviceCondition: true,
                 IsCardUnavailable: true),
 

@@ -2171,16 +2171,51 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
-        var files = Task.Run(() => coreDevice.GetSdCardFilesAsync()).GetAwaiter().GetResult();
+        SdCardListIncompleteException incomplete;
+        try
+        {
+            UpdateSdCardFiles(ListFiles());
+            return;
+        }
+        catch (SdCardListIncompleteException ex) when (SdCardPartialListing.Read(ex.RawDeviceResponse) is not null)
+        {
+            incomplete = ex;
+        }
 
-        UpdateSdCardFiles(MapSdCardFiles(files));
+        // The board had to skip a part of the card. A second reading shows that it skips the same part
+        // each time, and that no line was lost on the way.
+        try
+        {
+            UpdateSdCardFiles(ListFiles());
+        }
+        catch (SdCardListIncompleteException ex)
+        {
+            if (SdCardPartialListing.Read(incomplete.RawDeviceResponse) is not { } first
+                || SdCardPartialListing.Read(ex.RawDeviceResponse) is not { } second
+                || !SdCardPartialListing.IsSame(first, second))
+            {
+                throw;
+            }
+
+            AppLogger.Warning($"The SD card list of device {DeviceSerialNo} is incomplete: the device skipped a part of the card.");
+            UpdateSdCardFiles([.. second], isPartial: true);
+        }
+
+        List<SdCardFile> ListFiles() =>
+            MapSdCardFiles(Task.Run(() => coreDevice.GetSdCardFilesAsync()).GetAwaiter().GetResult());
     }
 
     /// <summary>
     /// Replaces the current SD card file list and raises a property change notification.
     /// </summary>
-    public void UpdateSdCardFiles(List<SdCardFile> files)
+    public void UpdateSdCardFiles(List<SdCardFile> files) => UpdateSdCardFiles(files, isPartial: false);
+
+    /// <inheritdoc />
+    public bool IsSdCardListPartial { get; private set; }
+
+    private void UpdateSdCardFiles(List<SdCardFile> files, bool isPartial)
     {
+        IsSdCardListPartial = isPartial;
         _sdCardFiles = files;
         OnPropertyChanged(nameof(SdCardFiles));
     }
@@ -2251,7 +2286,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
-        return await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
+        var download = await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
+        if (IsSdCardListPartial)
+        {
+            SdCardPartialListing.EnsureComplete(_sdCardFiles, fileName, download);
+        }
+
+        return download;
     }
 
     /// <summary>

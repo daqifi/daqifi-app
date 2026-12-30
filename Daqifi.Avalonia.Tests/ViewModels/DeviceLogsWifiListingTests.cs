@@ -156,6 +156,29 @@ public sealed class DeviceLogsWifiListingTests : IDisposable
     #endregion
 
     #region The status line agrees with the SD state
+    /// <summary>A card with a damaged entry: its files show, with a notice, and not as an error.</summary>
+    [Fact]
+    public async Task A_partial_list_shows_its_files_and_a_notice()
+    {
+        var device = Wifi();
+        device.IsSdCardListPartial = true;
+        var vm = OpenPane();
+
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.HasFiles);   // the rows, and IMPORT ALL
+        Assert.True(vm.HasPartialListing);
+        Assert.False(vm.HasSdCardError);
+        Assert.Equal(" · SD card list incomplete · 1 file", vm.SdCardStatusLine);
+
+        // Another card, or the same one after a format.
+        device.IsSdCardListPartial = false;
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.False(vm.HasPartialListing);
+        Assert.Equal(" · SD card OK · 1 file", vm.SdCardStatusLine);
+    }
+
     /// <summary>
     /// #815's screen was "WiFi Connected - SD Card Access Available" beside an SD card error. #1119:
     /// the connection half names only the connection, in every SD state, and the status line says

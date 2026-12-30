@@ -242,6 +242,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasNoFiles))]
     [NotifyPropertyChangedFor(nameof(HasFiles))]
+    [NotifyPropertyChangedFor(nameof(HasPartialListing))]
     [NotifyPropertyChangedFor(nameof(HasSdCardNotPresent))]
     [NotifyPropertyChangedFor(nameof(HasSdCardError))]
     [NotifyPropertyChangedFor(nameof(HasSdCardBusy))]
@@ -365,6 +366,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 }
                 OnPropertyChanged(nameof(HasNoFiles));
                 OnPropertyChanged(nameof(HasFiles));
+                OnPropertyChanged(nameof(HasPartialListing));
             }
         }
     }
@@ -452,6 +454,20 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>True when the device has an OK SD card with at least one log file.</summary>
     public bool HasFiles => CanAccessSdCard && (DeviceFiles?.Any() == true) && SdCardState == SdCardState.Ok;
 
+    /// <summary>
+    /// True when the rows on screen are not all of the card, because the device had to skip a part of it.
+    /// </summary>
+    public bool HasPartialListing => IsListingPartial && HasFiles;
+
+    /// <summary>What the pane says above such a list.</summary>
+    public string PartialListingNotice => SdCardFailureClassifier.PARTIAL_LIST_NOTICE;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasPartialListing))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusLine))]
+    [NotifyPropertyChangedFor(nameof(SdCardStatusCaption))]
+    private bool _isListingPartial;
+
     /// <summary>True when the device reports that no SD card is installed.</summary>
     public bool HasSdCardNotPresent => CanAccessSdCard && SdCardState == SdCardState.NotPresent;
 
@@ -505,7 +521,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string SdCardStatus => !CanAccessSdCard ? string.Empty : SdCardState switch
     {
         SdCardState.Ok =>
-            $"SD card OK · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
+            $"{(IsListingPartial ? "SD card list incomplete" : "SD card OK")} · {DeviceFiles?.Count ?? 0} {(DeviceFiles?.Count == 1 ? "file" : "files")}",
         SdCardState.NotPresent => "No SD card installed",
         // No detail here: the SD CARD ERROR panel below shows it, once (#1119).
         SdCardState.Error => "SD card error",
@@ -611,6 +627,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         OnPropertyChanged(nameof(HasNoFiles));
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(HasPartialListing));
         OnPropertyChanged(nameof(SdCardStatusLine));
         OnPropertyChanged(nameof(SdCardStatusCaption));
 
@@ -916,6 +933,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(HasSdCardError));
         OnPropertyChanged(nameof(HasSdCardBusy));
         OnPropertyChanged(nameof(HasFiles));
+        OnPropertyChanged(nameof(HasPartialListing));
         OnPropertyChanged(nameof(HasWifiRefreshPrompt));
         OnPropertyChanged(nameof(NeedsUsbForSdCard));
         OnPropertyChanged(nameof(NeedsUsbForSdCardHint));
@@ -1006,7 +1024,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Route every failure through the classifier: typed Core SD conditions (no card, wedged
             // subsystem, filesystem error) become expected device conditions (Warning, no Sentry) with
             // actionable guidance; anything else keeps the Error path.
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
+            var failure = Classify(ex, device);
             // Only paint the SD surface if this refresh's device is still the selected one AND is
             // still connected. The selection half mirrors the success path's post-await check and
             // HandleImportFailure, so a stale failure can't overwrite the current device's panel.
@@ -1068,6 +1086,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             listed.ForEach(DeviceFiles.Add);
         }
 
+        IsListingPartial = device.IsSdCardListPartial;
         SdCardState = SdCardState.Ok;
     }
 
@@ -1655,7 +1674,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
+            var failure = Classify(ex, device);
             LogFailure(ex, failure, $"Error deleting {file.RelativePath} from device {device.DeviceSerialNo}");
 
             // The app did not send the delete.
@@ -1712,7 +1731,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// After a delete that failed: reads the card to see if <paramref name="file"/> is still on it,
-    /// and shows that listing. Null when the card could not be read; the rows then stay as they are.
+    /// and shows that listing. Null when the card could not be read, or not all of it.
     /// </summary>
     private async Task<bool?> IsStillOnCardAsync(IStreamingDevice device, SdCardFile file)
     {
@@ -1724,7 +1743,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            LogFailure(ex, SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone),
+            LogFailure(ex, Classify(ex, device),
                 $"Failed to list the SD card after a delete that failed on device {device.DeviceSerialNo}");
             return null;
         }
@@ -1736,7 +1755,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             await MarkImportedAsync(device);
         }
 
-        return IsListed(device, file);
+        // A device that skips a part of the card does not show that the log is gone.
+        return IsListed(device, file) ? true : device.IsSdCardListPartial ? null : false;
     }
 
     /// <summary>
@@ -1816,9 +1836,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Waits: the report that follows offers the user this session, so the list must have it.
         UiThread.Invoke(() => LoggingManager.Instance.AddImportedSession(result.Session, result.ReplacedSessions));
 
+    private SdCardFailure Classify(Exception ex, IStreamingDevice device) =>
+        SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone, onUsb: device.ConnectionType == ConnectionType.Usb);
+
     private SdCardFailure HandleImportFailure(Exception ex, string fileName, IStreamingDevice device)
     {
-        var failure = SdCardFailureClassifier.Classify(ex, CanUseUsb, IsOnPhone);
+        var failure = Classify(ex, device);
         // Only paint the card-wide SD panel for a DEVICE-WIDE failure (IsCardUnavailable) that is still
         // the selected device. A per-file failure (empty file, one corrupt file, a momentary stall) is
         // surfaced by the import summary dialog instead — painting the card-wide Error panel for it

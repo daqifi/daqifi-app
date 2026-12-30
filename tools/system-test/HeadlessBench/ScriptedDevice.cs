@@ -120,6 +120,9 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <c>sd-empty</c> state: a card that answered and had nothing on it.</summary>
     public List<SdCardFile> SdCardListing { get; set; } = [];
 
+    /// <summary>Whether the listing is one of a card that the device could not read in full.</summary>
+    public bool IsSdCardListPartial { get; set; }
+
     /// <summary>How many times the app asked for a listing. <c>SD-LIST</c> asserts this rather
     /// than only the resulting count, because an empty list is also what the app shows when the
     /// request never went out at all.</summary>

@@ -192,6 +192,9 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// </summary>
     public IReadOnlyList<SdCardFile> SdCardFiles { get; internal set; } = [];
 
+    /// <summary>Whether the listing is one of a card that the device could not read in full.</summary>
+    public bool IsSdCardListPartial { get; internal set; }
+
     public SdCardLogFormat SdCardLogFormat { get; set; } = SdCardLogFormat.Protobuf;
 
     public string DevicePartNumber => string.Empty;

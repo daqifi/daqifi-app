@@ -222,6 +222,7 @@ does. App issues #917, #920, #921 and #922 have the full lists.
 | App code | Core issue |
 | --- | --- |
 | `PostRestartFirmwareVersion`, `PostRestartNetworkSettings`: Core does not report the state of the board after an update | daqifi-core#1111 |
+| `SdCardPartialListing`: Core refuses a list that the board finished but called incomplete, and gives no files | daqifi-core#1435 |
 | `FirmwareUpdateCoordinator.CanFlashWifiModule`: the tool for the WiFi module is only for Windows | daqifi-core#271 |
 
 Core has a function for these, but it does not do all that the app needs. Do not delete one before the

@@ -105,7 +105,23 @@ internal static partial class HeadlessBench
              $"'{logs.SdCardStatusLine}', NO FILES panel hidden={emptyPanelHidden}, " +
              $"file grid shown={gridShownWithFile}",
              shot, sw.Elapsed.TotalSeconds);
+
+        // The same card with a damaged entry: the file stays in reach, below a notice.
+        var noticeHidden = !PartialNoticeVisible(main);
+        device.IsSdCardListPartial = true;
+        PumpUntil(() => logs.RefreshFilesCommand.CanExecute(null), TimeSpan.FromSeconds(10));
+        var partial = logs.RefreshFilesCommand.ExecuteAsync(null);
+        PumpUntil(() => partial.IsCompleted, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "SD-LIST", "partial",
+             noticeHidden && PartialNoticeVisible(main) && FileGridVisible(main),
+             $"notice hidden for a whole list={noticeHidden}, shown for a partial one={PartialNoticeVisible(main)}, " +
+             $"file grid shown={FileGridVisible(main)}, status line '{logs.SdCardStatusLine}'",
+             Capture(main, "t1-sdlist-partial"));
     }
+
+    private static bool PartialNoticeVisible(Window main) =>
+        ByAutomationId(main, "PartialListingNotice")?.IsEffectivelyVisible == true;
 
     /// <summary>Whether the Logged Data pane is showing its "NO FILES" empty state.</summary>
     private static bool NoFilesPanelVisible(Window main) =>
