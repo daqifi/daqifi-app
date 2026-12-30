@@ -38,6 +38,12 @@ public sealed class FailedImportInListTests : IDisposable
     private readonly MessageBoxes _messages = new();
     private readonly HashSet<int> _before;
     private readonly List<IDisposable> _open = [];
+
+    /// <summary>
+    /// A new name for each test. A pooled connection can still know the trigger that an earlier test dropped on another
+    /// connection, and SQLite then refuses a new one of that name ("already exists").
+    /// </summary>
+    private readonly string _trigger = "test_fault_" + Guid.NewGuid().ToString("N");
     private IStreamingDevice? _device;
 
     public FailedImportInListTests()
@@ -51,7 +57,7 @@ public sealed class FailedImportInListTests : IDisposable
     {
         foreach (var pane in _open) { pane.Dispose(); }
         if (_device != null) { ConnectionManager.Instance.UnregisterConnectedDevice(_device); }
-        Execute("DROP TRIGGER IF EXISTS test_fault");
+        Execute($"DROP TRIGGER IF EXISTS {_trigger}");
 
         // The app's own database is the store here, so a test takes its sessions out again.
         var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
@@ -203,7 +209,7 @@ public sealed class FailedImportInListTests : IDisposable
     [Fact]
     public async Task A_part_that_the_database_did_not_confirm_is_not_called_saved()
     {
-        Execute("CREATE TRIGGER test_fault BEFORE UPDATE OF Status ON Sessions BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+        Execute($"CREATE TRIGGER {_trigger} BEFORE UPDATE OF Status ON Sessions BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
         var vm = await Pane((FileA, Damaged));
 
         await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
@@ -324,8 +330,8 @@ public sealed class FailedImportInListTests : IDisposable
         context.Database.ExecuteSqlRaw(sql);
     }
 
-    private static void RefuseSamplesAfterTheFirstBatch() => Execute(
-        "CREATE TRIGGER test_fault BEFORE INSERT ON Samples " +
+    private void RefuseSamplesAfterTheFirstBatch() => Execute(
+        $"CREATE TRIGGER {_trigger} BEFORE INSERT ON Samples " +
         $"WHEN (SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = NEW.LoggingSessionID) >= {SdCardSessionImporter.BatchSize} " +
         "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
 
