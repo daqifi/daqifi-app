@@ -28,6 +28,9 @@ internal interface ILoggedDataHost
 
     /// <summary>Shows a message box.</summary>
     Task ShowMessageAsync(string title, string message);
+
+    /// <summary>Shows the result of an import, with a button that opens the session it made, if any.</summary>
+    Task ShowImportOutcomeAsync(SdCardOutcome outcome);
 }
 
 /// <summary>
@@ -286,7 +289,7 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     internal async Task ImportLogFileAsync(string path)
     {
         var outcome = await FileImport.ImportAsync(path);
-        await _host.ShowMessageAsync(outcome.Title, outcome.Message);
+        await _host.ShowImportOutcomeAsync(outcome);
     }
 
     /// <summary>The import of a file from the disk.</summary>
