@@ -38,10 +38,11 @@ public static class WifiNoAnswer
     /// its one connection, its WiFi console stopped answering, or it just came back to the network. After a
     /// program that streamed over USB was killed, a board on firmware 3.10.0 was off the network for about
     /// 19 s, and closed each connection for some seconds after that. So the wait comes ahead of the restart.
+    /// A restart ends the recording of another app, which can hold the connection for hours.
     /// </summary>
     public const string ClosedRecovery =
-        "Close any other app that uses the device. Wait 30 s, then connect again. If this occurs again, " +
-        "switch the device off and then on.";
+        "Close other apps that use the device, wait 30 s, and connect again. Switch it off and on only " +
+        "if nobody uses it or records with it.";
 
     /// <summary>
     /// The steps for a board that answered but did not complete the setup (<see cref="AnsweredProblem"/>).

@@ -156,8 +156,8 @@ public sealed class MobileShellConnectFailureTests : IDisposable
         // The network is good: another app holds the board, or its console stopped answering, as
         // the real mute board on fw 3.9.1 can (#1262, PR #1263 board check). Both steps, in order.
         Assert.Equal(
-            $"Could not connect to 127.0.0.1:{peer.Port}. Close any other app that uses the device. " +
-            "Wait 30 s, then connect again. If this occurs again, switch the device off and then on.",
+            $"Could not connect to 127.0.0.1:{peer.Port}. Close other apps that use the device, wait 30 s, " +
+            "and connect again. Switch it off and on only if nobody uses it or records with it.",
             _shell.Status);
     }
 
