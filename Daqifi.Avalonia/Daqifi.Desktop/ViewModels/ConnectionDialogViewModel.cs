@@ -1593,23 +1593,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
         });
     }
 
-    /// <summary>
-    /// The key the WiFi tab lists a board by: its serial number, which a broadcast reply and an mDNS
-    /// record both carry (issue #333). The MAC address for a reply with no serial number, then the
-    /// address and port (an mDNS record whose TXT has no serial number has no MAC address either),
-    /// and <c>null</c> when there is none of them.
-    /// </summary>
-    private static string? WifiDeviceKey(string? serialNumber, string? macAddress, string? endpoint) =>
-        !string.IsNullOrWhiteSpace(serialNumber) ? "sn:" + serialNumber.Trim().ToUpperInvariant()
-        : !string.IsNullOrWhiteSpace(macAddress) ? "mac:" + macAddress.Trim().ToLowerInvariant()
-        : !string.IsNullOrWhiteSpace(endpoint) ? "ep:" + endpoint
-        : null;
-
     private static string? WifiDeviceKey(CoreDeviceInfo device) =>
-        WifiDeviceKey(device.SerialNumber, device.MacAddress, device.IpAddress is null ? null : $"{device.IpAddress}:{device.Port}");
+        WifiIdentity.Key(device.SerialNumber, device.MacAddress, device.IpAddress?.ToString(), device.Port);
 
     private static string? WifiDeviceKey(DaqifiStreamingDevice device) =>
-        WifiDeviceKey(device.DeviceSerialNo, device.MacAddress, string.IsNullOrWhiteSpace(device.IpAddress) ? null : $"{device.IpAddress}:{device.Port}");
+        WifiIdentity.Key(device.DeviceSerialNo, device.MacAddress, device.IpAddress, device.Port);
 
     public void Close()
     {

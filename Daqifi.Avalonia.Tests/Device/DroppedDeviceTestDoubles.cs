@@ -53,8 +53,7 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
 
     /// <summary>
     /// When set, <see cref="SendMessage"/> records each command in <see cref="SentMessages"/>
-    /// instead of throwing, so a test can drive <c>Reboot</c> and see whether the reboot command
-    /// went out.
+    /// instead of throwing.
     /// </summary>
     public bool RecordSentMessages { get; init; }
 
@@ -64,6 +63,16 @@ internal sealed class DroppableTestDevice : AbstractStreamingDevice
     /// <summary>Raises <c>PropertyChanged</c> for <paramref name="propertyName"/> from the real
     /// device's own notification path.</summary>
     public void Announce(string propertyName) => OnPropertyChanged(propertyName);
+
+    /// <summary>How many times <see cref="RebootAsync"/> ran.</summary>
+    public int RebootCalls { get; private set; }
+
+    /// <summary>A reboot that works. This double has no connection for a real one.</summary>
+    public override Task RebootAsync()
+    {
+        RebootCalls++;
+        return Task.CompletedTask;
+    }
 
     /// <summary>How many times <see cref="Disconnect"/> ran — each call disposes the connection.</summary>
     public int DisconnectCalls { get; private set; }

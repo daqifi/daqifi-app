@@ -128,6 +128,25 @@ public class FriendlyNameErrorTests
     }
 
     /// <summary>
+    /// The board refuses a name while it streams for another program. The drawer said "Name saved".
+    /// </summary>
+    [Fact]
+    public async Task A_name_that_the_board_refuses_is_not_shown_as_saved()
+    {
+        var (shell, device) = DrawerOpenOnADevice();
+        device.FriendlyNameRefusal = new Daqifi.Core.Device.DeviceCommandFailedException(
+            "SYSTem:DEVice:NAME \"Lab A\"", -200, "-200,\"Execution error\"");
+        shell.PendingFriendlyName = "Lab A";
+
+        await shell.SetFriendlyName();
+
+        Assert.Equal(DaqifiViewModel.FriendlyNameNotSaved, shell.FriendlyNameError);
+        Assert.False(shell.FriendlyNameApplied);
+        Assert.Equal("Lab A", shell.PendingFriendlyName);
+        Assert.True(shell.SetFriendlyNameCommand.CanExecute(null));
+    }
+
+    /// <summary>
     /// Review on #599: after a save, "Name saved" stayed for three seconds even when the user had
     /// already typed a refused name, so it read as a verdict on that name, next to its error.
     /// </summary>

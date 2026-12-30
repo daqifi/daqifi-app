@@ -49,7 +49,7 @@ public static class EnterKey
     {
         BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
         if (string.IsNullOrWhiteSpace(box.Text)) { return; }
-        var isNumber = double.TryParse(box.Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var number) && double.IsFinite(number);
+        var isNumber = LabFormat.TryRead(box.Text, out _);
         if (!isNumber) { box.SetCurrentValue(TextBox.TextProperty, GetUsed(box)); }
     }
 

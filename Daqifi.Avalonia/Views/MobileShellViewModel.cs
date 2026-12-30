@@ -2094,8 +2094,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// REBOOT in the Device sheet, after the user confirmed it (#628). The device restarts and
-    /// drops the connection, so the shell lets go of it the way Disconnect does, and the device's
-    /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
+    /// drops the connection, and then the shell lets go of it the way Disconnect does.
     /// Returns null, or why the reboot was refused. That is
     /// <see cref="AbstractStreamingDevice.RebootWithoutAnswerQuestion"/> when the board gave no clear
     /// answer: the caller asks it, and calls again with <paramref name="withoutAnswer"/>.
@@ -2121,8 +2120,27 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         var name = device.ShortLabel;
         AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        try
+        {
+            // Off the UI thread, because a wedged transport must not stall the UI. A start still in
+            // progress ends first (#887), as in ReleaseDevice.
+            var start = _deviceStart;
+            await Task.Run(async () =>
+            {
+                await start.ConfigureAwait(false);
+                await device.RebootAsync().ConfigureAwait(false);
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Mobile: {device.Name} did not reboot");
+            return AbstractStreamingDevice.RebootRefused;
+        }
+
+        // The user can have disconnected during the reboot.
+        if (!ReferenceEquals(_connected, device)) { return null; }
         ForgetConnectedDevice();
-        ReleaseDevice(device, reboot: true);
+        ReleaseDevice(device);
         Status = $"Rebooting {name}. Connect to it again when it has restarted.";
         return null;
     }
@@ -3123,7 +3141,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// too (<see cref="PendingDeviceReleases"/>).
     /// </para>
     /// </remarks>
-    private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
+    private void ReleaseDevice(AbstractStreamingDevice device)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
         // Before the close below waits for a start in progress.
@@ -3147,13 +3165,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             await start.ConfigureAwait(false);
             try
             {
-                // Reboot sends the reboot command, then disconnects (#628).
-                if (reboot) { device.Reboot(); }
-                else { device.Disconnect(); }
+                device.Disconnect();
             }
             catch (Exception ex)
             {
-                AppLogger.Instance.Warning(ex, $"Mobile: the {(reboot ? "reboot" : "close")} of {device.Name} failed");
+                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.Name} failed");
             }
         });
         PendingDeviceReleases.Process.Add(key, close);

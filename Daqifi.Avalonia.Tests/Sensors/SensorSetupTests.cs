@@ -39,6 +39,91 @@ public class SensorSetupTests
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
     }
 
+    /// <summary>
+    /// What a circuit gives on an input with 20 kΩ to GND, worked out from the circuit itself. Without the load, 25 °C
+    /// was 34.4 °C or 16.1 °C, and 12 V was 9.23 V.
+    /// </summary>
+    [Theory]
+    [InlineData("NTC thermistor to GND", 0, 0)]
+    [InlineData("NTC thermistor to GND", 25, 25)]
+    [InlineData("NTC thermistor to GND", 80, 80)]
+    [InlineData("NTC thermistor to the supply", 0, 0)]
+    [InlineData("NTC thermistor to the supply", 25, 25)]
+    [InlineData("NTC thermistor to the supply", 80, 80)]
+    [InlineData("Voltage divider", 12, 12)]
+    [InlineData("4-20 mA transmitter", 0.004, 0)]
+    [InlineData("4-20 mA transmitter", 0.020, 100)]
+    public void The_load_of_a_Nyquist_1_input_is_counted_in(string name, double source, double expected)
+    {
+        static double Parallel(double r) => r * 20_000 / (r + 20_000);
+        static double Ntc(double celsius) => 10_000 * Math.Exp(3950 * (1 / (celsius + 273.15) - 1 / 298.15));
+        var volts = name switch
+        {
+            "NTC thermistor to GND" => 3.3 * Parallel(Ntc(source)) / (10_000 + Parallel(Ntc(source))),
+            "NTC thermistor to the supply" => 3.3 * Parallel(10_000) / (Ntc(source) + Parallel(10_000)),
+            "Voltage divider" => source * Parallel(7_500) / (30_000 + Parallel(7_500)),
+            _ => source * Parallel(250),
+        };
+        var channel = new FakeChannel("AI0", "SN-1") { DeviceName = "Nq1" };
+        var setup = new SensorSetupViewModel(channel) { Kind = SensorKind.All.Single(kind => kind.Name == name) };
+        Assert.Equal("20000", setup.Fields.Single(field => field.Field.IsInputLoad).Text);
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = volts };
+
+        Assert.Equal(expected, channel.ActiveSample.Value, 3);
+    }
+
+    /// <summary>
+    /// Measured on a Nyquist 1 on 2026-12-29: 5.02 V through a resistor of 9.85 kΩ, with nothing to GND but the input
+    /// itself, gave 3.3302 V.
+    /// </summary>
+    [Fact]
+    public void The_measured_voltage_of_a_real_board_gives_the_true_voltage()
+    {
+        var channel = new FakeChannel("AI0", "SN-1") { DeviceName = "Nq1" };
+        var setup = new SensorSetupViewModel(channel) { Kind = SensorKind.All.Single(kind => kind.Name == "Voltage divider") };
+        setup.Fields[0].Text = "9850";
+        setup.Fields[1].Text = "1000000000000000";
+        Assert.Equal("x * 1.4925", setup.Expression);
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = 3.3302 };
+
+        Assert.InRange(channel.ActiveSample.Value, 5.02 * 0.985, 5.02 * 1.015);
+    }
+
+    /// <summary>An amplifier between the sensor and the input takes the load away, and so does a very large number.</summary>
+    [Fact]
+    public void The_user_can_change_the_load()
+    {
+        var setup = new SensorSetupViewModel(new FakeChannel("AI0", "SN-1") { DeviceName = "Nq1" })
+        {
+            Kind = SensorKind.All.Single(kind => kind.Name == "Voltage divider"),
+        };
+        Assert.Equal("x * 6.5", setup.Expression);
+        setup.Fields[2].Text = "30000";
+        Assert.Equal("x * 6", setup.Expression);
+        setup.Fields[2].Text = "1000000000000000";
+        Assert.Equal("x * 5", setup.Expression);
+    }
+
+    [Theory]
+    [InlineData("Nq1", "4-20 mA transmitter", true)]
+    [InlineData("Nq1", "LM35 temperature sensor", false)]
+    [InlineData("Nq1", "Current through a shunt", false)]
+    [InlineData("Nq1", "Two known points", false)]
+    [InlineData("Nq3", "4-20 mA transmitter", false)]
+    [InlineData("", "4-20 mA transmitter", false)]
+    public void Only_a_resistor_on_a_Nyquist_1_has_the_load(string device, string name, bool hasLoad)
+    {
+        var setup = new SensorSetupViewModel(new FakeChannel("AI0", "SN-1") { DeviceName = device })
+        {
+            Kind = SensorKind.All.Single(kind => kind.Name == name),
+        };
+        Assert.Equal(hasLoad, setup.Fields.Any(field => field.Field.IsInputLoad));
+    }
+
     [Fact]
     public void Two_known_points_make_a_line_and_the_channel_shows_the_unit()
     {
@@ -133,7 +218,7 @@ public class SensorSetupTests
         {
             setup.Kind = kind;
             Assert.Equal(kind.Unit, setup.Unit);
-            Assert.Equal(kind.Fields, setup.Fields.Select(field => field.Field));
+            Assert.Equal(kind.Fields.Where(field => !field.IsInputLoad), setup.Fields.Select(field => field.Field));
             Assert.Null(setup.Warning);
         }
 

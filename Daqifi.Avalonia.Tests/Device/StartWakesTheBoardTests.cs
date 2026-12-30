@@ -13,6 +13,14 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// </summary>
 public sealed class StartWakesTheBoardTests
 {
+    private const string ExFatEntry = "[SD] Unsupported filesystem (type=0) - reformat as FAT32";
+
+    private const string RefusalEntry =
+        "[SD] STR:START refused: the write arm was torn down before the file opened (SD now state=INIT mode=NONE) - retry";
+
+    private const string FallbackEntry =
+        "SD unavailable - streaming interface was 2 (SD); falling back to USB so the stream still has somewhere to go (#759)";
+
     private static readonly string PowerOn = ScpiMessageProducer.TurnDeviceOn.Data;
     private const string PowerQuestion = "SYSTem:POWer:STATe?";
 
@@ -149,9 +157,21 @@ public sealed class StartWakesTheBoardTests
     }
 
     /// <summary>
-    /// #1653: the refusal gives no reason, but the board's log can. Only its last entry counts.
+    /// #1653: the refusal gives no reason, but the board's log can. Only the newest entry that says something about the card
+    /// counts. The first two are of firmware 3.10.0: with an exFAT card, and with a card that it could not mount.
     /// </summary>
     [Theory]
+    [InlineData(ExFatEntry + "\n" + RefusalEntry + "\nSCPI Error -200: Execution error", true)]
+    [InlineData("[SD] Mount failed after 10 attempts - check SD card is FAT32 formatted\n"
+                + "[SD] SD disabled - re-run SYST:STOR:SD:ENAble 1 after inserting/fixing the card\n" + FallbackEntry + "\n"
+                + RefusalEntry + "\nSCPI Error -200: Execution error", false)]
+    [InlineData(ExFatEntry + "\n" + RefusalEntry, true)]
+    [InlineData(ExFatEntry + "\n" + RefusalEntry + "\n" + RefusalEntry, true)]
+    [InlineData(ExFatEntry + "\n" + FallbackEntry + "\n" + RefusalEntry + "\nWSPI tx add fail: sz=8 n=7 +2 unlogged", true)]
+    [InlineData(ExFatEntry + "\n[SD] Mount failed after 10 attempts\n" + RefusalEntry, false)]
+    [InlineData(ExFatEntry + "\nSD - No SD card detected\n" + RefusalEntry, false)]
+    [InlineData(ExFatEntry + "\n[SD] STR:START refused: another reason", false)]
+    [InlineData(RefusalEntry, false)]
     [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
     [InlineData("[WIFI] started\n[SD] Unsupported filesystem (type=0) - reformat as FAT32", true)]
     [InlineData("[SD] Unsupported filesystem (type=0) - reformat as FAT32\n[SD] Mount failed after 10 attempts", false)]

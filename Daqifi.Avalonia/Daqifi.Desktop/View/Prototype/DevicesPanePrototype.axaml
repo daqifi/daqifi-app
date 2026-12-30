@@ -3,9 +3,6 @@
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:view="using:Daqifi.Desktop.View"
              xmlns:device="using:Daqifi.Desktop.Device"
-             xmlns:networkDataModel="using:Daqifi.Core.Device.Network"
-             xmlns:sdCard="using:Daqifi.Core.Device.SdCard"
-             xmlns:conv="using:Daqifi.Desktop.Converters"
              xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:ia="using:Avalonia.Xaml.Interactivity"
@@ -35,9 +32,9 @@
         - divergence: upstream's self-contained dark ComboBox template exists only to override the
           MahApps Light theme; Fluent Dark is already dark, so DrawerComboBox / DrawerComboBoxItem
           are BasedOn the Fluent defaults with token-brush and metric overrides only.
-        - divergence: ObjectDataProvider Enum.GetValues resources have no Avalonia analog; the enum
-          members are declared inline as ComboBox items (source: Daqifi.Core SdCardLogFormat,
-          WifiMode, WifiSecurityType — keep in sync if the core enums change).
+        - divergence: ObjectDataProvider Enum.GetValues resources have no Avalonia analog; the
+          choices are in SettingChoice (source: Daqifi.Core SdCardLogFormat, WifiMode,
+          WifiSecurityType: keep in sync if the core enums change).
         - divergence: Border/Rectangle InputBindings MouseBinding (tile-open, scrim-close) →
           iac:EventTriggerBehavior EventName="Tapped". Interactive children (gear button, radios)
           mark their pointer events handled, so a click on them does not also raise Tapped on the
@@ -56,9 +53,7 @@
         - the root, DevicesPaneViewModel;
         - DeviceTileTemplate, typed by its DataType (DeviceTileViewModel): a resource-dictionary
           template infers nothing, and Devices is an ObservableCollection of that type. Its
-          $parent[UserControl].DataContext hops type as DevicesPaneViewModel uncast;
-        - the two network ComboBox ItemTemplates, left undeclared: their one binding has no
-          member path, only the EnumDescription converter.
+          $parent[UserControl].DataContext hops type as DevicesPaneViewModel uncast.
     -->
 
     <UserControl.Resources>
@@ -811,22 +806,12 @@
                             <!-- DATA FORMAT (visible only when logging to device) -->
                             <StackPanel IsVisible="{Binding Shell.IsLogToDeviceMode}">
                                 <TextBlock Text="DATA FORMAT" Classes="infoLabel" Margin="0,16,0,6"/>
-                                <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                                 <!-- Disabled during a log: a device takes the format only when its log starts. -->
                                 <view:DrawerComboBox AutomationProperties.Name="Data format" Theme="{StaticResource DrawerComboBox}"
                                           AutomationProperties.AutomationId="SdCardFormatSelector"
                                           IsEnabled="{Binding !Shell.IsLogging}"
-                                          SelectedItem="{Binding Shell.SelectedSdCardLogFormat, Mode=TwoWay}">
-                                    <!-- User names, not the Core enum names (issue #1226). -->
-                                    <ComboBox.ItemTemplate>
-                                        <DataTemplate x:DataType="sdCard:SdCardLogFormat">
-                                            <TextBlock Text="{Binding Converter={x:Static conv:SdCardLogFormatConverters.ChoiceLabel}}"/>
-                                        </DataTemplate>
-                                    </ComboBox.ItemTemplate>
-                                    <sdCard:SdCardLogFormat>Protobuf</sdCard:SdCardLogFormat>
-                                    <sdCard:SdCardLogFormat>Json</sdCard:SdCardLogFormat>
-                                    <sdCard:SdCardLogFormat>Csv</sdCard:SdCardLogFormat>
-                                </view:DrawerComboBox>
+                                          ItemsSource="{x:Static vm:SettingChoice.SdCardFormats}" SelectedValueBinding="{Binding Value, DataType=vm:SettingChoice}"
+                                          SelectedValue="{Binding Shell.SelectedSdCardLogFormat, Mode=TwoWay}"/>
                                 <TextBlock Text="Stop recording to change the format."
                                            IsVisible="{Binding Shell.IsLogging}"
                                            FontSize="11"
@@ -872,32 +857,16 @@
                             </Grid>
 
                             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,0,0,6"/>
-                            <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <view:DrawerComboBox AutomationProperties.Name="Wi-Fi mode" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding Shell.NetworkSettings.Mode}"
-                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                                <networkDataModel:WifiMode>ExistingNetwork</networkDataModel:WifiMode>
-                                <networkDataModel:WifiMode>SelfHosted</networkDataModel:WifiMode>
-                            </view:DrawerComboBox>
+                                      ItemsSource="{x:Static vm:SettingChoice.WifiModes}" SelectedValueBinding="{Binding Value, DataType=vm:SettingChoice}"
+                                      SelectedValue="{Binding Shell.NetworkSettings.Mode}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}"/>
 
                             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,14,0,6"/>
-                            <!-- divergence: ObjectDataProvider Enum.GetValues → inline enum items -->
                             <view:DrawerComboBox AutomationProperties.Name="Wi-Fi security" Theme="{StaticResource DrawerComboBox}"
-                                      SelectedItem="{Binding Shell.NetworkSettings.SecurityType}"
-                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}">
-                                <ComboBox.ItemTemplate>
-                                    <DataTemplate>
-                                        <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}"/>
-                                    </DataTemplate>
-                                </ComboBox.ItemTemplate>
-                                <networkDataModel:WifiSecurityType>None</networkDataModel:WifiSecurityType>
-                                <networkDataModel:WifiSecurityType>WpaPskPhrase</networkDataModel:WifiSecurityType>
-                            </view:DrawerComboBox>
+                                      ItemsSource="{x:Static vm:SettingChoice.WifiSecurityTypes}" SelectedValueBinding="{Binding Value, DataType=vm:SettingChoice}"
+                                      SelectedValue="{Binding Shell.NetworkSettings.SecurityType}"
+                                      IsEnabled="{Binding !Shell.NetworkSettings.IsApplying}"/>
 
                             <!-- The boxes go through NetworkSettingsEditor, which checks them as they are
                                  typed: APPLY stays disabled, and the line below the box says why, while the

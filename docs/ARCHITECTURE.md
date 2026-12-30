@@ -246,7 +246,7 @@ missing part is there:
 | The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |
 | The spectrum and the histogram of a recording | `RecordedLabViewModel`, `RecordedSpectrum`, `IRecording`, `RecordedLabPanel`, `RecordedLabPhoneView` |
 | A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
-| The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| The graph of a recorded session | `RecordedTraces` (names, colours, dashes and units, for both), `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
 | The sample rate and the limits of the board | `StreamRate`; `DaqifiSettings` keeps the last rate of each board |

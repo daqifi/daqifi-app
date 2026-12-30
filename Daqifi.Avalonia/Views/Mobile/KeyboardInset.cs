@@ -32,4 +32,22 @@ internal static class KeyboardInset
         if (keyboard.Height <= 0) { return 0; }
         return Math.Max(0, contentBottom - keyboard.Top);
     }
+
+    /// <summary>
+    /// How far a popup must move up so that the user sees the text box in it that has the focus. The whole popup comes above
+    /// the keyboard when there is room for it. When there is not, as on a phone on its side, the text box goes first.
+    /// </summary>
+    /// <param name="popup">The popup, in the coordinates of the top level, before this move.</param>
+    /// <param name="boxBottom">The bottom edge of the text box, in the same coordinates, before this move.</param>
+    /// <param name="keyboardTop">The top edge of the keyboard.</param>
+    /// <param name="safeTop">The bottom edge of the status bar.</param>
+    internal static double PopupLift(Rect popup, double boxBottom, double keyboardTop, double safeTop)
+    {
+        var toTop = Math.Max(0, popup.Top - safeTop);
+        var whole = Math.Min(popup.Bottom - keyboardTop, toTop);
+        return Math.Max(0, Math.Max(whole, boxBottom + BoxGap - keyboardTop));
+    }
+
+    /// <summary>The space between the text box and the keyboard.</summary>
+    private const double BoxGap = 8;
 }

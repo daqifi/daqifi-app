@@ -1380,9 +1380,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         var editWritten = _friendlyNameEditCount;
         try
         {
-            // SetFriendlyName sends SCPI commands synchronously (serial/TCP write); run it off
-            // the UI thread so a slow or stalled device write cannot freeze the UI.
-            await Task.Run(() => device.SetFriendlyName(name));
+            // Off the UI thread, so a slow or stalled device write cannot freeze the UI.
+            await Task.Run(() => device.SetFriendlyNameAsync(name));
 
             // The awaited write can be slow, and the user may have switched the drawer to a different
             // device while it ran. The write to THIS device still succeeded, but the drawer state
@@ -1407,7 +1406,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             _appLogger.Warning(ex, $"Rejected friendly name '{name}' for device {device.DeviceDisplayName}");
             FriendlyNameError = FriendlyNameRule.RuleText;
         }
+        catch (Exception ex)
+        {
+            _appLogger.Warning(ex, $"Device {device.DeviceDisplayName} did not take the name '{name}'");
+            // The drawer can show another device, or a newer edit, as after a save that worked.
+            if (device == SelectedDevice && editWritten == _friendlyNameEditCount)
+            {
+                FriendlyNameError = FriendlyNameNotSaved;
+            }
+        }
     }
+
+    /// <summary>What the drawer shows when the device refused the name or did not answer.</summary>
+    internal const string FriendlyNameNotSaved = "The device did not save the name. Try again.";
 
     /// <summary>Counts user edits of the NAME box, so a finished write can tell whether the box
     /// still holds the name it wrote.</summary>
@@ -1786,11 +1797,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             return;
         }
 
-        // Before the release below: a reconnect of this board gets the selection back (#878).
-        ConnectionManager.Instance.RememberChannelSet(deviceToReboot);
-        // Every channel the logger holds for the board, a parked one too (#899).
-        ConnectionManager.Instance.ReleaseChannels(deviceToReboot);
-        ConnectionManager.Instance.Reboot(deviceToReboot);
+        if (!await ConnectionManager.Instance.RebootAsync(deviceToReboot))
+        {
+            await ShowMessage("Reboot", AbstractStreamingDevice.RebootRefused, MessageBoxButton.OK);
+            return;
+        }
 
         if (deviceToReboot.Equals(SelectedDevice))
         {

@@ -125,6 +125,34 @@ public class ConnectionDialogScanningOverlayListTests
         Assert.True(viewModel.Value.IsWiFiDiscoveryScanning);
         Assert.Contains(nameof(ConnectionDialogViewModel.IsWiFiDiscoveryScanning), raised);
     }
+
+    /// <summary>Core gives the serial number "0" for a board that sent none. Each such board has its own row.</summary>
+    [Theory]
+    [InlineData("AA:BB:CC:00:00:07", "AA:BB:CC:00:00:08")]
+    [InlineData("00:00:00:00:00:00", "00:00:00:00:00:00")]
+    [InlineData(null, null)]
+    public void Two_wifi_boards_that_send_no_serial_number_are_both_listed(string? firstMac, string? secondMac)
+    {
+        using var viewModel = CreateViewModel();
+        viewModel.Value.StartWiFiDiscovery();
+        var scan = viewModel.Value.WiFiFinder;
+
+        RaiseWifiDiscovery(viewModel.Value, scan, NoSerial(firstMac, "192.0.2.10"));
+        RaiseWifiDiscovery(viewModel.Value, scan, NoSerial(secondMac, "192.0.2.11"));
+        Assert.Equal(["192.0.2.10", "192.0.2.11"], viewModel.Value.AvailableWiFiDevices.Select(d => d.IpAddress));
+
+        InvokePrivate(viewModel.Value, "HandleCoreWifiDeviceLost", scan, new DeviceLostEventArgs(NoSerial(firstMac, "192.0.2.10")));
+        Assert.Equal("192.0.2.11", Assert.Single(viewModel.Value.AvailableWiFiDevices).IpAddress);
+    }
+
+    private static DeviceInfo NoSerial(string? mac, string address) => new()
+    {
+        Name = "Nq1",
+        SerialNumber = "0",
+        MacAddress = mac,
+        IpAddress = IPAddress.Parse(address),
+        Port = 9760,
+    };
     #endregion
 
     #region Serial (notification only)
@@ -223,7 +251,10 @@ public class ConnectionDialogScanningOverlayListTests
     }
 
     private static void RaiseWifiDiscovery(ConnectionDialogViewModel viewModel, object? scan, string mac) =>
-        viewModel.HandleCoreWifiDeviceDiscovered(scan, new DeviceDiscoveredEventArgs(WifiInfo(mac)));
+        RaiseWifiDiscovery(viewModel, scan, WifiInfo(mac));
+
+    private static void RaiseWifiDiscovery(ConnectionDialogViewModel viewModel, object? scan, DeviceInfo board) =>
+        viewModel.HandleCoreWifiDeviceDiscovered(scan, new DeviceDiscoveredEventArgs(board));
 
     private static void RaiseWifiLoss(ConnectionDialogViewModel viewModel, object? scan, string mac) =>
         InvokePrivate(viewModel, "HandleCoreWifiDeviceLost", scan, new DeviceLostEventArgs(WifiInfo(mac)));

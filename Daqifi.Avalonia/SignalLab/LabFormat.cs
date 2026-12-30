@@ -7,6 +7,15 @@ public static class LabFormat
 {
     private static readonly (double Factor, string Prefix)[] Prefixes = [(1, ""), (1e-3, "m"), (1e-6, "µ"), (1e-9, "n")];
 
+    /// <summary>
+    /// The number that the user typed. Also with a point where the language of the system has a comma: the number
+    /// keyboard of a phone can have the point only.
+    /// </summary>
+    public static bool TryRead(string? text, out double value) =>
+        (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value)
+         || double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
+        && double.IsFinite(value);
+
     /// <summary>A frequency, with the digits that a bin of <paramref name="binWidthHz"/> can tell apart.</summary>
     public static string Frequency(double hz, double binWidthHz)
     {
