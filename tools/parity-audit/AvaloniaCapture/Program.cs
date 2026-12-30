@@ -542,7 +542,7 @@ internal static partial class AvaloniaCapture
             // The longest connect error: a board that accepted and did not answer (#1262).
             "Could not connect to 192.168.123.234:9760. The device accepted the connection but did " +
             "not answer. Switch the device off and then on, wait 30 s, and connect again.",
-            "Could not connect to 192.168.123.234:9760. Close other apps that use it, wait 30 s, " +
+            "Could not connect to 192.168.123.234:9760. Close other apps that use it, wait 1 minute, " +
             "and connect again. If nobody uses it or records with it, connect over USB or switch it off and on.",
             "Could not connect to 192.168.123.234:9760. The board did not answer. Wait 30 s and connect " +
             "again. If nobody uses it or records with it, connect over USB or switch it off and on.",

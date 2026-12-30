@@ -411,7 +411,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         // A taken slot and a mute board (PR #1263 board check) both do this: both steps, in order.
         Assert.Equal(
             "Could not connect to 'Busy board'. The device accepts one connection at a time. Close other " +
-            "apps that use it, wait 30 s, and connect again. If nobody uses it or records with it, connect " +
+            "apps that use it, wait 1 minute, and connect again. If nobody uses it or records with it, connect " +
             "over USB or switch it off and on.",
             viewModel.Value.WiFiConnectError);
     }
@@ -480,7 +480,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
                           "Switch the device off and then on, wait 30 s, and connect again.")]
     // The real mute board on fw 3.9.1 can also accept and close at once (PR #1263 board check).
     [InlineData("closes", "The device accepts one connection at a time. Close other apps that " +
-                          "use it, wait 30 s, and connect again. If nobody uses it or records with it, " +
+                          "use it, wait 1 minute, and connect again. If nobody uses it or records with it, " +
                           "connect over USB or switch it off and on.")]
     // It replied over this network, so the network is not the thing to look at.
     [InlineData("answers", "The device answered but did not send a status that the app can read. " +
