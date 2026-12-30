@@ -23,13 +23,19 @@ public static class EnterKey
     public static readonly AttachedProperty<string?> UsedProperty =
         AvaloniaProperty.RegisterAttached<TextBox, string?>("Used", typeof(EnterKey));
 
+    /// <summary>The user is writing in the box, and its text is not used yet. What was computed with the old number is out of date.</summary>
+    public static readonly AttachedProperty<bool> IsEditedProperty =
+        AvaloniaProperty.RegisterAttached<TextBox, bool>("IsEdited", typeof(EnterKey));
+
     static EnterKey() => AppliesProperty.Changed.AddClassHandler<TextBox>((box, change) =>
     {
         box.KeyDown -= OnKeyDown;
         box.LostFocus -= OnLostFocus;
+        box.PropertyChanged -= OnPropertyChanged;
         if (!change.GetNewValue<bool>()) { return; }
         box.KeyDown += OnKeyDown;
         box.LostFocus += OnLostFocus;
+        box.PropertyChanged += OnPropertyChanged;
     });
 
     public static bool GetApplies(TextBox box) => box.GetValue(AppliesProperty);
@@ -40,6 +46,17 @@ public static class EnterKey
 
     public static void SetUsed(TextBox box, string? value) => box.SetValue(UsedProperty, value);
 
+    public static bool GetIsEdited(TextBox box) => box.GetValue(IsEditedProperty);
+
+    public static void SetIsEdited(TextBox box, bool value) => box.SetValue(IsEditedProperty, value);
+
+    /// <summary>At each letter. The event for a changed text comes later, so an old result would stay for a moment.</summary>
+    private static void OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property != TextBox.TextProperty || sender is not TextBox box) { return; }
+        SetIsEdited(box, box.IsKeyboardFocusWithin && (box.Text ?? string.Empty) != (GetUsed(box) ?? string.Empty));
+    }
+
     private static void OnLostFocus(object? sender, RoutedEventArgs e)
     {
         if (sender is TextBox box) { Apply(box); }
@@ -48,9 +65,12 @@ public static class EnterKey
     private static void Apply(TextBox box)
     {
         BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
-        if (string.IsNullOrWhiteSpace(box.Text)) { return; }
-        var isNumber = LabFormat.TryRead(box.Text, out _);
-        if (!isNumber) { box.SetCurrentValue(TextBox.TextProperty, GetUsed(box)); }
+        if (!string.IsNullOrWhiteSpace(box.Text) && !LabFormat.TryRead(box.Text, out _))
+        {
+            box.SetCurrentValue(TextBox.TextProperty, GetUsed(box));
+        }
+
+        SetIsEdited(box, false);
     }
 
     private static void OnKeyDown(object? sender, KeyEventArgs e)

@@ -109,6 +109,8 @@
                               AutomationProperties.AutomationId="SerialInTestReport" ToolTip.Tip="Leave this off for a report that you send to others"/>
                     <TextBlock Classes="note" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                Foreground="{DynamicResource StatusAmber}" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Classes="note" Text="{Binding Saved}" IsVisible="{Binding Saved, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               AutomationProperties.AutomationId="TestReportSaved" AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Spacing="4" IsVisible="{Binding HasTest}">
                         <TextBlock Text="NAME" Classes="readoutLabel"/>
                         <TextBox Text="{Binding Name, UpdateSourceTrigger=LostFocus}" MaxLength="80"
@@ -139,8 +141,10 @@
                                         <TextBlock Text="{Binding Board}" Classes="note" IsVisible="{Binding !!Board.Length}"/>
                                     </StackPanel>
                                     <TextBox Grid.Column="1" Classes="number" Text="{Binding LowText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding LowText, Mode=OneWay}"
+                                             labviews:EnterKey.IsEdited="{Binding IsLowEdited, Mode=OneWayToSource}"
                                              PlaceholderText="lowest" AutomationProperties.Name="{Binding LowName}"/>
                                     <TextBox Grid.Column="2" Classes="number" Text="{Binding HighText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding HighText, Mode=OneWay}"
+                                             labviews:EnterKey.IsEdited="{Binding IsHighEdited, Mode=OneWayToSource}"
                                              PlaceholderText="highest" AutomationProperties.Name="{Binding HighName}"/>
                                     <StackPanel Classes="measured" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
                                         <TextBlock Text="{Binding VerdictText}" FontSize="{DynamicResource FontSizeSmall}"

@@ -21,9 +21,10 @@ internal static class LabExport
 {
     /// <param name="title">The title of the window that asks for the place.</param>
     /// <param name="make">Makes the file. It runs on another thread, after the user chose the place.</param>
+    /// <param name="saved">Gets the path of the file that is written. Not after a share, because that has its own window.</param>
     /// <returns>What to tell the user, or null when the file is written or the user went back.</returns>
-    public static Task<string?> RunAsync(string title, string fileName, LabFileKind kind, Func<byte[]> make) =>
-        FileSharer.Current is { } sharer ? ShareAsync(fileName, kind, make, sharer) : SaveAsync(title, fileName, kind, make);
+    public static Task<string?> RunAsync(string title, string fileName, LabFileKind kind, Func<byte[]> make, Action<string>? saved = null) =>
+        FileSharer.Current is { } sharer ? ShareAsync(fileName, kind, make, sharer) : SaveAsync(title, fileName, kind, make, saved);
 
     /// <summary>One folder for each share, because the app that gets the file can read it later.</summary>
     public static async Task<string?> ShareAsync(string fileName, LabFileKind kind, Func<byte[]> make, IFileSharer sharer)
@@ -41,7 +42,7 @@ internal static class LabExport
         return null;
     }
 
-    private static async Task<string?> SaveAsync(string title, string fileName, LabFileKind kind, Func<byte[]> make)
+    private static async Task<string?> SaveAsync(string title, string fileName, LabFileKind kind, Func<byte[]> make, Action<string>? saved)
     {
         if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }) { return null; }
         var file = await main.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
@@ -52,10 +53,12 @@ internal static class LabExport
             FileTypeChoices = [new FilePickerFileType(kind.Name) { Patterns = ["*." + kind.Extension] }.IgnoringCase()],
         });
         if (file?.TryGetLocalPath() is not { } path) { return null; }
-        return await Task.Run(() =>
+        var problem = await Task.Run(() =>
         {
             var bytes = make();
             return GraphImageSaver.SaveTo(path, stream => stream.Write(bytes));
         });
+        if (problem is null) { saved?.Invoke(path); }
+        return problem;
     }
 }

@@ -9,8 +9,9 @@ namespace Daqifi.SignalLab;
 /// <summary>Writes the report of a test to a PDF file.</summary>
 internal static class TestReportExport
 {
+    /// <param name="saved">Gets the path of the report when it is written.</param>
     /// <returns>What to tell the user, or null when the file is written or the user went back.</returns>
-    public static async Task<string?> RunAsync(string test, IRecording recording, RecordedTest result, long origin, bool withSerial)
+    public static async Task<string?> RunAsync(string test, IRecording recording, RecordedTest result, long origin, bool withSerial, Action<string> saved)
     {
         try
         {
@@ -18,7 +19,7 @@ internal static class TestReportExport
             {
                 using var fonts = OpenFonts();
                 return TestReport.Create(recording, result, origin, DateTime.Now, fonts, RegionInfo.CurrentRegion.IsMetric, withSerial);
-            });
+            }, saved);
         }
         catch (OperationCanceledException)
         {

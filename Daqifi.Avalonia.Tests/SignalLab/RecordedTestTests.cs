@@ -205,6 +205,33 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal(TestVerdict.Pass, lab.Test.Verdict);
     }
 
+    /// <summary>"1" was in the box for the highest value, and beside it was still PASS for the limit from before.</summary>
+    [Fact]
+    public async Task WhileALimitIsWritten_ThereIsNoResultAndNoReport()
+    {
+        var lab = NewLab();
+        Open(lab, new ArrayRecording([3, 3, 3]) { Id = Guid.NewGuid() });
+        lab.Test.AddLimitCommand.Execute(null);
+        lab.Test.Rows[0].HighText = "5";
+        await lab.Work;
+        var row = lab.Test.Rows[0];
+        Assert.True(lab.Test.IsPass && row.IsPass && lab.Test.ExportCommand.CanExecute(null));
+
+        row.IsHighEdited = true;
+        Assert.Equal((null, null, "NOT CHECKED", string.Empty), (lab.Test.Verdict, row.Verdict, lab.Test.VerdictText, row.VerdictText));
+        Assert.False(lab.Test.IsPass || row.IsPass || lab.Test.ExportCommand.CanExecute(null));
+
+        // The user goes back to the old number.
+        row.IsHighEdited = false;
+        Assert.True(lab.Test.IsPass && row.IsPass && lab.Test.ExportCommand.CanExecute(null));
+
+        row.IsHighEdited = true;
+        row.HighText = "1";
+        await lab.Work;
+        row.IsHighEdited = false;
+        Assert.True(lab.Test.IsFail && row.IsFail);
+    }
+
     [Fact]
     public async Task NextRecording_GetsTheSameTest_AndNoOldVerdict()
     {
@@ -278,9 +305,10 @@ public sealed class RecordedTestTests : IDisposable
     {
         var asked = new List<bool>();
         string? problem = null;
-        var tests = new TestViewModel(new LimitSetStore(Path.Combine(_folder, "tests.json")), (_, _, _, _, withSerial) =>
+        var tests = new TestViewModel(new LimitSetStore(Path.Combine(_folder, "tests.json")), (_, _, _, _, withSerial, saved) =>
         {
             asked.Add(withSerial);
+            if (problem is null) { saved(Path.Combine(_folder, "Reports", "Pump.pdf")); }
             return Task.FromResult(problem);
         });
         var recording = new ArrayRecording([1, 2, 3]);
@@ -290,10 +318,12 @@ public sealed class RecordedTestTests : IDisposable
         problem = "The report could not be written. Try again.";
         await tests.ExportCommand.ExecuteAsync(null);
         Assert.Equal([false, true], asked);
+        Assert.Equal((problem, string.Empty), (tests.Problem, tests.Saved));
         problem = null;
         await tests.ExportCommand.ExecuteAsync(null);
         await tests.ExportCommand.ExecuteAsync(null);
         Assert.Equal([false, true, true, false], asked);
+        Assert.Equal((string.Empty, "Saved in Reports: Pump.pdf"), (tests.Problem, tests.Saved));
     }
 
     private static ReportFonts Fonts()

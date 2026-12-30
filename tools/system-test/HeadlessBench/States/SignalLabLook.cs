@@ -944,7 +944,35 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", $"recorded-test-{id}",
             isDone && lab.Test is { VerdictText: "FAIL", Name: "Pump acceptance" } && lab.Test.Rows[0].IsFail && lab.Test.Rows[1].IsPass && double.IsFinite(lab.MarkerAt),
             $"{lab.Test.Summary} {lab.Test.Rows[0].Detail} {samples:N0} samples of each channel in {elapsed} ms", shot, 0);
+        CheckHalfWrittenLimit(main, lab, id);
         lab.SelectedSignal = lab.Signals[0];
+    }
+
+    /// <summary>Beside a limit that the user is still writing there was the PASS of the old one, until the focus left the box.</summary>
+    private static void CheckHalfWrittenLimit(Window main, RecordedLabViewModel lab, int id)
+    {
+        var box = main.GetVisualDescendants().OfType<TextBox>().First(t => t.IsEffectivelyVisible && AutomationProperties.GetName(t) == "Highest value of AI2");
+        var save = main.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "SaveTestReport");
+        var row = lab.Test.Rows[1];
+        box.Focus();
+        box.SelectAll();
+        Pump();
+        main.KeyTextInput("3.3");
+        Pump();
+        var (written, verdict, ofRow, canSave) = (box.Text, lab.Test.VerdictText, row.VerdictText, save.IsEffectivelyEnabled);
+        var shot = Capture(main, $"lab-18-recorded-test-typing-{id}");
+        main.KeyPress(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        main.KeyRelease(Key.Tab, RawInputModifiers.None, PhysicalKey.Tab, null);
+        PumpUntil(() => lab.Test.HasVerdict && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        var after = row.VerdictText;
+        TypeAndEnter(main, "Highest value of AI2", "4");
+        PumpUntil(() => lab.Test.HasVerdict && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        // The same number in other digits. The limit does not change, but the writing ends.
+        TypeAndEnter(main, "Highest value of AI2", "4.0");
+        Step(1, "LAB-LOOK", $"recorded-test-typing-{id}",
+            (written, verdict, ofRow, canSave) == ("3.3", "NOT CHECKED", string.Empty, false) && after == "FAIL" && row.IsPass && lab.Test.IsFail,
+            $"with \"{written}\" in the box: {verdict}, the row says \"{ofRow}\", save is {(canSave ? "on" : "off")}; after Tab the row says {after}, and with the old limit {row.VerdictText}",
+            shot, 0);
     }
 
     /// <summary>What a person does: a tap on the box, the number in place of the old one, and Enter. The focus stays in the box.</summary>

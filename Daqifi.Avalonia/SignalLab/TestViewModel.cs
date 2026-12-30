@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.ComponentModel;
 using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
@@ -45,18 +46,35 @@ public sealed partial class TestLimitViewModel(ChannelLimit limit, string board,
 
     public string HighText { get => TextOf(Limit.High); set => Change(Limit with { High = LimitsViewModel.Read(value, Limit.High) }); }
 
-    /// <summary>Null while nothing is known.</summary>
+    /// <summary>The user is writing a new number, so the result is that of the old one.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(VerdictText), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete))]
-    private TestVerdict? _verdict;
+    [NotifyPropertyChangedFor(nameof(Verdict), nameof(VerdictText), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete), nameof(Detail))]
+    private bool _isLowEdited;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Verdict), nameof(VerdictText), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete), nameof(Detail))]
+    private bool _isHighEdited;
+
+    /// <summary>What the recording says of the limit that is used.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Verdict), nameof(VerdictText), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete))]
+    private TestVerdict? _found;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Detail))]
+    private string _foundDetail = string.Empty;
+
+    public bool IsEdited => IsLowEdited || IsHighEdited;
+
+    /// <summary>Null while nothing is known.</summary>
+    public TestVerdict? Verdict => IsEdited ? null : Found;
 
     /// <summary>The lowest and the highest value that the recording has.</summary>
     [ObservableProperty]
     private string _measured = string.Empty;
 
     /// <summary>When it was past the limit, or why it could not be checked.</summary>
-    [ObservableProperty]
-    private string _detail = string.Empty;
+    public string Detail => IsEdited ? string.Empty : FoundDetail;
 
     public string VerdictText => TestText.Of(Verdict);
 
@@ -80,9 +98,9 @@ public sealed partial class TestLimitViewModel(ChannelLimit limit, string board,
         _first = result?.First;
         _measuredSerial = result?.Signal?.DeviceSerial;
         OnPropertyChanged(nameof(Board));
-        Verdict = result?.Verdict;
+        Found = result?.Verdict;
         Measured = result is null ? string.Empty : TestText.Measured(result);
-        Detail = result is null ? string.Empty : TestText.Detail(result, origin);
+        FoundDetail = result is null ? string.Empty : TestText.Detail(result, origin);
     }
 
     private void Change(ChannelLimit limit)
@@ -155,7 +173,7 @@ internal static class TestText
 public sealed partial class TestViewModel : ObservableObject
 {
     private readonly LimitSetStore _store;
-    private readonly Func<string, IRecording, RecordedTest, long, bool, Task<string?>> _export;
+    private readonly Func<string, IRecording, RecordedTest, long, bool, Action<string>, Task<string?>> _export;
     private bool _isLoaded;
     private bool _isFilling;
     private LabSignal? _signal;
@@ -163,7 +181,7 @@ public sealed partial class TestViewModel : ObservableObject
     private (IRecording Recording, RecordedTest Result, long Origin)? _shown;
 
     /// <param name="export">Writes the report, for tests.</param>
-    public TestViewModel(LimitSetStore store, Func<string, IRecording, RecordedTest, long, bool, Task<string?>>? export = null)
+    public TestViewModel(LimitSetStore store, Func<string, IRecording, RecordedTest, long, bool, Action<string>, Task<string?>>? export = null)
     {
         _store = store;
         _export = export ?? TestReportExport.RunAsync;
@@ -185,15 +203,31 @@ public sealed partial class TestViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(AskToDeleteCommand), nameof(AddLimitCommand))]
     private LimitSet? _selected;
 
-    /// <summary>Null while nothing is known: a verdict of the limits from before must not stay.</summary>
+    /// <summary>What the recording says of the limits that are used.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(VerdictText), nameof(HasVerdict), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete), nameof(Hint))]
+    [NotifyPropertyChangedFor(nameof(Verdict), nameof(VerdictText), nameof(HasVerdict), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete), nameof(Hint))]
     [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
-    private TestVerdict? _verdict;
+    private TestVerdict? _found;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Summary))]
+    private string _foundSummary = string.Empty;
+
+    /// <summary>The user is writing a new limit. The result of the old one must not be on the screen or in a report then.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Verdict), nameof(VerdictText), nameof(IsPass), nameof(IsFail), nameof(IsIncomplete), nameof(Summary))]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
+    private bool _isEditing;
+
+    /// <summary>Null while nothing is known: a verdict of the limits from before must not stay.</summary>
+    public TestVerdict? Verdict => IsEditing ? null : Found;
 
     /// <summary>How many channels passed, and what is not right with the recording.</summary>
+    public string Summary => IsEditing && HasVerdict ? "Press Enter to check the new limit." : FoundSummary;
+
+    /// <summary>Where the last report is, or an empty text.</summary>
     [ObservableProperty]
-    private string _summary = string.Empty;
+    private string _saved = string.Empty;
 
     /// <summary>What went wrong, or an empty text.</summary>
     [ObservableProperty]
@@ -212,9 +246,12 @@ public sealed partial class TestViewModel : ObservableObject
 
     public bool HasTest => Selected is not null;
 
-    public bool HasVerdict => Verdict is not null;
+    /// <summary>Stays true while the user writes a limit, so that the box does not move under the finger.</summary>
+    public bool HasVerdict => Found is not null;
 
-    public string VerdictText => TestText.Of(Verdict);
+    public string VerdictText => IsEditing && HasVerdict ? "NOT CHECKED" : TestText.Of(Verdict);
+
+    private bool CanExport => Verdict is not null;
 
     public bool IsPass => Verdict == TestVerdict.Pass;
 
@@ -273,15 +310,18 @@ public sealed partial class TestViewModel : ObservableObject
         Selected = Tests.Count == 0 ? null : Tests[Math.Clamp(at, 0, Tests.Count - 1)];
     }
 
-    [RelayCommand(CanExecute = nameof(HasVerdict))]
+    [RelayCommand(CanExecute = nameof(CanExport))]
     private async Task Export()
     {
         if (_shown is not var (recording, result, origin)) { return; }
-        Problem = string.Empty;
-        Problem = await _export(result.Test.Name, recording, result, origin, IsSerialInReport) ?? string.Empty;
+        (Problem, Saved) = (string.Empty, string.Empty);
+        Problem = await _export(result.Test.Name, recording, result, origin, IsSerialInReport, path => Saved = SavedText(path)) ?? string.Empty;
         // After a problem the user tries again and wants the same report.
         if (Problem.Length == 0) { IsSerialInReport = false; }
     }
+
+    private static string SavedText(string path) =>
+        Path.GetFileName(Path.GetDirectoryName(path)) is { Length: > 0 } folder ? $"Saved in {folder}: {Path.GetFileName(path)}" : $"Saved: {path}";
 
     /// <summary>The channel that a new limit is for.</summary>
     internal void Show(LabSignal? signal)
@@ -312,18 +352,18 @@ public sealed partial class TestViewModel : ObservableObject
     {
         _shown = (recording, result, origin);
         for (var i = 0; i < Rows.Count; i++) { Rows[i].Show(result.Channels.ElementAtOrDefault(i), origin); }
-        Verdict = result.Verdict;
+        Found = result.Verdict;
         var passed = result.Channels.Count(c => c.Verdict == TestVerdict.Pass);
         var channels = $"{passed} of {result.Channels.Count} {(result.Channels.Count == 1 ? "channel passes" : "channels pass")}.";
-        Summary = string.Join(' ', new[] { channels, TestText.Recording(result.Facts) }.Where(t => t.Length > 0));
-        Problem = string.Empty;
+        FoundSummary = string.Join(' ', new[] { channels, TestText.Recording(result.Facts) }.Where(t => t.Length > 0));
+        (Problem, Saved) = (string.Empty, string.Empty);
     }
 
     internal void ShowNothing(string problem)
     {
         _shown = null;
-        Verdict = null;
-        (Summary, Problem) = (string.Empty, problem);
+        Found = null;
+        (FoundSummary, Problem, Saved) = (string.Empty, problem, string.Empty);
         foreach (var row in Rows) { row.Show(null, 0); }
     }
 
@@ -336,9 +376,21 @@ public sealed partial class TestViewModel : ObservableObject
     {
         IsAskingToDelete = false;
         Rows.Clear();
-        foreach (var limit in Selected?.Limits ?? []) { Rows.Add(new TestLimitViewModel(limit, Selected!.BoardOf(limit), OnLimitChanged, Remove, first => FailureChosen?.Invoke(first))); }
+        foreach (var limit in Selected?.Limits ?? [])
+        {
+            var row = new TestLimitViewModel(limit, Selected!.BoardOf(limit), OnLimitChanged, Remove, first => FailureChosen?.Invoke(first));
+            row.PropertyChanged += OnRowChanged;
+            Rows.Add(row);
+        }
+
+        IsEditing = false;
         ShowNothing(string.Empty);
         Changed?.Invoke();
+    }
+
+    private void OnRowChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(TestLimitViewModel.IsLowEdited) or nameof(TestLimitViewModel.IsHighEdited)) { IsEditing = Rows.Any(r => r.IsEdited); }
     }
 
     private void OnLimitChanged(TestLimitViewModel row)

@@ -140,7 +140,7 @@ and the numbers are of what you see. With cursors, they are of the part between 
 ![Each time that a recording was past a limit](images/signal-lab/limits.png)
 
 - **TEST** says if the whole recording passes your limits. Choose a channel, press **ADD LIMIT**, and write the lowest value,
-  the highest value, or both. Then press **SAVE REPORT** for a PDF with the result, the limits and a plot of each channel. On
+  the highest value, or both. While you write, the test says **NOT CHECKED**: press Enter to check the new limit. Then press **SAVE REPORT** for a PDF with the result, the limits and a plot of each channel. On
   a phone, that opens the share menu. The report has the serial number of the device only when you check **Serial number in report**, each time.
 
 One sample past a limit is a **FAIL**. **INCOMPLETE** means that something could not be checked, for example a channel that is not in the
