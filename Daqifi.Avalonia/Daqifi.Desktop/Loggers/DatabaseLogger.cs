@@ -543,14 +543,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // review). Both success paths set it inside a Dispatcher.Invoke they already make.
             ClearPlot();
 
-            var tempSeriesList = new List<LineSeries>();
-            var tempLegendItemsList = new List<LoggedSeriesLegendItem>();
-
             // Load per-device sampling frequency from session metadata.
             // Built on this background thread; swapped to shared state on the UI thread.
             var localDeviceFrequency = _sessionDataRepository.LoadSessionDeviceFrequency(session.ID);
-            var recordedChannels = _sessionDataRepository.LoadRecordedChannels(session.ID);
-            var analogUnit = session.AnalogValuesAreRawCounts ? RAW_COUNTS_STATS_UNIT : null;
 
             // ── Phase 1: Fast initial load (<1s) ──────────────────────────
             // Load a small initial batch for immediate display, discover the session's channels (#677),
@@ -594,25 +589,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 return;
             }
 
-            var deviceLabels = DeviceLabels.ForSession(
-                initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
-                _sessionDataRepository.LoadSessionDeviceLabels(session.ID));
-            var analogUnits = new List<string?>();
             // By device, as the legend shows them: the digital lanes have the order of the series.
-            foreach (var chInfo in initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device))
-            {
-                var (series, legendItem) = _plotModelFactory.CreateChannelSeries(
-                    chInfo.ChannelName, chInfo.DeviceSerialNo, chInfo.Type, chInfo.Color, PlotModel, this,
-                    deviceLabels[chInfo.DeviceSerialNo]);
-                legendItem.Unit = chInfo.RecordedUnit(recordedChannels, analogUnit);
-                // Use the same unit decision as the per-channel statistics and CSV header.
-                if (series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY) { analogUnits.Add(legendItem.Unit); }
-                tempSeriesList.Add(series);
-                tempLegendItemsList.Add(legendItem);
-            }
-
-            TraceStyles.Apply(tempLegendItemsList.Select(item =>
-                (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
+            var traces = RecordedTraces.Make(
+                _sessionDataRepository, session,
+                [.. initial.Channels.GroupBy(c => c.DeviceSerialNo).SelectMany(device => device)],
+                PlotModel, overview: this);
+            var tempSeriesList = traces.Series;
 
             // Snapshot channel keys before the swap — after the swap, localPoints
             // becomes UI-owned and must not be accessed from this background thread.
@@ -635,12 +617,12 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 PlotModel.Title = string.Empty;
                 // The load finished, so the header strip has a session to name.
                 CurrentSession = session;
-                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, analogUnits);
+                PlotModelFactory.LabelAnalogAxis(PlotModel, session.AnalogValuesAreRawCounts, traces.AnalogUnits);
                 PlotModel.Subtitle = readWholeSession ? string.Empty : "\nLoading full dataset...";
                 CurrentSessionSampleCount = sampleCount;
                 CurrentSessionChannelCount = tempSeriesList.Count;
 
-                SetupUiCollections(tempSeriesList, tempLegendItemsList);
+                SetupUiCollections(tempSeriesList, traces.Legend);
                 SetupMinimapSeries(initialMinimapData);
                 HasSessionData = tempSeriesList.Count > 0;
                 LoadMarks();
@@ -655,24 +637,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             // session (#1136).
             if (!readWholeSession)
             {
-                // Build Phase 2 data in a fresh local dictionary using the
-                // snapshotted keys (not localPoints, which is now UI-owned)
-                var phase2Points = new Dictionary<(string deviceSerial, string channelName), List<DataPoint>>();
-                foreach (var key in channelKeys)
-                {
-                    phase2Points.Add(key, []);
-                }
-
-                var phase2FirstTime = _sessionDataRepository.LoadSampledData(session.ID, tempSeriesList.Count, phase2Points, out var coverage);
-
-                // LoadSampledData returns null when the session has no usable time
-                // range (every sample shares one timestamp). Phase 1 capped its
-                // load at INITIAL_LOAD_POINTS, so its value spread may be missing
-                // extrema from later rows — rebuild each channel as an exact
-                // min/max vertical segment aggregated in SQL over all rows.
-                var spreadPoints = phase2FirstTime == null
-                    ? SessionDataRepository.LoadSingleTickValueSpread(_loggingContext, session.ID, channelKeys)
-                    : null;
+                // Uses the snapshotted keys, not localPoints, which is now UI-owned.
+                var fullRange = _sessionDataRepository.LoadFullRange(session.ID, channelKeys);
 
                 if (!_sessionDataRepository.IsStillStored(session))
                 {
@@ -680,8 +646,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     return;
                 }
 
-                if (spreadPoints != null)
+                if (fullRange.FirstTime is not { } phase2FirstTime)
                 {
+                    var spreadPoints = fullRange.Points;
                     var spreadMinimapData = PrepareMinimapData(tempSeriesList, spreadPoints, new LoggedPlotGaps());
                     UiThread.Invoke(() =>
                     {
@@ -703,8 +670,10 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                     return;
                 }
 
+                var phase2Points = fullRange.Points;
+
                 // Refresh UI with sampled full-range data — swap on UI thread
-                var fullGaps = LoggedPlotGaps.Find(phase2Points, localDeviceFrequency, coverage);
+                var fullGaps = LoggedPlotGaps.Find(phase2Points, localDeviceFrequency, fullRange.Coverage);
                 var fullMinimapData = PrepareMinimapData(tempSeriesList, phase2Points, fullGaps);
                 UiThread.Invoke(() =>
                 {
@@ -733,7 +702,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
                     // Also when the seeks read every row: they keep only the first of the readings of a
                     // channel that have one timestamp, and an SD log can have such readings.
-                    ReadEverySample(session, phase2FirstTime!.Value, tempSeriesList);
+                    ReadEverySample(session, phase2FirstTime, tempSeriesList);
                 });
             }
         }
