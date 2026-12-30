@@ -23,9 +23,11 @@ public interface IDevice : INotifyPropertyChanged
     bool Disconnect();
 
     /// <summary>
-    /// Reboots the streamingDevice
+    /// Restarts the device and waits for its answer. The connection is over when this ends without an
+    /// exception. The caller then disconnects and releases the device.
     /// </summary>
-    void Reboot();
+    /// <exception cref="Exception">The device did not restart, and it is still connected.</exception>
+    Task RebootAsync();
 
     /// <summary>
     /// Raised when the device's connection drops unexpectedly (not via an explicit

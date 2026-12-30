@@ -93,6 +93,31 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         }
     }
 
+    /// <summary>When true, the board refuses a reboot, with <c>-200</c> in its error queue.</summary>
+    public bool RefusesReboot { get; set; }
+
+    private bool _restarting;
+    private bool _refusedReboot;
+
+    /// <summary>A board that restarts says so, and then answers nothing on this connection.</summary>
+    private byte[]? ReplyUnlessItRestarts(string command)
+    {
+        if (_restarting) { return null; }
+        if (command == ScpiMessageProducer.RebootDevice.Data.Trim())
+        {
+            (_restarting, _refusedReboot) = (!RefusesReboot, RefusesReboot);
+            return RefusesReboot ? null : "System reset initiated\r\n"u8.ToArray();
+        }
+
+        if (_refusedReboot && command == ScpiMessageProducer.GetSystemError.Data.Trim())
+        {
+            _refusedReboot = false;
+            return "-200,\"Execution error\"\r\n"u8.ToArray();
+        }
+
+        return reply(command);
+    }
+
     /// <summary>
     /// When true, each write fails as it does once the USB cable is out. The link still reads as
     /// connected, because a transport sees an unplug later than the write does.
@@ -218,7 +243,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
                 var command = _line.ToString().Trim();
                 _line.Clear();
                 _commands.Add(command);
-                foreach (var answer in reply(command) ?? [])
+                foreach (var answer in ReplyUnlessItRestarts(command) ?? [])
                 {
                     _answers.Enqueue(answer);
                 }
@@ -265,6 +290,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             lock (_gate)
             {
                 _connection++;
+                _restarting = false;
                 Monitor.PulseAll(_gate);
             }
         }

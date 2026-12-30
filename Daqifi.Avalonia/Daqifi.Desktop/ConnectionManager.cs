@@ -750,7 +750,7 @@ public partial class ConnectionManager : ObservableObject
     /// So it must run before the channels are released: the drawer's DISCONNECT and REBOOT call it
     /// first, and so do the drop teardown and the cleanup after a firmware update whose device did
     /// not come back. <see cref="Disconnect(IStreamingDevice)"/> and
-    /// <see cref="Reboot"/> call it too, for every other caller; after an earlier call that does
+    /// <see cref="RebootAsync"/> call it too, for every other caller; after an earlier call that does
     /// nothing, so a set with its channels already released does not replace the real one.
     /// </para>
     /// <para>
@@ -1086,28 +1086,39 @@ public partial class ConnectionManager : ObservableObject
         });
     }
 
-    public void Reboot(IStreamingDevice device)
+    /// <summary>
+    /// Restarts <paramref name="device"/> and lets go of it: its channels leave the logger, and it
+    /// leaves the list.
+    /// </summary>
+    /// <returns>False when the device did not restart. It then stays connected, with its channels.</returns>
+    public async Task<bool> RebootAsync(IStreamingDevice device)
     {
         // Issue #538: a reboot command in the middle of a firmware write. See Disconnect.
         if (RefuseDuringFirmwareUpdate(device, "reboot"))
         {
-            return;
+            return false;
         }
 
+        var wasListed = ConnectedDevices.Contains(device);
         try
         {
-            // The board comes back as a new connect, so its set is kept as for a disconnect. For a
-            // caller that did not record it before it released the channels.
-            RememberChannelSet(device);
-            UnsubscribeDeviceEvents(device);
-            device.Reboot();
-            ConnectedDevices.Remove(device);
-            OnPropertyChanged("ConnectedDevices");
+            await device.RebootAsync();
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Error(ex, "Failed in Reboot");
+            AppLogger.Instance.Warning(ex, $"Device {device.Name} did not reboot.");
+            return false;
         }
+
+        // The user disconnected during the reboot. The board can be connected again already.
+        if (wasListed && !ConnectedDevices.Contains(device)) { return true; }
+
+        // The board comes back as a new connect, so its set is kept as for a disconnect.
+        RememberChannelSet(device);
+        // Every channel the logger holds for the board, a parked one too (#899).
+        ReleaseChannels(device);
+        Disconnect(device);
+        return true;
     }
 
     /// <summary>
@@ -1167,7 +1178,7 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Detaches everything <see cref="SubscribeDeviceEvents"/> attached. Called from both teardown
-    /// paths (<see cref="Disconnect(IStreamingDevice)"/> and <see cref="Reboot"/>) before the
+    /// paths (<see cref="Disconnect(IStreamingDevice)"/> and <see cref="RebootAsync"/>) before the
     /// device's own teardown runs, while the underlying Core device is still alive to detach from.
     /// </summary>
     internal void UnsubscribeDeviceEvents(IStreamingDevice device)

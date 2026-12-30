@@ -146,6 +146,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
     private static readonly byte[] PowerQuery = Command("SYSTem:POWer:STATe?");
     private static readonly byte[] LogQuery = Command(ScpiMessageProducer.GetSystemLog.Data);
+    private static readonly byte[] Reboot = Command(ScpiMessageProducer.RebootDevice.Data);
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
     private static readonly byte[] LanApply = Command(ScpiMessageProducer.ApplyNetworkLan.Data);
     private static readonly byte[] BridgeExit = Command(ScpiMessageProducer.SetUsbTransparencyMode(false).Data);
@@ -160,6 +161,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private bool _bridgeRequested;
     private bool _inBridge;
     private bool _hasError;
+    private bool _restarting;
 
     private static byte[] Command(string data) => Encoding.ASCII.GetBytes(data.Trim());
 
@@ -278,6 +280,15 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
             if (written.IndexOf("SYSTem:StartStreamData"u8) >= 0 && RefusedStarts-- > 0)
             {
                 _hasError = true;
+            }
+
+            if (_restarting) { return; }
+            if (written.IndexOf(Reboot) >= 0)
+            {
+                // A board that restarts says so, and then answers nothing.
+                _restarting = true;
+                Answer("System reset initiated\r\n"u8);
+                return;
             }
 
             if (entersWifiBridge)

@@ -345,7 +345,11 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var sent = await WhileNumberedSamplesComeInAsync(
             device, link, await PressAsync(device, update, yes: true), streamGoesOn: false, pause);
 
-        Assert.Equal(duringTheQuestionToTheBoard ? [StreamStateQuestion] : [], sent.Where(command => command.EndsWith('?')));
+        // Core reads the error queue for the reboot itself. That asks nobody who uses the board.
+        var errorQuestion = ScpiMessageProducer.GetSystemError.Data.Trim();
+        Assert.Equal(
+            duringTheQuestionToTheBoard ? [StreamStateQuestion] : [],
+            sent.Where(command => command.EndsWith('?') && (update || command != errorQuestion)));
         if (!update) { Assert.InRange(sent.IndexOf(StopStream), 0, sent.IndexOf(Reboot) - 1); }
     }
 
@@ -467,6 +471,114 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         Assert.DoesNotContain(Reboot, _transport.Commands);
     }
 
+    /// <summary>
+    /// The board refuses the reboot. The app removed the device from the list anyway, and said nothing.
+    /// </summary>
+    [Fact]
+    public async Task A_refused_reboot_on_the_computer_keeps_the_device_and_says_so()
+    {
+        _streams = 0;
+        _transport.RefusesReboot = true;
+        var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
+
+        var (left, messages, sent) = await RebootOnTheComputerAsync(device);
+
+        Assert.False(left);
+        Assert.Equal([AbstractStreamingDevice.RebootRefused], messages);
+        Assert.Contains(Reboot, sent);
+        Assert.True(device.IsConnected);
+
+        // The next one works.
+        _transport.RefusesReboot = false;
+        (left, messages, _) = await RebootOnTheComputerAsync(device);
+        Assert.True(left);
+        Assert.Empty(messages);
+        Assert.False(device.IsConnected);
+    }
+
+    [Fact]
+    public async Task A_refused_reboot_on_the_phone_keeps_the_device_and_says_so()
+    {
+        _streams = 0;
+        _transport.RefusesReboot = true;
+        var device = new ShellTestDevice("DAQiFi-TEST");
+        device.AttachCore(_core);
+        device.SyncFromCore(_core);
+        using var shell = new MobileShellViewModel { ChannelSets = new(), PostToUiThread = action => action() };
+        device.AdoptInto(shell);
+        shell.OpenDeviceSheetCommand.Execute(null);
+        var sheet = shell.DeviceSheet!;
+
+        sheet.RebootCommand.Execute(null);
+        await RunAsync(sheet.ConfirmRebootCommand, null);
+
+        Assert.True(shell.IsConnected);
+        Assert.Same(sheet, shell.DeviceSheet);
+        Assert.Equal(AbstractStreamingDevice.RebootRefused, sheet.RebootError);
+        Assert.Contains(Reboot, _transport.Commands);
+        Assert.Equal(0, device.DisconnectCalls);
+    }
+
+    /// <summary>
+    /// The link goes down while the reboot waits for another operation. No command went out, so it is a
+    /// lost connection like any other, and the reboot failed (review of PR #1691).
+    /// </summary>
+    [Fact]
+    public async Task The_link_that_drops_before_the_reboot_command_is_reported_as_lost()
+    {
+        _streams = 0;
+        using var link = NewLink();
+        using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
+        core.Connect();
+        await core.InitializeAsync();
+        var device = new UsbDevice(core);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+        var held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var free = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var other = core.RunExclusiveAsync(async _ =>
+        {
+            held.SetResult();
+            await free.Task;
+        });
+        await held.Task.WaitAsync(Patience);
+
+        var reboot = device.RebootAsync();
+        link.Disconnect();
+        free.SetResult();
+        await other.WaitAsync(Patience);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => reboot.WaitAsync(Patience));
+        Assert.DoesNotContain(Reboot, link.Commands);
+        Assert.Equal(1, lost);
+        await Assert.ThrowsAsync<Daqifi.Core.Device.DeviceNotConnectedException>(device.RebootAsync);
+        Assert.Equal(1, lost);
+        device.Disconnect();
+    }
+
+    /// <summary>The link that ends with a reboot is no lost connection: no message, and no reconnect.</summary>
+    [Fact]
+    public async Task The_link_that_drops_during_a_reboot_is_not_reported_as_lost()
+    {
+        _streams = 0;
+        using var link = NewLink();
+        using var core = new CoreDecodingHarness.FrameFeedingCoreDevice(link);
+        core.Connect();
+        await core.InitializeAsync();
+        var device = new UsbDevice(core);
+        var lost = 0;
+        device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
+
+        var reboot = device.RebootAsync();
+        await Eventually.True(() => link.Commands.Contains(Reboot));
+        link.Disconnect();
+        await reboot.WaitAsync(Patience);
+
+        Assert.False(device.IsConnected);
+        Assert.Equal(0, lost);
+        device.Disconnect();
+    }
+
     [Theory]
     [InlineData(0, false)]
     [InlineData(1, true)]
@@ -491,14 +603,14 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
             Assert.True(shell.IsConnected);
             Assert.True(sheet.IsRebootConfirmationShown);
             Assert.Equal($"{NoAnswer}a reboot ends that recording. Reboot it anyway?", sheet.RebootQuestion);
-            Assert.DoesNotContain(Reboot, device.Sent.Select(command => command.Trim()));
+            Assert.DoesNotContain(Reboot, _transport.Commands);
             await RunAsync(sheet.ConfirmRebootCommand, null);
         }
 
         Assert.Equal(refused, shell.IsConnected);
         Assert.Equal(refused ? $"The device did not reboot. {InUse}" : null, sheet.RebootError);
         await shell.PendingRelease("192.168.4.1").WaitAsync(Patience);
-        Assert.Equal(!refused, device.Sent.Select(command => command.Trim()).Contains(Reboot));
+        Assert.Equal(!refused, _transport.Commands.Contains(Reboot));
     }
 
     [Theory]
@@ -660,14 +772,26 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     {
         for (var i = 1; ; i++)
         {
-            using var bytes = new MemoryStream();
-            Frame((uint)i).WriteDelimitedTo(bytes);
-            link.Answer(bytes.ToArray());
+            if (Streams(link))
+            {
+                using var bytes = new MemoryStream();
+                Frame((uint)i).WriteDelimitedTo(bytes);
+                link.Answer(bytes.ToArray());
+            }
+
             if (end.IsCancellationRequested) { return i; }
             if (i == PauseAfter && pause is not null) { await pause; }
             await Task.Delay(10);
         }
     });
+
+    /// <summary>False when the last start of the app has been stopped.</summary>
+    private static bool Streams(ScriptedReplyTransport link)
+    {
+        var commands = link.Commands.ToList();
+        return commands.FindLastIndex(c => c.StartsWith("SYSTem:StartStreamData", StringComparison.Ordinal))
+            >= commands.LastIndexOf(StopStream);
+    }
 
     private static DaqifiOutMessage Frame(uint index) => CoreDecodingHarness.FloatFrame(
         CoreDecodingHarness.FirstCounter + index * (CoreDecodingHarness.TicksPerSecond / 100), index);
