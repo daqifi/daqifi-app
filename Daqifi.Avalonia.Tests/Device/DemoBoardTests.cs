@@ -54,12 +54,26 @@ public sealed class DemoBoardTests
             Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
             var analog = device.DataChannels.Where(c => c.Type == ChannelType.Analog && !c.IsOutput).OrderBy(c => c.Index).ToList();
 
-            new ConnectDefault(() => TimeProvider.System, action => action(), _ => { }).Apply(device, analog, new ChannelSetMemory());
+            new ConnectDefault(() => TimeProvider.System, action => action(), (_, _) => { }).Apply(device, analog, new ChannelSetMemory());
 
             await Eventually.True(() => device.DataChannels.Any(c => c.IsActive));
             Assert.Equal([0, 1, 2], device.DataChannels.Where(c => c.IsActive).Select(c => c.Index).Order());
         }
         finally { device.Disconnect(); }
+    }
+
+    /// <summary>One tap, as on the desktop. It must not record, also with the Record switch on.</summary>
+    [Fact]
+    public async Task OnThePhone_TheDemoStartsByItself()
+    {
+        using var shell = new MobileShellViewModel { PostToUiThread = action => action(), RecordStream = true };
+
+        await shell.TryDemoCommand.ExecuteAsync(null);
+
+        await Eventually.True(() => shell.IsStreaming);
+        Assert.False(shell.IsRecording);
+        shell.StreamToggleCommand.Execute(null);
+        Assert.False(shell.IsStreaming);
     }
 
     [Fact]

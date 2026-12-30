@@ -29,7 +29,7 @@ public sealed class ConnectDefaultTests
 
     public ConnectDefaultTests()
     {
-        _connectDefault = new ConnectDefault(() => _clock, _posted.Enqueue, _started.Add);
+        _connectDefault = new ConnectDefault(() => _clock, _posted.Enqueue, (device, _) => _started.Add(device));
     }
 
     [Fact]
