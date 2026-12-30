@@ -1091,19 +1091,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var rows = DeviceFiles.ToList();
         try
         {
-            var (imported, withDataLeftOut) = await Task.Run(() =>
+            var (imported, partly) = await Task.Run(() =>
             {
                 var store = new ImportedSessionStore(database, _logger);
-                return (store.CompleteImportsFrom(device.DeviceSerialNo), store.ImportsWithDataLeftOut(device.DeviceSerialNo));
+                return (store.CompleteImportsFrom(device.DeviceSerialNo), store.PartialImportsFrom(device.DeviceSerialNo));
             });
             // Not without a size: the log can have changed since the import.
             rows.ForEach(row => row.IsImported =
                 row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
-            // Such a session knows no folder, so with two logs of one name it is not known which one it has.
             rows.ForEach(row => row.IsImportedWithDataLeftOut =
-                row.SizeInBytes is { } bytes
-                && SdCardSessionImporter.SessionNamesOf(row.FileName).Any(name => withDataLeftOut.Contains((name, row.CreatedDate, bytes)))
-                && rows.Count(other => string.Equals(other.FileName, row.FileName, StringComparison.OrdinalIgnoreCase)) == 1);
+                row.SizeInBytes is { } bytes && partly.Contains((row.RelativePath, row.CreatedDate, bytes)));
         }
         catch (Exception ex)
         {
@@ -1312,7 +1309,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             var filesToImport = listed.Where(file => !file.IsImported && !file.IsImportedWithDataLeftOut).ToList();
             var outcome = new ImportAllOutcome
             {
-                TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count - filesToImport.Count,
+                TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count(file => file.IsImported),
+                AlreadyPartlyImported = [.. listed.Where(file => file is { IsImported: false, IsImportedWithDataLeftOut: true }).Select(file => file.DisplayName)],
             };
 
             var importer = ResolveImporter();

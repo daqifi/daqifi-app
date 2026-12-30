@@ -300,11 +300,54 @@ public sealed class ImportedLogMarkTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         Assert.Equal([FileA, FileB], _downloads.Order());
-        Assert.Equal("Nothing to Import", _messages.Shown[^1].Title);
+        var (title, text) = _messages.Shown[^1];
+        Assert.Equal("Nothing to Import", title);
+        Assert.StartsWith("1 file is already imported.\n\n1 file is only partially imported", text, StringComparison.Ordinal);
+        Assert.Contains("Keep the original file. To try again, use the Import button on the row.\n  • " + FileA, text, StringComparison.Ordinal);
         Assert.False(vm.DeviceFiles.Single(f => f.FileName == FileA).IsImported);
 
         await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
         Assert.Equal(3, _downloads.Count);
+    }
+
+    /// <summary>
+    /// Two folders can hold a log of one name, time and size. The folder of the import can be off the list, such as after a
+    /// change of the card.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cut_log_does_not_hide_the_log_of_the_same_name_in_another_folder(bool bothAreListed)
+    {
+        const string First = "P001/" + FileA, Second = "P002/" + FileA;
+        _cut.UnionWith([First, Second]);
+        var vm = await Pane(First);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        SdCardFile[] listed = [Listing(First)[0], Listing(Second)[0]];
+        _device!.SdCardFiles = [.. listed.Where(file => bothAreListed || file.RelativePath == Second)];
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([First, Second], _downloads);
+    }
+
+    /// <summary>An import by an earlier version does not say from which folder it is, so the log is imported again.</summary>
+    [Fact]
+    public async Task A_cut_log_of_an_import_with_no_path_is_imported_again()
+    {
+        _cut.Add(FileA);
+        Store(new LoggingSession
+        {
+            Name = "SD Import - " + Path.GetFileNameWithoutExtension(FileA), SessionStart = StartA,
+            SourceDeviceSerial = Serial, SourceLogBytes = LogBytes - 6,
+        });
+        var vm = await Pane(FileA);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA], _downloads);
     }
 
     /// <summary>Parts of one recording have one start, and can have one size. The name tells them apart.</summary>

@@ -54,6 +54,22 @@ public class ImportAllSummaryTests
         Assert.False(report.IsFailure || report.IsWarning);
     }
 
+    /// <summary>A user who reads "all files are already imported" can erase the only copy of the readings that were left out.</summary>
+    [Fact]
+    public void Files_that_are_only_partly_imported_are_never_counted_as_imported()
+    {
+        const string Keep = "2 files are only partially imported, because some of their readings cannot be used. Keep these original files. "
+            + "To try again, use the Import button on the row.\n  • a.bin\n  • b.bin";
+
+        var nothing = SdCardImportReport.DescribeImportAll(
+            new ImportAllOutcome { AlreadyImportedCount = 7, AlreadyPartlyImported = ["a.bin", "b.bin"] });
+        var mixed = SdCardImportReport.DescribeImportAll(
+            new ImportAllOutcome { TotalCount = 1, ImportedCount = 1, AlreadyImportedCount = 7, AlreadyPartlyImported = ["a.bin", "b.bin"] });
+
+        Assert.Equal(("Nothing to Import", "7 files are already imported.\n\n" + Keep), (nothing.Title, nothing.Message));
+        Assert.Equal("Imported 1 of 1 files. Skipped 7 files that are already imported.\n\n" + Keep, mixed.Message);
+    }
+
     /// <summary>
     /// A file can import successfully and still owe the user a word — readings that were NaN and
     /// had to be left out (#412). That is not a skip: the file imported and is counted, so it gets

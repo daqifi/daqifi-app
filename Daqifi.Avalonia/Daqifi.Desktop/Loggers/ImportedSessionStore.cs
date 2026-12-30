@@ -130,25 +130,25 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     }
 
     /// <summary>
-    /// The logs of the device <paramref name="serial"/> that were read to their end and hold data that no import can
-    /// use, such as a last record that was cut: the name that the import gave its session, the start and the size.
-    /// Such a session does not name its log (<see cref="Finish"/>), because the user must not delete that log as one
-    /// that is in the app completely. But to import it again gives the same readings one more time.
+    /// As <see cref="CompleteImportsFrom"/>, for the logs that were read to their end and hold data that the session
+    /// has not, such as a last record that was cut (<see cref="LoggingSession.PartialSourceLogPath"/>). The user must keep such a
+    /// log. But to import it again gives the same readings one more time. A session from before the app kept that
+    /// path is not in it: another folder can hold a log of the same name.
     /// </summary>
-    internal IReadOnlySet<(string Name, DateTime Start, long Bytes)> ImportsWithDataLeftOut(string serial)
+    internal IReadOnlySet<(string Path, DateTime Start, long Bytes)> PartialImportsFrom(string serial)
     {
         if (!DeviceSerials.NamesADevice(serial))
         {
-            return new HashSet<(string Name, DateTime Start, long Bytes)>();
+            return new HashSet<(string Path, DateTime Start, long Bytes)>();
         }
 
         using var context = loggingContext.CreateDbContext();
         return context.Sessions
-            .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.SourceLogPath == null && s.SourceLogBytes != null)
-            .Select(s => new { s.SourceDeviceSerial, s.Name, s.SessionStart, s.SourceLogBytes })
+            .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.PartialSourceLogPath != null && s.SourceLogBytes != null)
+            .Select(s => new { s.SourceDeviceSerial, s.PartialSourceLogPath, s.SessionStart, s.SourceLogBytes })
             .AsEnumerable()
             .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
-            .Select(s => (s.Name, s.SessionStart, s.SourceLogBytes!.Value))
+            .Select(s => (s.PartialSourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value))
             .ToHashSet();
     }
 
@@ -286,7 +286,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </param>
     /// <param name="name">The name the session keeps.</param>
     /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
-    /// <param name="leftOutData">The log has data that the session has not. The row then does not name the log (#1286).</param>
+    /// <param name="leftOutData">The log has data that the session has not. The row then names the log as <see cref="LoggingSession.PartialSourceLogPath"/> (#1286).</param>
     /// <returns>
     /// <c>false</c> when the row was gone or the database refused the write. The caller must then not
     /// report a finished import: the row still says <see cref="SessionStatus.Importing"/>, which the
@@ -306,6 +306,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                     .SetProperty(s => s.Status, status)
                     .SetProperty(s => s.Name, name)
                     .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)
+                    .SetProperty(s => s.PartialSourceLogPath, s => leftOutData ? s.SourceLogPath : null)
                     .SetProperty(s => s.SourceLogPath, s => leftOutData ? null : s.SourceLogPath)) > 0;
 
             if (!recorded)
