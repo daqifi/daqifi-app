@@ -131,6 +131,15 @@ public interface IChannel
     /// </summary>
     void HoldScalingOf(IChannel? recorded);
 
+    /// <summary>
+    /// The unit of the scaled values, such as "°C", or empty when the user gave none. It says nothing
+    /// while <see cref="AppliesScaling"/> is false: the values are then volts.
+    /// </summary>
+    string ScaledUnit { get; set; }
+
+    /// <summary>The last value before the scaling: volts, for an analog input. Null with no sample yet.</summary>
+    double? UnscaledValue { get; }
+
     /// <summary>The recording closed: the scaling in the settings applies again.</summary>
     void ReleaseScaling();
 

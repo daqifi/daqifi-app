@@ -15,16 +15,19 @@ namespace Daqifi.Desktop.Models;
 /// <c>null</c> for the default colour of the input. A <c>null</c> follows the default palette when
 /// it changes; a colour the user picked does not.
 /// </param>
+/// <param name="ScaledUnit">The unit of the scaled values, or <c>null</c> when the user typed none.</param>
 /// <remarks>Downstream-only: no upstream counterpart.</remarks>
 public sealed record ChannelUserSettings(
     string Name,
     string? ScaleExpression,
     bool IsScalingActive,
-    string? Color)
+    string? Color,
+    string? ScaledUnit = null)
 {
     private const string ScaleExpressionAttribute = "scaleExpression";
     private const string ScalingActiveAttribute = "scalingActive";
     private const string ColorAttribute = "color";
+    private const string ScaledUnitAttribute = "scaledUnit";
 
     /// <summary>
     /// The settings in the attributes of <paramref name="element"/>, for the input named
@@ -34,7 +37,8 @@ public sealed record ChannelUserSettings(
         name,
         (string?)element.Attribute(ScaleExpressionAttribute),
         bool.TryParse((string?)element.Attribute(ScalingActiveAttribute), out var active) && active,
-        (string?)element.Attribute(ColorAttribute));
+        (string?)element.Attribute(ColorAttribute),
+        (string?)element.Attribute(ScaledUnitAttribute));
 
     /// <summary>The attributes that <see cref="FromXml"/> reads. The name is not one of them.</summary>
     internal IEnumerable<XAttribute> ToXmlAttributes()
@@ -42,5 +46,6 @@ public sealed record ChannelUserSettings(
         if (ScaleExpression is not null) { yield return new XAttribute(ScaleExpressionAttribute, ScaleExpression); }
         yield return new XAttribute(ScalingActiveAttribute, IsScalingActive);
         if (Color is not null) { yield return new XAttribute(ColorAttribute, Color); }
+        if (ScaledUnit is not null) { yield return new XAttribute(ScaledUnitAttribute, ScaledUnit); }
     }
 }

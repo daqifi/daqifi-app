@@ -75,10 +75,11 @@ source of a split.
 ### Tests
 
 The xUnit suite in `Daqifi.Avalonia.Tests` has several thousand tests, needs no board, and runs in
-CI on Linux. `dotnet test` builds that project itself, so it doubles as its compile gate:
+CI on Linux. The script builds that project itself, so it doubles as its compile gate. It runs the
+tests in several processes, which takes about 5 minutes. A plain `dotnet test` needs 2 to 3 times as long:
 
 ```
-dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj
+python3 .github/scripts/run_unit_tests.py
 ```
 
 A change of behaviour comes with a test that fails without it. The test doubles that are there, and

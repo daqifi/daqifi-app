@@ -4,6 +4,7 @@
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:sensors="using:Daqifi.Sensors"
              x:Class="Daqifi.Avalonia.Views.Mobile.ChannelsMobileView"
              x:DataType="vm:ChannelsPaneViewModel"
              x:CompileBindings="True">
@@ -231,6 +232,7 @@
                   MinWidth="44"
                   VerticalAlignment="Center"
                   AutomationProperties.AutomationId="ChannelSettingsButton"
+                  AutomationProperties.Name="{Binding SettingsName}"
                   Command="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).OpenSettingsCommand}"
                   CommandParameter="{Binding}" />
         </Grid>
@@ -623,34 +625,39 @@
             </StackPanel>
           </StackPanel>
 
-          <!-- DIGITAL OUTPUT STATE (digital output; desktop MultiBinding
-               IsDigital AND IsOutput -> nested IsVisible containers). -->
-          <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsDigital}">
-            <StackPanel Spacing="8" IsVisible="{Binding SelectedChannel.IsOutput}">
-              <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
-              <Border Background="{DynamicResource Surface}"
-                      BorderBrush="{DynamicResource BorderDim}"
-                      BorderThickness="1"
-                      CornerRadius="3"
-                      Padding="3">
-                <Grid ColumnDefinitions="*,*">
-                  <RadioButton Grid.Column="0"
-                               GroupName="outputstate"
-                               Theme="{StaticResource SegmentedToggle}"
-                               Content="LOW"
-                               MinHeight="44"
-                               AutomationProperties.AutomationId="OutputStateLowRadio"
-                               IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
-                  <RadioButton Grid.Column="1"
-                               GroupName="outputstate"
-                               Theme="{StaticResource SegmentedToggle}"
-                               Content="HIGH"
-                               MinHeight="44"
-                               AutomationProperties.AutomationId="OutputStateHighRadio"
-                               IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
-                </Grid>
-              </Border>
-            </StackPanel>
+          <!-- DIGITAL OUTPUT STATE (digital output; hidden while PWM runs, because the
+               board ignores the level then). -->
+          <StackPanel Spacing="8">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="SelectedChannel.IsDigital" />
+                <Binding Path="SelectedChannel.IsOutput" />
+                <Binding Path="!SelectedChannel.IsPwmEnabled" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
+            <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
+            <Border Background="{DynamicResource Surface}"
+                    BorderBrush="{DynamicResource BorderDim}"
+                    BorderThickness="1"
+                    CornerRadius="3"
+                    Padding="3">
+              <Grid ColumnDefinitions="*,*">
+                <RadioButton Grid.Column="0"
+                             GroupName="outputstate"
+                             Theme="{StaticResource SegmentedToggle}"
+                             Content="LOW"
+                             MinHeight="44"
+                             AutomationProperties.AutomationId="OutputStateLowRadio"
+                             IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
+                <RadioButton Grid.Column="1"
+                             GroupName="outputstate"
+                             Theme="{StaticResource SegmentedToggle}"
+                             Content="HIGH"
+                             MinHeight="44"
+                             AutomationProperties.AutomationId="OutputStateHighRadio"
+                             IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
+              </Grid>
+            </Border>
           </StackPanel>
 
           <!-- PWM OUTPUT (PWM-capable channels only) -->
@@ -793,6 +800,32 @@
                          TextWrapping="Wrap"
                          IsVisible="{Binding SelectedChannel.HasRejectedScaleResults}" />
             </StackPanel>
+            <Grid ColumnDefinitions="Auto,96,*">
+              <TextBlock Text="Unit" Classes="caption" VerticalAlignment="Center" Margin="0,0,10,0" />
+              <Border Grid.Column="1" Classes="drawerTextField"
+                      Background="{DynamicResource Surface}" BorderBrush="{DynamicResource BorderDim}"
+                      BorderThickness="1" CornerRadius="8" Padding="10,2">
+                <Border.IsEnabled>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="SelectedChannel.IsScalingActive" />
+                    <Binding Path="!SelectedChannel.IsScalingLocked" />
+                  </MultiBinding>
+                </Border.IsEnabled>
+                <TextBox x:Name="ScaledUnitBox" AutomationProperties.Name="Unit of the scaled values" MaxLength="12"
+                         Text="{Binding SelectedChannel.ScaledUnit, UpdateSourceTrigger=LostFocus}"
+                         Background="Transparent" BorderThickness="0" Foreground="{DynamicResource TextPrimary}"
+                         FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeCaption}" MinHeight="40"
+                         VerticalContentAlignment="Center" CaretBrush="{DynamicResource TextPrimary}" />
+              </Border>
+              <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Set up a sensor"
+                      HorizontalAlignment="Right" VerticalAlignment="Center" MinHeight="40"
+                      AutomationProperties.AutomationId="SetUpSensorButton"
+                      Command="{Binding OpenSensorSetupCommand}"
+                      IsEnabled="{Binding !SelectedChannel.IsScalingLocked}"
+                      IsVisible="{Binding SensorSetup, Converter={x:Static ObjectConverters.IsNull}}" />
+            </Grid>
+            <sensors:SensorSetupView DataContext="{Binding SensorSetup}"
+                                     IsVisible="{Binding $parent[UserControl].((vm:ChannelsPaneViewModel)DataContext).SensorSetup, Converter={x:Static ObjectConverters.IsNotNull}}" />
           </StackPanel>
 
         </StackPanel>

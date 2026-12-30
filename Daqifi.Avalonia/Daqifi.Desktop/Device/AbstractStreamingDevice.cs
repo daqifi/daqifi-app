@@ -635,7 +635,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// passed its connectivity guard — an ordinary race a long-lived sender should expect, not a
     /// defect". Every caller of this method is a UI command or property setter
     /// (<see cref="AddChannel"/>, <see cref="RemoveChannel"/>, <see cref="AddChannels"/>,
-    /// <see cref="RemoveAllChannels"/>, <see cref="SetFriendlyName"/>, the mode switches), so an
+    /// <see cref="RemoveAllChannels"/>, <see cref="SetFriendlyNameAsync"/>, the mode switches), so an
     /// escaping throw reaches <c>Dispatcher.UIThread.UnhandledException</c> and ends the process
     /// (issue #291). Core 1.7.0 offers no try/no-throw <c>Send</c> overload, so the app owns this.
     /// </para>
@@ -690,7 +690,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _connectionLost = false;
         LostToOtherProgram = OtherProgramUse.None;
         WasTakeOverDeclined = false;
-        _missedAnswer = false;
+        _missedPowerAnswer = false;
         MayRetrySdCardLog = true;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
@@ -1291,6 +1291,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </remarks>
     protected virtual void OnCoreStatusChanged(object? sender, DeviceStateChangedEventArgs e)
     {
+        if (_isRebooting)
+        {
+            // Core starts its reconnect after this returns.
+            if (e.CurrentState == DeviceState.Lost && sender is CoreStreamingDevice rebooting)
+            {
+                rebooting.ReconnectOptions.Enabled = false;
+                _wasLostInReboot = true;
+            }
+
+            return;
+        }
+
         if (IsPartOfSilentReconnect(sender as CoreStreamingDevice, e.CurrentState))
         {
             return;
@@ -1848,8 +1860,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
             // The names and the colours are copied here too: Core waits for the board to confirm the
             // start, and the user can change them in that time (#1355, #1378).
-            var namesAtStart = channels.ToDictionary(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
-            var colorsAtStart = channels.ToDictionary(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
+            var namesAtStart = channels.ToDictionary<IChannel, IChannel, string>(channel => channel, channel => channel.Name, ReferenceEqualityComparer.Instance);
+            var colorsAtStart = channels.ToDictionary<IChannel, IChannel, string?>(channel => channel, channel => channel.ChannelColorText, ReferenceEqualityComparer.Instance);
 
             var askedAt = SdLogClock.GetTimestamp();
             SdCardRecording recording;
@@ -1933,7 +1945,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Task.Run for the same reason as in StartLogInCore.
             var deviceLog = Task.Run(() => coreDevice.DrainSystemLogAsync(token)).GetAwaiter().GetResult()
                 .Select(entry => entry.Message).ToList();
-            var aboutCard = deviceLog.Where(entry => entry.StartsWith("[SD]", StringComparison.Ordinal)).TakeLast(5).ToList();
+            var aboutCard = deviceLog.Where(SdCardNotReadableException.IsAboutCard).TakeLast(5).ToList();
             if (aboutCard.Count > 0)
             {
                 AppLogger.Information($"DAQiFi device {DisplayIdentifier} says about its SD card: {string.Join(" | ", aboutCard)}");
@@ -2542,10 +2554,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         foreach (var channel in DataChannels)
         {
-            if (channel.ActiveSample != null)
-            {
-                channel.ActiveSample = null;
-            }
+            // Also when it is null: a channel whose scaling refused each sample still has their voltage.
+            channel.ActiveSample = null;
         }
     }
 
@@ -2644,13 +2654,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Core parks a command while another operation holds the device: right after a connect it
         // goes out about 1 s after the click (bench Nq1, fw 3.9.1). Core then announces a real
         // change, but nothing for a parked command that it drops, that the device refuses or that
-        // changes nothing (daqifi-core#1226). So follow the change, not the event. A command
-        // that failed will not land. Follow BEFORE the first announcement: a command that lands
+        // changes nothing. So follow the command, not the event. A command
+        // that failed is not parked. Follow BEFORE the first announcement: a command that lands
         // while a handler of that announcement runs must still get the follow-up's.
         if (sent)
         {
-            _parkedCommands.Follow(channels, ActiveProperty, channel => channel.IsActive == enabled,
-                RaiseIsActiveChangedNow);
+            _parkedCommands.Follow(channels, ActiveProperty, RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -2693,44 +2702,26 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _ => null,
     };
 
-    /// <summary>
-    /// Sets and persists a user-defined friendly name to the device's NVM.
-    /// </summary>
-    /// <remarks>
-    /// <c>ScpiMessageProducer</c> owns both commands — <c>SYSTem:DEVice:NAME "name"</c> then
-    /// <c>SYSTem:DEVice:NAME:SAVE</c> — and the name-acceptance rule behind them. They are
-    /// produced before the connected check so an invalid name is refused whether or not a device
-    /// is listening.
-    /// </remarks>
-    /// <param name="name">
-    /// 1-<see cref="ScpiMessageProducer.MaximumFriendlyNameLength"/> printable ASCII characters
-    /// (0x20-0x7E); cannot contain <c>"</c> or <c>\</c>. Core's rule matches firmware's
-    /// <c>daqifi_settings_FriendlyNameIsValid</c> exactly, so a name that passes here will not be
-    /// rejected by the device.
-    /// </param>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="name"/> fails validation.</exception>
-    public void SetFriendlyName(string name)
+    /// <inheritdoc />
+    public async Task SetFriendlyNameAsync(string name)
     {
         // Ahead of Core's validator, which treats null as merely invalid.
         ArgumentNullException.ThrowIfNull(name);
-
-        var stageName = ScpiMessageProducer.SetDeviceName(name);
-        var persistName = ScpiMessageProducer.SaveDeviceName;
-
-        if (CoreDevice is not { IsConnected: true })
+        if (!ScpiMessageProducer.IsFriendlyNameValid(name))
         {
-            AppLogger.Warning($"Ignored SetFriendlyName for device {DeviceDisplayName}: device is not connected.");
-            return;
+            throw new ArgumentException("The device does not accept this name.", nameof(name));
         }
 
-        SendMessage(stageName);
-        SendMessage(persistName);
+        var coreDevice = CoreDevice ?? throw new DeviceNotConnectedException();
+        using var limit = new CancellationTokenSource(NameLimit);
+        await coreDevice.SetFriendlyNameAsync(name, limit.Token).ConfigureAwait(false);
 
-        // Optimistic local update: the device does not echo the new name back synchronously,
-        // and it may not stream another status frame for a while (e.g. StreamToApp is idle).
+        // The device sends the new name with its next status message, which can take a while.
         FriendlyName = name;
     }
+
+    /// <summary>How long a new name can take, with the wait for another operation on the device.</summary>
+    private static readonly TimeSpan NameLimit = TimeSpan.FromSeconds(20);
 
     /// <summary>
     /// Disables all channels on the device.
@@ -2759,8 +2750,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channels = DataChannels.ToList();
         if (sent)
         {
-            _parkedCommands.Follow(channels, ActiveProperty, channel => !channel.IsActive,
-                RaiseIsActiveChangedNow);
+            _parkedCommands.Follow(channels, ActiveProperty, RaiseIsActiveChangedNow);
         }
 
         RaiseIsActiveChangedOnUiThread(channels);
@@ -3246,13 +3236,53 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void Reboot()
+    /// <inheritdoc />
+    public virtual async Task RebootAsync()
     {
         // Firmware 3.10.0 and later refuse a reboot while the device streams.
         StopStreamingBeforeTeardown();
-        SendMessage(ScpiMessageProducer.RebootDevice);
-        Disconnect();
+        if (CoreDevice is not { IsConnected: true } coreDevice)
+        {
+            throw new DeviceNotConnectedException();
+        }
+
+        (_wasLostInReboot, _isRebooting) = (false, true);
+        using var limit = new CancellationTokenSource(RebootLimit);
+        try
+        {
+            await Task.Run(() => coreDevice.RebootAsync(limit.Token)).ConfigureAwait(false);
+        }
+        catch
+        {
+            // Core returns without an error when the link drops behind the command. So this link went down
+            // before the command, or nothing says that the device restarts. That is a lost connection like
+            // any other, and nobody heard of it yet. A disconnect by the user is not one.
+            _isRebooting = false;
+            if (_wasLostInReboot) { ReportConnectionLost("connection lost before the reboot"); }
+            else { RaiseIsConnectedChanged(); }
+
+            throw;
+        }
     }
+
+    /// <summary>
+    /// True from the reboot command on. The link that ends then is no lost connection: it needs no
+    /// message and no reconnect. Stays true after a reboot, because nothing uses this object again.
+    /// </summary>
+    private volatile bool _isRebooting;
+
+    /// <summary>Whether the link went down since then.</summary>
+    private volatile bool _wasLostInReboot;
+
+    /// <summary>
+    /// How long a reboot can take, with the wait for another operation on the device. Core itself waits
+    /// for an operation without a limit.
+    /// </summary>
+    private static readonly TimeSpan RebootLimit = TimeSpan.FromSeconds(20);
+
+    /// <summary>What the user reads when the device refused to restart, or was busy.</summary>
+    internal const string RebootRefused =
+        "The device did not reboot. Try again. If that does not help, switch the device off and on.";
 
     /// <summary>
     /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the

@@ -84,6 +84,7 @@ Rules that are easy to break:
 | WiFi, desktop | `DaqifiStreamingDevice` | the same, with `RecentWifiDeviceFinder` |
 | WiFi, phone | `DaqifiStreamingDevice` | `DiscoverySweep`, with `RecentWifiDeviceFinder` |
 | USB, Android | `UsbStreamingDevice` | `AndroidUsbConnector` in the Android head |
+| Demo board, inside the app | `DemoDevice` | It does not. `TryDemoCommand` connects to `DemoBoard`, a `SimulatedBoard` on a port of the computer itself |
 
 iOS has no USB connection. `RecentWifiDeviceFinder` sends the usual broadcast, asks the boards of
 earlier connections by their address, and uses mDNS.
@@ -132,8 +133,8 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
 
-On the desktop, DELETE ALL replaces the database file. `SessionStoreGate` stops an import and
-DELETE ALL from working at the same time. The phone deletes the rows. Its gate
+On the desktop, DELETE ALL replaces the database file. `SessionStoreGate` stops DELETE ALL and an
+import, or a late save of a sample count, from working at the same time. The phone deletes the rows. Its gate
 (`SessionStoreGate.Phone`) stops "Delete all" during an import, and the delete of the session that the
 import writes.
 
@@ -204,6 +205,7 @@ The test project starts no Avalonia application. Thus:
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.
 - A test that uses `ConnectionManager.Instance` must be in `ConnectionManagerSingletonCollection`.
+  That collection also starts the app host.
 - `TestDataDirectory` sets `DAQIFI_DATA_DIR` for the full test process.
 - `CoreBackedBenchDevice` is a device on a real Core device with no hardware. `CapturingTransport`
   shows the commands that went to the board.
@@ -227,7 +229,6 @@ missing part is there:
 
 | App code | Core has | What is missing |
 | --- | --- | --- |
-| `ParkedCommandFollower` | `ChannelStateChanged` (daqifi-core#1107) | No event for a parked command that is dropped, refused or changes nothing, so the app cannot know when all are done (daqifi-core#1226) |
 | `UsbReplugReconnector` | `ReconnectOptions.ReplugTimeout` (daqifi-core#1110) | It waits only while the port name is out of the list, and on Windows the name can stay there (daqifi-core#1227). It connects the same Core device again, but the app disposes that device after a loss |
 | `SerialPortHolderCheck` | Busy ports in discovery (daqifi-core#1098) | No check before a connect |
 | `BootloaderHoldService` | `Pic32BootloaderHold` (daqifi-core#1112) | No signal when the device goes away. It does not work on Linux |
@@ -247,11 +248,12 @@ missing part is there:
 | The spectrum and the histogram of a recording | `RecordedLabViewModel`, `RecordedSpectrum`, `IRecording`, `RecordedLabPanel`, `RecordedLabPhoneView` |
 | A test with limits, and its PDF report | `RecordedTest` (the rules), `TestViewModel`, `LimitSetStore`, `TestReport` |
 | A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
-| The graph of a recorded session | `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
+| The graph of a recorded session | `RecordedTraces` (names, colours, dashes and units, for both), `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
 | The sample rate and the limits of the board | `StreamRate`; `DaqifiSettings` keeps the last rate of each board |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
+| The sensor setup, which writes the scale expression and the unit | `SensorKind` (the formulas), `SensorSetupViewModel`, `SensorSetupView` |
 | Digital outputs and PWM | `DigitalOutputs`, `DigitalChannel` |
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |

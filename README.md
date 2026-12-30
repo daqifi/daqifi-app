@@ -10,8 +10,8 @@ and iOS** (on iPhone and iPad, over WiFi only).
 *Live Graph on Windows. A Nyquist 1 streams its built-in test signal on three analog inputs at
 100 Hz.*
 
-> **This app needs a DAQiFi Nyquist.** It is a companion for the device, not a standalone
-> measurement tool.
+> **To measure, this app needs a DAQiFi Nyquist.** Without one, choose **Try the demo**: a simulated
+> board shows live signals that you can record and export.
 
 ## Status
 

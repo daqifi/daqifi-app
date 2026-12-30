@@ -7,6 +7,10 @@
 		     Avalonia.Desktop startup package) live in the Desktop head. -->
 		<TargetFramework>net10.0</TargetFramework>
 		<Nullable>enable</Nullable>
+		<!-- A value that can be null where the code says it can't is an error. CS8618, a member that
+		     the constructor does not set, stays a warning: some 50 are left from the old WPF app. -->
+		<WarningsAsErrors>$(WarningsAsErrors);nullable</WarningsAsErrors>
+		<WarningsNotAsErrors>$(WarningsNotAsErrors);CS8618</WarningsNotAsErrors>
 		<ImplicitUsings>enable</ImplicitUsings>
 		<!-- From Directory.Build.props, the single place the app's version is declared. This
 		     assembly is the one every head links in, so it is what Daqifi.Desktop.Common.AppVersion
@@ -91,7 +95,7 @@
 
 		<!-- Platform-neutral stack carried over from upstream Daqifi.Desktop + Daqifi.Desktop.Common -->
 		<PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.2" />
-		<PackageReference Include="Daqifi.Core" Version="2.5.2" />
+		<PackageReference Include="Daqifi.Core" Version="2.6.0" />
 		<PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
 		<PackageReference Include="Microsoft.EntityFrameworkCore.Sqlite" Version="10.0.16" />

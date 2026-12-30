@@ -3,6 +3,7 @@ using System.Xml.Linq;
 using Avalonia.Data.Converters;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Converters;
+using Daqifi.Desktop.ViewModels;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Views;
@@ -63,16 +64,8 @@ public class DeveloperWordsTests
         var picker = Assert.Single(root.Descendants(),
             e => (string?)e.Attribute("AutomationProperties.AutomationId") == "SdCardFormatSelector");
 
-        var template = Assert.Single(picker.Elements(), e => e.Name.LocalName == "ComboBox.ItemTemplate");
-        var text = Assert.Single(template.Descendants(), e => e.Name.LocalName == "TextBlock");
-        Assert.Equal("{Binding Converter={x:Static conv:SdCardLogFormatConverters.ChoiceLabel}}",
-            (string?)text.Attribute("Text"));
-
-        var items = picker.Elements()
-            .Where(e => e.Name.LocalName == "SdCardLogFormat")
-            .Select(e => Enum.Parse<SdCardLogFormat>(e.Value))
-            .Select(format => Convert(SdCardLogFormatConverters.ChoiceLabel, format))
-            .ToList();
+        Assert.Equal("{x:Static vm:SettingChoice.SdCardFormats}", (string?)picker.Attribute("ItemsSource"));
+        var items = SettingChoice.SdCardFormats.Select(choice => choice.ToString());
         Assert.Equal(["Binary (smallest files)", "JSON", "CSV"], items);
     }
 

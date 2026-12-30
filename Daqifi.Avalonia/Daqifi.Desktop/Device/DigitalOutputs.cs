@@ -87,8 +87,7 @@ internal sealed class DigitalOutputs(
                 pin.NoteOutputCommand();
             }
 
-            parkedCommands.Follow([pin], nameof(DigitalChannel.Direction),
-                p => p.CoreChannel.Direction == direction, _ => pin.RefreshCommandedState());
+            parkedCommands.Follow([pin], nameof(DigitalChannel.Direction), _ => pin.RefreshCommandedState());
         }
     }
 
@@ -97,8 +96,7 @@ internal sealed class DigitalOutputs(
         if (Send(channel, "set PWM duty cycle",
                 (coreDevice, corePin) => coreDevice.SetPwmDutyCycle(corePin, dutyCyclePercent)) is { } pin)
         {
-            parkedCommands.Follow([pin], nameof(DigitalChannel.PwmDutyCyclePercent),
-                p => p.CoreChannel.PwmDutyCyclePercent == dutyCyclePercent, _ => pin.RefreshCommandedState());
+            parkedCommands.Follow([pin], nameof(DigitalChannel.PwmDutyCyclePercent), _ => pin.RefreshCommandedState());
         }
     }
 
@@ -124,7 +122,6 @@ internal sealed class DigitalOutputs(
         {
             pin.NotePwmCommand(enabled);
             parkedCommands.Follow([pin], nameof(DigitalChannel.IsPwmEnabled),
-                p => p.CoreChannel.IsPwmEnabled == enabled,
                 _ => pin.OnPwmCommandLanded(enabled, outputCommandsBefore));
         }
     }

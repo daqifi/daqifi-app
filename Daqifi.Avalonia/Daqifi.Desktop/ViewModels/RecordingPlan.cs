@@ -1,5 +1,5 @@
-using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.SignalLab;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -56,7 +56,7 @@ public sealed partial class RecordingPlan : ObservableObject
     private string _summary = string.Empty;
 
     private TimeSpan? EditedLength =>
-        double.TryParse(Amount, NumberStyles.Float, CultureInfo.CurrentCulture, out var amount)
+        LabFormat.TryRead(Amount, out var amount)
         && amount > 0 && amount * Unit.Length.TotalHours <= MAX_HOURS
             ? amount * Unit.Length
             : null;

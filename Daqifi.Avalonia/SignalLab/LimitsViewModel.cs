@@ -8,7 +8,11 @@ namespace Daqifi.SignalLab;
 
 /// <summary>One line of the table: a time that the signal was past the limit.</summary>
 /// <param name="Start">The time on the axis of the plot.</param>
-public sealed record LimitRow(LimitEvent Event, string Start, string Duration, string Extreme);
+public sealed record LimitRow(LimitEvent Event, string Start, string Duration, string Extreme)
+{
+    /// <summary>What a screen reader says for the line.</summary>
+    public override string ToString() => $"Start {Start}, duration {Duration}, farthest {Extreme}";
+}
 
 /// <summary>The times that a recorded signal was past a limit, and the limit.</summary>
 /// <param name="alarmOf">The alarm of a signal in the live graph. Its limit is the first one to look for.</param>
@@ -156,6 +160,6 @@ public sealed partial class LimitsViewModel(Func<SignalKey, AlarmDefinition?> al
     internal static double? Read(string? text, double? last)
     {
         if (string.IsNullOrWhiteSpace(text)) { return null; }
-        return double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value) && double.IsFinite(value) ? value : last;
+        return LabFormat.TryRead(text, out var value) ? value : last;
     }
 }

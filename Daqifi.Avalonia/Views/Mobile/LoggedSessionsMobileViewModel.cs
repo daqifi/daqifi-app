@@ -1169,72 +1169,31 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             // Skip the expensive multi-query full-range load if a newer view/close already superseded us.
             ct.ThrowIfCancellationRequested();
-            points = [];
-            foreach (var channel in initial.Channels)
-            {
-                points[(channel.DeviceSerialNo, channel.ChannelName)] = [];
-            }
-
-            var firstTime = repo.LoadSampledData(sessionId, initial.Channels.Count, points, out coverage);
-            sampledFrom = firstPlotted = firstTime;
-            if (firstTime is null && _factory is not null)
-            {
-                // Degenerate case: every sample shares one timestamp, so LoadSampledData can't
-                // sample a zero-width time range and returns null. Fall back to per-channel MIN/MAX
-                // value spreads aggregated across the FULL session (mirrors the desktop) so the plot
-                // shows the true value range rather than only the capped initial batch's first rows.
-                var channelKeys = initial.Channels
-                    .Select(c => (c.DeviceSerialNo, c.ChannelName))
-                    .ToList();
-                points = SessionDataRepository.LoadSingleTickValueSpread(_factory, sessionId, channelKeys);
-            }
+            var fullRange = repo.LoadFullRange(sessionId, initial.Points.Keys);
+            points = fullRange.Points;
+            coverage = fullRange.Coverage;
+            sampledFrom = firstPlotted = fullRange.FirstTime;
         }
 
         ct.ThrowIfCancellationRequested();
         var frequencies = repo.LoadSessionDeviceFrequency(sessionId);
         var gaps = LoggedPlotGaps.Find(points, frequencies, coverage);
-        var factory = new PlotModelFactory();
-        var model = factory.CreateMainPlotModel();
+        var model = new PlotModelFactory().CreateMainPlotModel();
         PlotModelFactory.SetTrackerSampleRate(model, frequencies);
-        var legend = new List<LoggedSeriesLegendItem>();
-        var recorded = repo.LoadRecordedChannels(sessionId);
-        // The tracker names the device only when the session has more than one (#1129): a phone
-        // session is nearly always one board, and "AI1 (Nyquist 1 E898)" then says nothing new. With
-        // two or more, it uses the label the desktop Logged Data pane uses (#836).
-        var oneDevice = initial.Channels.Select(c => c.DeviceSerialNo).Distinct().Count() == 1;
-        var deviceLabels = DeviceLabels.ForSession(
-            initial.Channels.Select(c => ((string?)c.DeviceName, c.DeviceSerialNo)),
-            oneDevice ? new Dictionary<string, string>() : repo.LoadSessionDeviceLabels(sessionId));
-        var analogUnit = session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null;
-        var unknownAnalogUnit = false;
-        foreach (var channel in initial.Channels)
+        var traces = RecordedTraces.Make(
+            repo, session, initial.Channels, model,
+            isDrawn: channel => points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var ofChannel) && ofChannel.Count > 0,
+            namesOnlyDevice: false);
+        foreach (var series in traces.Series)
         {
-            if (!points.TryGetValue((channel.DeviceSerialNo, channel.ChannelName), out var channelPoints)
-                || channelPoints.Count == 0)
-            {
-                continue;
-            }
-
-            // databaseLogger: null → no minimap sync (there is no minimap on mobile); the series
-            // still gets the correct Analog/Digital Y axis + colour from the channel. The legend
-            // item is the chip: it shows and hides this series (#1137).
-            var (series, legendItem) = factory.CreateChannelSeries(
-                channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, null,
-                deviceLabels[channel.DeviceSerialNo]);
-            if (oneDevice) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
-            series.ItemsSource = gaps.Apply((channel.DeviceSerialNo, channel.ChannelName), channelPoints);
-            legendItem.Unit = channel.RecordedUnit(recorded, analogUnit);
-            unknownAnalogUnit |= series.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY && legendItem.Unit is null;
+            var key = ((string, string))series.Tag;
+            series.ItemsSource = gaps.Apply(key, points[key]);
             model.Series.Add(series);
-            legend.Add(legendItem);
         }
 
-        // Same-colour traces get the desktop's dash patterns (#1090), so the user can tell them apart (#1178).
-        TraceStyles.Apply(legend.Select(item => (item.DeviceSerialNo, item.ChannelName, item.ActualSeries)));
-
-        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, unknownAnalogUnit);
+        PlotModelFactory.LabelAnalogAxis(model, session.AnalogValuesAreRawCounts, traces.AnalogUnits);
         PlotModelFactory.LayOutValueAxes(model);
-        return model.Series.Count == 0 ? null : (model, legend, sampledFrom, firstPlotted);
+        return model.Series.Count == 0 ? null : (model, traces.Legend, sampledFrom, firstPlotted);
     }
 
     // ---- Legend chips (#1137): show and hide channels, as the desktop legend does ----

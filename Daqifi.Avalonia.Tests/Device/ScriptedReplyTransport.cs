@@ -16,12 +16,18 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// wire, and it is why no test reached <c>InitializeAsync</c> over a transport before #669. Here the
 /// reply function gets each command as the device sees it (one line, trimmed) and returns the bytes
 /// the device sends back, or <c>null</c> for no answer. <see cref="Board"/> scripts the connect
-/// conversation of a board. The transport is its own stream: a read waits for an answer, and
-/// reports end-of-stream only after disposal, or after a new connect: the read of the old connection
-/// must not take an answer that belongs to the new one.
+/// conversation of a board. The transport is its own stream. A read returns nothing when no answer comes in
+/// time, and at once after disposal or a new connect: the read of the old connection must not take an
+/// answer that belongs to the new one.
 /// </remarks>
 internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stream, IStreamTransport
 {
+    /// <summary>
+    /// How long a read waits on a line without data, as with Core's serial and TCP transports. A connect
+    /// waits for such an empty read to know that the board does not stream, for 2 seconds at most.
+    /// </summary>
+    internal static readonly TimeSpan IdleRead = TimeSpan.FromMilliseconds(50);
+
     private readonly object _gate = new();
     private readonly StringBuilder _line = new();
     private readonly List<string> _commands = [];
@@ -40,7 +46,10 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     /// <summary>The answer to <see cref="IsConnectQuestion"/>.</summary>
     /// <param name="streamsTo">Where the stream goes: 0 USB, 1 WiFi, 2 SD card, 3 USB with the SD card. Null for no stream.</param>
     public static string ConnectAnswer(string? streamsTo) =>
-        $"DAQiFi,Nq1,7B,01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+        $"{Identification};{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+
+    /// <summary>The answer to <c>*IDN?</c>. Core puts that question around others, to know which answer is the last.</summary>
+    public const string Identification = "DAQiFi,Nq1,7B,01-02";
 
     /// <summary>
     /// A board that is on, does not stream, has an empty error queue, and answers a status request with
@@ -54,6 +63,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
             : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
+            : command == "*IDN?" && status != null ? Encoding.ASCII.GetBytes(Identification + "\r\n")
             : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == "SYSTem:POWer:STATe?" ? Encoding.ASCII.GetBytes("1\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
@@ -85,6 +95,31 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
 
             Monitor.PulseAll(_gate);
         }
+    }
+
+    /// <summary>When true, the board refuses a reboot, with <c>-200</c> in its error queue.</summary>
+    public bool RefusesReboot { get; set; }
+
+    private bool _restarting;
+    private bool _refusedReboot;
+
+    /// <summary>A board that restarts says so, and then answers nothing on this connection.</summary>
+    private byte[]? ReplyUnlessItRestarts(string command)
+    {
+        if (_restarting) { return null; }
+        if (command == ScpiMessageProducer.RebootDevice.Data.Trim())
+        {
+            (_restarting, _refusedReboot) = (!RefusesReboot, RefusesReboot);
+            return RefusesReboot ? null : "System reset initiated\r\n"u8.ToArray();
+        }
+
+        if (_refusedReboot && command == ScpiMessageProducer.GetSystemError.Data.Trim())
+        {
+            _refusedReboot = false;
+            return "-200,\"Execution error\"\r\n"u8.ToArray();
+        }
+
+        return reply(command);
     }
 
     /// <summary>
@@ -156,9 +191,11 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
     public Task<int>? AsyncRead => _asyncRead;
 
     public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
-        _asyncRead = base.ReadAsync(buffer, offset, count, cancellationToken);
+        _asyncRead = Task.Run(() => Read(buffer, offset, count, Timeout.InfiniteTimeSpan), CancellationToken.None);
 
-    public override int Read(byte[] buffer, int offset, int count)
+    public override int Read(byte[] buffer, int offset, int count) => Read(buffer, offset, count, IdleRead);
+
+    private int Read(byte[] buffer, int offset, int count, TimeSpan idle)
     {
         lock (_gate)
         {
@@ -167,7 +204,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             {
                 if (BetweenAnswers?.Invoke() is not { } frame)
                 {
-                    Monitor.Wait(_gate);
+                    if (!Monitor.Wait(_gate, idle)) { return 0; }
                 }
                 else if (!Monitor.Wait(_gate, 5))
                 {
@@ -210,7 +247,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
                 var command = _line.ToString().Trim();
                 _line.Clear();
                 _commands.Add(command);
-                foreach (var answer in reply(command) ?? [])
+                foreach (var answer in ReplyUnlessItRestarts(command) ?? [])
                 {
                     _answers.Enqueue(answer);
                 }
@@ -257,6 +294,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
             lock (_gate)
             {
                 _connection++;
+                _restarting = false;
                 Monitor.PulseAll(_gate);
             }
         }

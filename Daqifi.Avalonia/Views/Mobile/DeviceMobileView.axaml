@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:view="using:Daqifi.Desktop.View"
+             xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.DeviceMobileView"
              x:DataType="mobile:MobileDeviceSheetViewModel"
@@ -13,8 +14,7 @@
 
        Compiled bindings (issue #327): AvaloniaUseCompiledBindingsByDefault is false in this project,
        so the DataType needs the CompileBindings beside it. MobileShellView hosts this view with the
-       shell's DeviceSheet as its DataContext. The two ComboBox item templates are inferred scopes:
-       each resolves against its ItemsSource's element type (a Core enum), as on the desktop. -->
+       shell's DeviceSheet as its DataContext. -->
   <UserControl.Styles>
     <Style Selector="TextBlock.infoLabel">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}" />
@@ -131,7 +131,7 @@
             <TextBlock Text="{Binding WifiStatus.Text}" Classes="hint"
                        IsVisible="{Binding WifiStatus.Text, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
             <!-- Item 4 of #628 (firmware update on the phone) waits for a product decision. -->
-            <TextBlock Classes="hint"
+            <TextBlock Classes="hint" IsVisible="{Binding !Tile.IsDemo}"
                        Text="To update the firmware, connect the device to the DAQiFi desktop app over USB." />
           </StackPanel>
         </Border>
@@ -167,34 +167,22 @@
 
         <!-- NETWORK (item 3): the drawer's settings, rule lines and apply. The boxes are disabled
              while an apply runs: the device gets the values read at the tap, and an edit made
-             during the wait would not be sent (review of PR #950). -->
-        <Border Classes="card">
+             during the wait would not be sent (review of PR #950). The demo board has no network. -->
+        <Border Classes="card" IsVisible="{Binding !Tile.IsDemo}">
           <StackPanel Spacing="8">
             <TextBlock Text="NETWORK" Classes="sectionLabel" />
             <TextBlock Text="MODE" Classes="infoLabel" Margin="0,4,0,0" />
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi mode"
-                      ItemsSource="{Binding NetworkModes}"
-                      SelectedItem="{Binding NetworkSettings.Mode}"
-                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
+                      ItemsSource="{x:Static vm:SettingChoice.WifiModes}" SelectedValueBinding="{Binding Value, DataType=vm:SettingChoice}"
+                      SelectedValue="{Binding NetworkSettings.Mode}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}" />
             <TextBlock Text="SECURITY" Classes="infoLabel" Margin="0,6,0,0" />
             <ComboBox HorizontalAlignment="Stretch" MinHeight="44"
                       AutomationProperties.Name="Wi-Fi security"
-                      ItemsSource="{Binding SecurityTypes}"
-                      SelectedItem="{Binding NetworkSettings.SecurityType}"
-                      IsEnabled="{Binding !NetworkSettings.IsApplying}">
-              <ComboBox.ItemTemplate>
-                <DataTemplate>
-                  <TextBlock Text="{Binding Converter={StaticResource EnumDescription}}" />
-                </DataTemplate>
-              </ComboBox.ItemTemplate>
-            </ComboBox>
+                      ItemsSource="{x:Static vm:SettingChoice.WifiSecurityTypes}" SelectedValueBinding="{Binding Value, DataType=vm:SettingChoice}"
+                      SelectedValue="{Binding NetworkSettings.SecurityType}"
+                      IsEnabled="{Binding !NetworkSettings.IsApplying}" />
             <TextBlock Text="SSID" Classes="infoLabel" Margin="0,6,0,0" />
             <TextBox MinHeight="44" x:Name="NetworkSsid" AutomationProperties.Name="WiFi network name (SSID)"
                      FontSize="{DynamicResource FontSizeBody}"
@@ -250,7 +238,7 @@
         </Border>
 
         <!-- REBOOT (item 5), with a confirmation: the phone loses the connection. -->
-        <Border Classes="card">
+        <Border Classes="card" IsVisible="{Binding !Tile.IsDemo}">
           <StackPanel Spacing="10">
             <TextBlock Text="ACTIONS" Classes="sectionLabel" />
             <!-- The question is before the button, so that it opens before the button goes away and it

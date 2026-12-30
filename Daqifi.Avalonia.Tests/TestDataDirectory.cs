@@ -61,7 +61,24 @@ internal static class TestDataDirectory
     internal static void RedirectAppDataDirectory()
     {
         SuppliedDataDirectory = Environment.GetEnvironmentVariable("DAQIFI_DATA_DIR");
-        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", Initialize(Root, SuppliedDataDirectory, IsRunning));
+        var directory = Initialize(Root, SuppliedDataDirectory, IsRunning);
+        Environment.SetEnvironmentVariable("DAQIFI_DATA_DIR", directory);
+        StoreSamplesInRows(directory);
+    }
+
+    /// <summary>
+    /// The format of new recordings depends on the version of the app: compact in a beta. Many tests read the table
+    /// <c>Samples</c> or put a trigger on it, so they need rows, whatever the version is. A test of the compact format
+    /// asks for it itself. A settings file that the caller supplied stays as it is, and so does a path that is no
+    /// folder: a test starts a child process with one.
+    /// </summary>
+    private static void StoreSamplesInRows(string directory)
+    {
+        var settings = Path.Combine(directory, "DAQifiConfiguration.xml");
+        if (directory == ProcessDirectory) { Directory.CreateDirectory(directory); }
+        if (!Directory.Exists(directory) || File.Exists(settings)) { return; }
+
+        File.WriteAllText(settings, "<DAQifiSettings><CompactRecordings>false</CompactRecordings></DAQifiSettings>");
     }
 
     /// <summary>

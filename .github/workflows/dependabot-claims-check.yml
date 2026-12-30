@@ -44,10 +44,13 @@ concurrency:
 jobs:
   claims:
     name: Claimed bumps are actually applied
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    # Its updates of GitHub Actions change no NuGet manifest, so the guard cannot check them.
+    if: >-
+      github.event.pull_request.user.login == 'dependabot[bot]' &&
+      !startsWith(github.head_ref, 'dependabot/github_actions/')
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Run the guard's own tests before trusting its verdict. Its value is
       # entirely in FAILING on a PR that over-claims; a guard that silently only

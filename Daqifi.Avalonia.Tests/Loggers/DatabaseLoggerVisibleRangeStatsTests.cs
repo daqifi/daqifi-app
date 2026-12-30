@@ -326,6 +326,101 @@ public sealed class DatabaseLoggerVisibleRangeStatsTests : IDisposable
         Assert.Null(phone.Single(c => c.DeviceSerialNo == "SERIAL-A" && c.ChannelName == "AI0").ActualSeries.Dashes);
     }
 
+    /// <summary>The zoom buttons of the time axis keep the middle of the view, and the plot draws the new range.</summary>
+    [Fact]
+    public void The_time_zoom_buttons_keep_the_middle_of_the_view()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 1_000, value: i => i);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
+        ZoomTime(logger, 400, 600);
+
+        Draw(logger);
+        logger.ZoomInXCommand.Execute(null);
+
+        var time = Axis(logger, PlotModelFactory.TIME_AXIS_KEY);
+        Assert.Equal(420, time.ActualMinimum, 6);
+        Assert.Equal(580, time.ActualMaximum, 6);
+        // One more point on each side, so that the line goes to the edge of the plot.
+        Assert.Equal((419, 581), DrawnRange(logger));
+
+        Draw(logger);
+        logger.ZoomOutXCommand.Execute(null);
+
+        Assert.Equal(400, time.ActualMinimum, 6);
+        Assert.Equal(600, time.ActualMaximum, 6);
+        Assert.Equal((399, 601), DrawnRange(logger));
+    }
+
+    [Fact]
+    public void The_value_zoom_buttons_keep_the_middle_of_the_view_and_the_time_range()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 1_000, value: i => i);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
+        ZoomTime(logger, 400, 600);
+        var value = Axis(logger, PlotModelFactory.ANALOG_AXIS_KEY);
+        value.Zoom(0, 100);
+
+        Draw(logger);
+        logger.ZoomInYCommand.Execute(null);
+
+        Assert.Equal(10, value.ActualMinimum, 6);
+        Assert.Equal(90, value.ActualMaximum, 6);
+
+        Draw(logger);
+        logger.ZoomOutYCommand.Execute(null);
+
+        Assert.Equal(0, value.ActualMinimum, 6);
+        Assert.Equal(100, value.ActualMaximum, 6);
+        Assert.Equal(400, Axis(logger, PlotModelFactory.TIME_AXIS_KEY).ActualMinimum);
+        Assert.Equal(600, Axis(logger, PlotModelFactory.TIME_AXIS_KEY).ActualMaximum);
+    }
+
+    /// <summary>
+    /// The plotted points of a zoomed plot are only those of the view, so a reset that took its range
+    /// from them would stay zoomed in. It goes back to the whole recording: from the first sample of any
+    /// channel to the last one of any channel.
+    /// </summary>
+    [Fact]
+    public void Reset_zoom_shows_the_whole_recording_of_all_channels()
+    {
+        SeedSession();
+        SeedSamples("AI0", count: 1_000, value: i => i);
+        SeedSamples("AI1", count: 500, value: i => i, atMs: i => 1_000 + i);
+        using var logger = Logger();
+        logger.DisplayLoggingSession(new LoggingSession(SessionId, "Session").AsStored(DatabasePath));
+        ZoomTime(logger, 400, 600);
+        Axis(logger, PlotModelFactory.ANALOG_AXIS_KEY).Zoom(0, 100);
+        logger.OnMinimapViewportChanged();
+        Assert.Equal((399, 601), DrawnRange(logger));
+
+        logger.ResetZoomCommand.Execute(null);
+        ((IPlotModel)logger.PlotModel).Update(true);
+
+        var time = Axis(logger, PlotModelFactory.TIME_AXIS_KEY);
+        Assert.Equal(0, time.ActualMinimum);
+        Assert.Equal(1_499, time.ActualMaximum);
+        Assert.Equal((0, 999), DrawnRange(logger));
+        // The value axis fits the data again.
+        Assert.True(Axis(logger, PlotModelFactory.ANALOG_AXIS_KEY).ActualMaximum >= 999);
+    }
+
+    /// <summary>The zoom buttons take the middle of the view from the size of the drawn plot.</summary>
+    private static void Draw(DatabaseLogger logger) =>
+        SvgExporter.ExportToString(logger.PlotModel, 1200, 500, isDocument: false);
+
+    private static Axis Axis(DatabaseLogger logger, string key) => logger.PlotModel.Axes.Single(a => a.Key == key);
+
+    /// <summary>The times of the first and the last point that the plot has for AI0.</summary>
+    private static (double First, double Last) DrawnRange(DatabaseLogger logger)
+    {
+        var points = Assert.IsAssignableFrom<IEnumerable<DataPoint>>(((LineSeries)Item(logger, "AI0").ActualSeries).ItemsSource).ToList();
+        return (points[0].X, points[^1].X);
+    }
+
     private static string AnalogTitle(DatabaseLogger logger) =>
         logger.PlotModel.Axes.Single(a => a.Key == PlotModelFactory.ANALOG_AXIS_KEY).Title;
 

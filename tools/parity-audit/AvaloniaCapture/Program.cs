@@ -542,8 +542,10 @@ internal static partial class AvaloniaCapture
             // The longest connect error: a board that accepted and did not answer (#1262).
             "Could not connect to 192.168.123.234:9760. The device accepted the connection but did " +
             "not answer. Switch the device off and then on, wait 30 s, and connect again.",
-            "Could not connect to 192.168.123.234:9760. Close any other app that uses the device. If " +
-            "none does, switch the device off and then on, wait 30 s, and connect again.",
+            "Could not connect to 192.168.123.234:9760. Close other apps that use it, wait 1 minute, " +
+            "and connect again. If nobody uses it or records with it, connect over USB or switch it off and on.",
+            "Could not connect to 192.168.123.234:9760. The board did not answer. Wait 30 s and connect " +
+            "again. If nobody uses it or records with it, connect over USB or switch it off and on.",
         ];
         foreach (var (width, height) in new[] { (384, 800), (360, 592) })
         {
@@ -560,7 +562,7 @@ internal static partial class AvaloniaCapture
             if (!still) { _failed = true; }
             Console.WriteLine($"[{(still ? "OK" : "FAIL")}]{(still ? "  " : "")} ip-row-holds-still " +
                               $"{width}x{height}: IP box top per status (idle, scanning, no device, " +
-                              $"connect error, no answer, closed at once) = {report}");
+                              $"connect error, no answer, closed at once, stays silent) = {report}");
         }
         vm.Status = idle;
         Resize(host, 384, 800);
@@ -1353,7 +1355,7 @@ internal static partial class AvaloniaCapture
                 // says where the session is, was cut (#1194). The pill: one line, which the
                 // instruction does not fit at large text. It must still say what was saved, and a tap
                 // opens Logged Data (see CheckSavedResultOpensLoggedData).
-                if (state.Saved && !asPill)
+                if ((state.Saved || state.Name.StartsWith(StorageStop, StringComparison.Ordinal)) && !asPill)
                 {
                     // Looked up here: the text is in the button's template, which a hidden banner
                     // has not applied yet.
@@ -1362,7 +1364,7 @@ internal static partial class AvaloniaCapture
                     var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
                     var whole = lines is > 0 and <= 2;
                     allOnScreen &= whole;
-                    report.Add($"saved result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
+                    report.Add($"result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
                 }
                 else if (state.Saved)
                 {
@@ -1533,6 +1535,7 @@ internal static partial class AvaloniaCapture
     }
 
     private const string SavedSessionName = "Session 123";
+    private const string StorageStop = "storage almost full";
 
     private static readonly StreamingRecordState[] StreamingRecordStates =
     [
@@ -1545,6 +1548,11 @@ internal static partial class AvaloniaCapture
         // A save that is not confirmed while the stream runs gets the short text, which must hold
         // in the portrait banner's two lines (review of PR #1191).
         new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
+        new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+        new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 
@@ -1794,6 +1802,7 @@ internal static partial class AvaloniaCapture
             CheckRateNoticeShowsWhileStreaming(mobile, host);
             CheckSavedResultOpensLoggedData(mobile, host);
             CheckRecordingNoticeFits(mobile, host);
+            CheckAlarmBoxesAboveKeyboard(mobile, host); // AlarmBoxesAboveKeyboard.cs
         }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile
@@ -1828,6 +1837,7 @@ internal static partial class AvaloniaCapture
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
         CheckDeviceSpokenNames(mobile, host); // DeviceSpokenNames.cs
+        CheckListsSpokenNames(mobile); // ListsSpokenNames.cs
         CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();

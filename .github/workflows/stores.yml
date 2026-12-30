@@ -108,13 +108,13 @@ jobs:
           fi
 
       # The bundle must be the code of the release, so everything comes from the tag.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ steps.setup.outputs.enabled == 'true' }}
         with:
           ref: refs/tags/${{ env.TAG }}
           persist-credentials: false
 
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         if: ${{ steps.setup.outputs.enabled == 'true' }}
         with:
           global-json-file: global.json
@@ -189,7 +189,7 @@ jobs:
     timeout-minutes: 240
     steps:
       # The script comes from the default branch, so a fix to it applies without a new release.
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.repository.default_branch }}
           persist-credentials: false

@@ -1,12 +1,15 @@
 # Compact format: go or no-go
 
-24 December 2026. The format is **off**, and this page changes nothing. It is the evidence for the decision
-to turn it on for new recordings, and later for old ones.
+24 December 2026. The evidence for the decision to turn the format on for new recordings, and later for old ones.
+
+**Decided on 29 December 2026 by the maintainer:** on in the next beta. So new recordings and imports are compact
+in each beta, and stay rows in each stable release until the maintainer decides, with the checks under "Before it is on for everyone".
+Old recordings are not converted.
 
 ## Answer
 
-**Go for a beta, not yet for everyone.** Nothing in the evidence is against the format. But all of it is from one
-Mac, with generated data. Before it is on for each user, it needs the three things under "Before it is on for everyone".
+**Go for a beta, not yet for everyone.** Nothing in the evidence is against the format. But all of the
+evidence below is from one Mac, with generated data. What came after it is under "Before it is on for everyone".
 
 **No-go for the conversion of old recordings, for now.** It passed the same tests after two reviews, but it is the only part that
 removes data that a user has today. Turn it on one release after the format, and only when the user asks for it.
@@ -28,6 +31,11 @@ removes data that a user has today. Turn it on one release after the format, and
 
 A cut journal is what a loss of power can leave: the last writes are not on the disk. Both formats lose the
 last commits then. This was made on a file, and not with a computer that lost its power.
+
+On 29 December 2026, with the version `4.2.0-beta.1`, so with the format on: 18 scripted app states, among them markers,
+the demo board and timed recordings, had the same results as with rows. The tests of an interrupted import and of a save
+that is tried again run with both formats. The other tests that read the table `Samples` themselves store rows, whatever
+the version is.
 
 ## What the tests found, and what was corrected
 
@@ -51,15 +59,23 @@ last commits then. This was made on a file, and not with a computer that lost it
 
 ## Before it is on for everyone
 
-1. **A phone.** The benchmark ran on a Galaxy A16, but the app with this format did not. Record, close the app by force, and open the recording.
-2. **Windows.** Nothing of this ran there. CI runs the unit tests on Linux, and builds the macOS, iOS and Android apps.
-3. **A real board, one hour,** and a computer that loses power while it records.
+1. **A phone: done** on 29 December 2026. Galaxy A16, Android 16, Release build of 4.2.0-beta.1 (`5d87b7d6`), demo board.
+   The app was closed by force while it recorded, and the recording opened again.
+2. **Windows: done** on 29 December 2026. The published 4.2.0-beta.1 on Windows 11 ARM64 (x64 app through emulation), demo
+   board. The app was ended by force while it recorded. 0.2 seconds were missing at the end, and the recording could be
+   opened, exported and deleted. 4.1.1 opened and exported it too.
+3. **A real board, one hour: done** on 29 December 2026. Nyquist 1, firmware 3.10.0, USB, 16 inputs at 3,500 Hz, on macOS:
+   201,609,696 samples in 3,600.2 seconds, no gaps. It opened in 0.3 seconds, and the CSV had every row.
+4. **A computer that loses power while it records: not done.**
 
 ## The switch
 
-- `CompactRecordings` in `DAQifiConfiguration.xml`: new recordings and imports. A recording stays in the format of its first commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads both.
-- `ConvertOldRecordings` in the same file: works only together with the first.
-- To go back: turn both off. A version that does not have the readers shows only the marker.
+- `CompactRecordings` in `DAQifiConfiguration.xml`, `true` or `false`: new recordings and imports. Without it, the version
+  decides: on in a beta (a version with a `-`), off in a stable release. A recording stays in the format of its first
+  commit, so on and off again is safe at each moment. Off does not change a compact recording back: this version reads
+  both, and so do 4.1.0 and 4.1.1.
+- `ConvertOldRecordings` in the same file: works only with `true` for both in the file. The default of a beta does not count.
+- To go back: write `false` in both. A version that does not have the readers shows only the marker.
 
 ## Run it again
 

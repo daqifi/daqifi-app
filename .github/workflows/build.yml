@@ -85,7 +85,7 @@ jobs:
     name: CI script self-tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Run every guard's self-test
         run: |
@@ -143,7 +143,7 @@ jobs:
     outputs:
       reuse: ${{ steps.decide.outputs.reuse }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Look for a green pull-request run of this exact tree
         id: decide
@@ -175,7 +175,7 @@ jobs:
     if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Resolve the SDK from global.json, NOT a floating '10.0.x'.
       # Microsoft.NET.ILLink.Tasks is an IMPLICIT PackageReference on the trimming heads,
@@ -199,7 +199,7 @@ jobs:
       # Do not re-add it as-is. A cache only pays here if it is (a) written from main,
       # so every PR can read it, AND (b) much smaller than the whole global packages
       # folder, so its download costs less than the restore. Measure both first.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -292,47 +292,18 @@ jobs:
       - name: Guard — the unit suite opens no pooled SQLite connection
         run: python3 .github/scripts/check_test_sqlite_pooling.py --glob
 
-      # The unit suite. `dotnet test` builds Daqifi.Avalonia.Tests itself, so this is
+      # The unit suite. The script builds Daqifi.Avalonia.Tests itself, so this is
       # also that project's compile gate — there is no separate build line for it above.
+      # It runs the suite in several processes, and fails when one of them discovers no test;
+      # its docstring says why.
       #
       # It runs HERE, on ubuntu, and not on the macos job; the note in that job says what
       # would move it.
-      #
-      # THE EXIT CODE ALONE IS NOT TRUSTED, for the same reason the scripts job counts its
-      # self-tests before running them. The characteristic failure of a test project is not
-      # a failing test, it is a suite that DISCOVERS NOTHING: drop the runner package, let
-      # the adapter stop matching the target framework, or exclude the test file from
-      # compilation, and the run reports success having asserted nothing at all. That reads
-      # as coverage from the outside and is worse than having no suite, because it is
-      # believed. So the TRX counters are read back and a total of zero fails the job.
       - name: Test
-        run: |
-          set -euo pipefail
-          dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj \
-            -c Release --no-restore \
-            --logger "trx;LogFileName=results.trx" \
-            --results-directory "${RUNNER_TEMP}/testresults"
-          python3 - "${RUNNER_TEMP}/testresults/results.trx" <<'PY'
-          import sys, xml.etree.ElementTree as ET
-
-          ns = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
-          counters = ET.parse(sys.argv[1]).getroot().find("t:ResultSummary/t:Counters", ns)
-          if counters is None:
-              print("::error::the TRX has no ResultSummary/Counters element, so the run "
-                    "cannot be verified. The logger or its schema has changed.")
-              raise SystemExit(1)
-          total = int(counters.get("total", "0"))
-          passed = int(counters.get("passed", "0"))
-          if total == 0:
-              print("::error::the test run discovered ZERO tests and exited 0 because "
-                    "there was nothing to fail. Check that xunit.runner.visualstudio is "
-                    "still referenced and still targets this framework.")
-              raise SystemExit(1)
-          print(f"{passed}/{total} tests passed")
-          PY
+        run: python3 .github/scripts/run_unit_tests.py --no-restore
 
       - name: Upload dependency graphs
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-desktop
           path: '**/obj/project.assets.json'
@@ -410,11 +381,11 @@ jobs:
     if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Same SDK resolution as the desktop job, and no package cache, for the reasons
       # given there.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -478,7 +449,7 @@ jobs:
       # only states of the fifteen with a timing threshold (grep the rig for one before adding a
       # state here), so they are the only ones kept off a contended CPU.
       #
-      # session-marks and recording-plan run alone for another reason: like simulated-board, they need TCP port 9760
+      # session-marks, recording-plan and sensor-setup run alone for another reason: like simulated-board, they need TCP port 9760
       # for their board, and two states cannot have that port at the same time.
       - name: Run the HeadlessBench --scripted states
         env:
@@ -488,13 +459,13 @@ jobs:
           set -euo pipefail
           # Longest first (durations from the serial run above).
           parallel_states=(mode-change-mid-session session-list-keys session-10h
-                           rec-refused simulated-board
+                           rec-refused simulated-board demo-board
                            first-live-trace session-id-reuse disconnect-mid-stream
                            phone-pwm-frequency
                            drop-mid-stream legend-chip-trim name-refused sd-empty
                            number-box-kept-value
                            sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box pending-drawer-value session-marks recording-plan)
+          solo_states=(session-name-box pending-drawer-value session-marks recording-plan sensor-setup)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
@@ -568,6 +539,9 @@ jobs:
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
+          required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
+          required["demo-board"] = [("DEMO", check) for check in (
+              "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]
           required["recording-plan"] = [("PLAN", check) for check in ("set", "alarm", "stop", "phone")]
           required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
@@ -625,7 +599,7 @@ jobs:
       # at are what say whether ubuntu rendered the app at all.
       - name: Upload the --scripted run directories
         if: failure()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: headlessbench-scripted
           path: ${{ runner.temp }}/headlessbench
@@ -697,12 +671,12 @@ jobs:
     if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Same pin as every other job — see the comment on the desktop job, and #107.
       #
       # No package cache, deliberately — see the comment on the desktop job.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -1136,7 +1110,7 @@ jobs:
       # keeps each run's throwaway .appdata (SQLite DB + logs) out of the artifact.
       - name: Upload the determinism captures
         if: ${{ failure() && (steps.determinism.outcome == 'failure' || steps.baseline.outcome == 'failure') }}
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: parity-determinism-macos
           path: ${{ runner.temp }}/parity-audit/determinism
@@ -1149,14 +1123,14 @@ jobs:
     if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Same pin as the desktop job — see the comment there, and #107. This job is where
       # the drift actually bit: the Android head trims, so it carries the implicit
       # Microsoft.NET.ILLink.Tasks reference whose version the SDK's bundled runtime picks.
       #
       # No package cache, deliberately — see the comment on the desktop job.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -1210,7 +1184,7 @@ jobs:
             -c Release --no-restore -p:AndroidSdkDirectory="$ANDROID_HOME"
 
       - name: Upload dependency graph
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-android
           # Same glob as the desktop job, not the single concrete path: for one
@@ -1273,14 +1247,14 @@ jobs:
     if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
     runs-on: macos-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Same pin as the other two jobs — see the comment on the desktop job, and #107.
       # It matters more here than anywhere: the SDK band also decides which iOS workload
       # is installed below, and therefore which Xcode this job has to select.
       #
       # No package cache, deliberately — see the comment on the desktop job.
-      - uses: actions/setup-dotnet@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: global.json
 
@@ -1549,7 +1523,7 @@ jobs:
           plutil -p "${app}/Info.plist" | grep -A6 CFBundleIcon
 
       - name: Upload dependency graph
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: assets-ios
           # Same glob and same reasoning as the other two jobs.
@@ -1613,7 +1587,7 @@ jobs:
           fi
           echo "HeadlessBench scripted states: ${RESULT}"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # One directory PER ARTIFACT (which is what omitting merge-multiple gets you),
       # not all three flattened into one. Every head restores the shared library and
@@ -1625,7 +1599,7 @@ jobs:
       # head's copy survives. It also makes the paths in a failure message say WHICH head
       # (graphs/assets-ios/... rather than graphs/...).
       - name: Download dependency graphs
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: graphs
 
@@ -1664,7 +1638,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Name the tree
         id: tree
@@ -1678,7 +1652,7 @@ jobs:
           echo "commit ${GITHUB_SHA} has tree ${tree}; every job passed"
 
       - name: Record it
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: green-tree-${{ steps.tree.outputs.tree }}
           path: ${{ runner.temp }}/green-tree/tree.json

@@ -18,6 +18,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 {
     private int _seen;
 
+    /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
+    private string _lastUnit = string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private AlarmDefinition _definition = definition;
@@ -118,7 +121,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         State = AlarmState.Quiet;
     }
 
-    private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? string.Empty);
+    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) => _lastUnit = oldValue?.Unit ?? _lastUnit;
+
+    private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? _lastUnit);
 }
 
 /// <summary>
@@ -316,14 +321,14 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
             return;
         }
 
-        if (!TryRead(EditLevel, out var level))
+        if (!LabFormat.TryRead(EditLevel, out var level))
         {
             EditError = "GIVE THE LEVEL AS A NUMBER";
             return;
         }
 
         var hysteresis = 0.0;
-        if (!string.IsNullOrWhiteSpace(EditHysteresis) && (!TryRead(EditHysteresis, out hysteresis) || hysteresis < 0))
+        if (!string.IsNullOrWhiteSpace(EditHysteresis) && (!LabFormat.TryRead(EditHysteresis, out hysteresis) || hysteresis < 0))
         {
             EditError = "GIVE THE HYSTERESIS AS A NUMBER, 0 OR MORE";
             return;
@@ -447,7 +452,4 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         // One is enough, however many alarms change before the UI thread comes to it.
         if (Interlocked.Exchange(ref _isRefreshQueued, 1) == 0) { _post(Refresh); }
     }
-
-    private static bool TryRead(string text, out double value) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) && double.IsFinite(value);
 }

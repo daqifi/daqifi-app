@@ -338,7 +338,7 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public int PwmFrequencyFloorHz => Daqifi.Core.Device.DaqifiStreamingDevice.MinimumPwmFrequencyHz;
 
-    public void Reboot() { }
+    public Task RebootAsync() => Task.CompletedTask;
 
     /// <summary>Refuses SD card logging off USB with the exception
     /// <c>AbstractStreamingDevice.SwitchMode</c> throws, so a mixed fleet is refused the way a real
@@ -363,12 +363,13 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <see cref="ArgumentException"/> whose text issue #596 found in the drawer. Only the
     /// transport is simulated; the refusal is Core's own.
     /// </summary>
-    public void SetFriendlyName(string name)
+    public Task SetFriendlyNameAsync(string name)
     {
         ArgumentNullException.ThrowIfNull(name);
         _ = Daqifi.Core.Communication.Producers.ScpiMessageProducer.SetDeviceName(name);
         FriendlyNameWrites.Add(name);
         FriendlyName = name;
+        return Task.CompletedTask;
     }
 
     public void InitializeStreaming() { }

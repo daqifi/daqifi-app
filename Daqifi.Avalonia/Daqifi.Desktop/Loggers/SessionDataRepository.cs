@@ -639,6 +639,33 @@ public sealed class SessionDataRepository
     #endregion
 
     #region Full-range sampled load
+    /// <summary>The points of a session that is larger than the initial batch.</summary>
+    /// <param name="Points">One point list for each channel.</param>
+    /// <param name="FirstTime">
+    /// The time of X = 0, or null when all samples have one time. Then <paramref name="Points"/> has the
+    /// lowest and the highest value of each channel.
+    /// </param>
+    /// <param name="Coverage">What the seeks read, for <see cref="LoggedPlotGaps.Find"/>.</param>
+    internal sealed record FullRange(
+        Dictionary<(string deviceSerial, string channelName), List<DataPoint>> Points,
+        DateTime? FirstTime,
+        SeekCoverage? Coverage);
+
+    /// <summary>
+    /// Reads points from the full time range of a session of which <see cref="LoadInitialSession"/> read
+    /// only the start: samples at even distances, or the lowest and the highest value of each channel
+    /// when all samples have one time. The initial batch can miss the extremes of such a session.
+    /// </summary>
+    internal FullRange LoadFullRange(
+        int sessionId, IReadOnlyCollection<(string deviceSerial, string channelName)> channels)
+    {
+        var points = channels.ToDictionary(key => key, _ => new List<DataPoint>());
+        var firstTime = LoadSampledData(sessionId, points.Count, points, out var coverage);
+        return firstTime is null
+            ? new FullRange(LoadSingleTickValueSpread(_loggingContext, sessionId, [.. channels]), null, coverage)
+            : new FullRange(points, firstTime, coverage);
+    }
+
     /// <summary>
     /// Loads a uniformly sampled subset of data covering the full time range
     /// using targeted index seeks. Instead of reading all N million rows,

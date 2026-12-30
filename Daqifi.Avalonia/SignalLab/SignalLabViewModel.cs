@@ -29,8 +29,8 @@ public sealed class LabSignal
         Identity = new SignalKey(channel.DeviceSerialNo, channel.PhysicalName);
         _key = () => SignalKey.Of(channel);
         _name = () => channel.Name;
-        // Volts, or nothing when a scale expression makes something else of them.
-        _unit = () => channel.AppliesScaling ? string.Empty : "V";
+        // Volts, or what a scale expression makes of them.
+        _unit = () => channel.AppliesScaling ? channel.ScaledUnit : "V";
         _scale = () => channel.AppliesScaling ? channel.ScaleExpression : null;
         _knownScale = _scale();
         Color = channel.ChannelColorBrush;
@@ -76,6 +76,9 @@ public sealed class LabSignal
     public IBrush Color { get; }
 
     public string Unit => _unit();
+
+    /// <summary>What a screen reader says for a choice of a list. It does not read the item template.</summary>
+    public override string ToString() => Name;
 
     /// <summary>
     /// True one time after the user changed the scale expression, or turned it on or off. The samples from before that are

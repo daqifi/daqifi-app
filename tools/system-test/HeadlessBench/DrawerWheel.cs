@@ -27,7 +27,8 @@ internal static partial class HeadlessBench
         var box = ByAutomationId(main, "SdCardFormatSelector") as ComboBox
             ?? throw new InvalidOperationException("the DATA FORMAT box is not in the drawer");
 
-        var (ok, seen) = PickThenTurnTheWheel(main, box, SdCardLogFormat.Json, () => shell.SelectedSdCardLogFormat);
+        var (ok, seen) = PickThenTurnTheWheel(main, box, SettingChoice.SdCardFormats[1],
+            () => SettingChoice.SdCardFormats.Single(choice => choice.Value.Equals(shell.SelectedSdCardLogFormat)));
 
         Step(1, "LOG-MODE", "format-wheel", ok, seen, Capture(main, "t1-logmode-format-wheel"));
         shell.SelectedSdCardLogFormat = SdCardLogFormat.Protobuf;

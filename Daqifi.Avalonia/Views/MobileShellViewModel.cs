@@ -9,6 +9,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Demo;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -1130,6 +1131,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         ManualConnectCommand.NotifyCanExecuteChanged();
         ConnectUsbCommand.NotifyCanExecuteChanged();
+        TryDemoCommand.NotifyCanExecuteChanged();
         foreach (var item in Devices) { item.ConnectCommand.NotifyCanExecuteChanged(); }
     }
 
@@ -1182,6 +1184,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => new DaqifiStreamingDevice(ip, port, $"DAQiFi @ {ip}"),
             "Tap Connect to reconnect.");
     }
+
+    /// <summary>Connects the <see cref="DemoBoard"/>, for a person with no board. Then Start works as with a real one.</summary>
+    [RelayCommand(CanExecute = nameof(CanConnect))]
+    private Task TryDemo() => RunConnectAsync(() =>
+        ConnectCoreAsync(DemoBoard.Name, DemoBoard.Name, DemoBoard.CreateDevice, "Tap Try the demo to start it again."));
 
     // USB (OTG) connect. The button shows only on a platform that registered a USB-host
     // connector (Android). See docs/usb-on-android.md.
@@ -2087,8 +2094,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// REBOOT in the Device sheet, after the user confirmed it (#628). The device restarts and
-    /// drops the connection, so the shell lets go of it the way Disconnect does, and the device's
-    /// own <see cref="AbstractStreamingDevice.Reboot"/> sends the command and closes the link.
+    /// drops the connection, and then the shell lets go of it the way Disconnect does.
     /// Returns null, or why the reboot was refused. That is
     /// <see cref="AbstractStreamingDevice.RebootWithoutAnswerQuestion"/> when the board gave no clear
     /// answer: the caller asks it, and calls again with <paramref name="withoutAnswer"/>.
@@ -2114,8 +2120,27 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         var name = device.ShortLabel;
         AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        try
+        {
+            // Off the UI thread, because a wedged transport must not stall the UI. A start still in
+            // progress ends first (#887), as in ReleaseDevice.
+            var start = _deviceStart;
+            await Task.Run(async () =>
+            {
+                await start.ConfigureAwait(false);
+                await device.RebootAsync().ConfigureAwait(false);
+            });
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Mobile: {device.Name} did not reboot");
+            return AbstractStreamingDevice.RebootRefused;
+        }
+
+        // The user can have disconnected during the reboot.
+        if (!ReferenceEquals(_connected, device)) { return null; }
         ForgetConnectedDevice();
-        ReleaseDevice(device, reboot: true);
+        ReleaseDevice(device);
         Status = $"Rebooting {name}. Connect to it again when it has restarted.";
         return null;
     }
@@ -2299,6 +2324,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
 
     /// <summary>
+    /// The banner of a recording that ended because the storage is almost full, while the stream goes on. The long
+    /// text was cut after its reason. It is in the notification and on the Notifications page.
+    /// </summary>
+    public const string StoppedForStorageWhileStreaming = "Storage full. See Logged Data.";
+
+    /// <summary>The same, when the save is not confirmed. A tap shows the long text.</summary>
+    public const string StorageStopNotConfirmedWhileStreaming = "Storage full. Save not confirmed.";
+
+    /// <summary>The same, when no sample came before the stop. A tap shows the long text.</summary>
+    public const string StorageStopWithoutSamplesWhileStreaming = "Storage full. No samples saved.";
+
+    /// <summary>
     /// The banner, the notification and the Notifications page of a recording that the user did not
     /// stop (#1283): first why it stopped, then what is saved.
     /// </summary>
@@ -2316,8 +2353,23 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         IsSavingRecording = false;
         RecordingSaved = result.IsSaved;
+        var storageStop = earlyEnd == StorageAlmostFull && IsStreaming
+            ? result switch
+            {
+                { IsSaved: true } => StoppedForStorageWhileStreaming,
+                { Problem: not null } => StorageStopNotConfirmedWhileStreaming,
+                _ => StorageStopWithoutSamplesWhileStreaming,
+            }
+            : null;
+        if (storageStop is not null && !result.IsSaved)
+        {
+            // No tap to Logged Data, because no recording is certain to be there. So a tap shows the whole text.
+            _recordingNotice = (storageStop, DescribeEarlyEnd(result, StorageAlmostFull));
+        }
+
         RecordingOutcome = result switch
         {
+            _ when storageStop is not null => storageStop,
             _ when earlyEnd is not null => DescribeEarlyEnd(result, earlyEnd),
             // REC ended the recording and the stream continues (#1144): the portrait banner then
             // has two lines, and landscape a one-line pill. The long text below was cut there, and
@@ -2429,7 +2481,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
                 if (sender is not IChannel { IsOutput: false } channel
                     || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
-                if (sample.IsScaled) { series.ScaledDecimals = sample.ScaledDecimals; }
+                if (sample.IsScaled)
+                {
+                    series.ScaledDecimals = sample.ScaledDecimals;
+                    if (!ReferenceEquals(series.ScaledUnit, sample.ScaledUnit)) { series.ScaledUnit = sample.ScaledUnit; }
+                }
                 var ticks = sample.TimestampTicks;
                 var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
                 if (start == long.MinValue) { start = ticks; }
@@ -3112,7 +3168,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// too (<see cref="PendingDeviceReleases"/>).
     /// </para>
     /// </remarks>
-    private void ReleaseDevice(AbstractStreamingDevice device, bool reboot = false)
+    private void ReleaseDevice(AbstractStreamingDevice device)
     {
         device.PropertyChanged -= OnConnectedDevicePropertyChanged;
         // Before the close below waits for a start in progress.
@@ -3136,13 +3192,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             await start.ConfigureAwait(false);
             try
             {
-                // Reboot sends the reboot command, then disconnects (#628).
-                if (reboot) { device.Reboot(); }
-                else { device.Disconnect(); }
+                device.Disconnect();
             }
             catch (Exception ex)
             {
-                AppLogger.Instance.Warning(ex, $"Mobile: the {(reboot ? "reboot" : "close")} of {device.Name} failed");
+                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.Name} failed");
             }
         });
         PendingDeviceReleases.Process.Add(key, close);
@@ -3207,7 +3261,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var parts = new List<string>(2);
         var firmware = device.Metadata.FirmwareVersion;
         if (!string.IsNullOrWhiteSpace(firmware)) { parts.Add($"FW {firmware}"); }
-        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.IpAddress;
+        var address = device.ConnectionType == ConnectionType.Usb ? "USB" : device.DisplayIdentifier;
         if (!string.IsNullOrWhiteSpace(address) && address != device.ShortLabel) { parts.Add(address); }
         return parts.Count == 0 ? "Connected" : string.Join("  •  ", parts);
     }

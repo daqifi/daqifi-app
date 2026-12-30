@@ -640,7 +640,7 @@ public sealed class MobileDeviceSheetTests : IDisposable
         Assert.DoesNotContain(_device, ConnectionManager.Instance.ConnectedDevices);
 
         await _shell.PendingRelease("192.168.4.1").WaitAsync(ReleaseTimeout);
-        Assert.Contains(ScpiMessageProducer.RebootDevice.Data, _device.Sent);
+        Assert.True(_transport.WaitForSentText(ScpiMessageProducer.RebootDevice.Data.Trim(), TimeSpan.Zero));
         Assert.Equal(1, _device.DisconnectCalls);
     }
 

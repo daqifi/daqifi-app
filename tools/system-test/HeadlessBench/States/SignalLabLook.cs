@@ -70,24 +70,7 @@ internal static partial class HeadlessBench
 
     private static double LookValue(int channel, long frame) => LookValue(channel, frame / (double)LabRateHz);
 
-    internal static double LookValue(int channel, double t)
-    {
-        var frame = Math.Round(t * LabRateHz);
-        var random = Math.Sin(frame * 12.9898 + channel * 78.233) * 43758.5453;
-        var noise = random - Math.Floor(random) - 0.5;
-        double Tone(double hz, double height) => height * Math.Sin(2 * Math.PI * hz * t);
-        var value = channel switch
-        {
-            // A motor with an unbalance, two harmonics and the mains hum; a slow drift; a clean tone.
-            0 => 2.5 + Tone(29.5, 0.9) + Tone(59, 0.25) + Tone(88.5, 0.08) + Tone(180, 0.03) + 0.05 * noise,
-            1 => 1.6 + Tone(0.35, 0.5) + Tone(60, 0.03) + 0.02 * noise,
-            2 => 3.4 + Tone(120, 0.2) + 0.01 * noise,
-            // A sensor that holds one value, with the noise of the converter.
-            _ => 0.7 + 0.0016 * Math.Sqrt(-2 * Math.Log(1 - (noise + 0.5))) * Math.Cos(frame * 2.399963),
-        };
-        // The converter has 4096 steps on 5 V.
-        return Math.Round(value * 4096 / 5) * 5 / 4096;
-    }
+    internal static double LookValue(int channel, double t) => Daqifi.Demo.DemoSignals.Volts(Math.Min(channel, 3), t);
 
     private static bool HasNewestColumn(Spectrogram? spectrogram)
     {
@@ -1038,6 +1021,7 @@ internal static partial class HeadlessBench
             Capture(host, $"lab-phone-recorded-limits-{session.ID}");
             var row = host.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LimitRow).Bounds.Height;
             Step(1, "LAB-LOOK", $"phone-recorded-limits-{session.ID}", isDone && row >= 44, $"a row is {row:F0} high", null, 0);
+            CheckPhoneLimitBoxes(host, view, viewer, session.ID);
             var rows = RowsOfTheLists(host);
             Step(1, "LAB-LOOK", $"phone-recorded-lists-{session.ID}", rows.Count > 1 && rows.All(h => h >= 44),
                 $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);

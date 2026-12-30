@@ -267,7 +267,44 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     public bool AppliesScaling => IsScalingActive && HasValidExpression;
 
     /// <summary>The scaling that an open recording keeps: no expression for raw values.</summary>
-    private sealed record HeldScaling(Expression? Expression, byte Decimals);
+    private sealed record HeldScaling(Expression? Expression, byte Decimals, string? Unit);
+
+    /// <inheritdoc />
+    [NotMapped]
+    public string ScaledUnit
+    {
+        get => Volatile.Read(ref _scaledUnit) ?? string.Empty;
+        set
+        {
+            var unit = CleanUnit(value);
+            if (unit != Volatile.Read(ref _scaledUnit)) { Volatile.Write(ref _scaledUnit, unit); }
+            // Always, so that a box shows the text without what the unit cannot hold.
+            OnPropertyChanged();
+        }
+    }
+
+    // Null, never empty, with no unit. Written on the UI thread, read on the device reader thread.
+    private string? _scaledUnit;
+
+    /// <summary>The most characters of a unit: enough for "m³/h" or "µmol/m²/s", and short enough for a plot.</summary>
+    internal const int MaxUnitLength = 12;
+
+    /// <summary>
+    /// <paramref name="text"/> as a unit, or null when nothing is left. A unit has no brackets, because a CSV header
+    /// has it in brackets, and it is not the text that marks a digital column there.
+    /// </summary>
+    internal static string? CleanUnit(string? text)
+    {
+        var unit = new string([.. (text ?? string.Empty).Where(c => !char.IsControl(c) && !char.IsSurrogate(c) && c is not ('(' or ')' or '[' or ']'))]).Trim();
+        if (unit.Length > MaxUnitLength) { unit = unit[..MaxUnitLength].TrimEnd(); }
+        return unit.Length == 0 || unit == Logger.RecordedChannel.DIGITAL_UNIT ? null : unit;
+    }
+
+    /// <inheritdoc />
+    [NotMapped]
+    public double? UnscaledValue => Volatile.Read(ref _unscaledValue) is var value && double.IsNaN(value) ? null : value;
+
+    private double _unscaledValue = double.NaN;
 
     // For the samples that Expression scales. Written on the UI thread before Expression is.
     private byte _scaledDecimals;
@@ -278,7 +315,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// <inheritdoc />
     public void HoldScaling()
     {
-        Hold(new HeldScaling(AppliesScaling ? Expression : null, _scaledDecimals));
+        Hold(new HeldScaling(AppliesScaling ? Expression : null, _scaledDecimals, _scaledUnit));
         if (ShowsScaleExpressionError)
         {
             ScaleResultsRejected?.Invoke(this);
@@ -287,7 +324,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
 
     /// <inheritdoc />
     public void HoldScalingOf(IChannel? recorded) =>
-        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null, 0));
+        Hold((recorded as AbstractChannel)?._heldScaling ?? new HeldScaling(null, 0, null));
 
     /// <inheritdoc />
     public void ReleaseScaling() => Hold(null);
@@ -510,10 +547,17 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
             // phone's watchdog counts these to decide whether the connection is alive (#540).
             if (value != null)
             {
+                Volatile.Write(ref _unscaledValue, value.Value);
                 SampleReceived?.Invoke(this, EventArgs.Empty);
             }
+            else
+            {
+                // The stream stopped: the last voltage is no longer the one on the input.
+                Volatile.Write(ref _unscaledValue, double.NaN);
+            }
 
-            if (expression != null && value != null && !TryScale(expression, value, held?.Decimals ?? _scaledDecimals))
+            if (expression != null && value != null && !TryScale(
+                    expression, value, held?.Decimals ?? _scaledDecimals, held is not null ? held.Unit : Volatile.Read(ref _scaledUnit)))
             {
                 // Dropped, not published: the previous sample stays the active one, and no logger
                 // sees this one. A gap in the data is true; the raw value in scaled units is not,
@@ -560,7 +604,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     /// INVALID EXPRESSION about an expression that was valid (#540).
     /// </para>
     /// </remarks>
-    private bool TryScale(Expression expression, DataSample sample, byte decimals)
+    private bool TryScale(Expression expression, DataSample sample, byte decimals, string? unit)
     {
         if (!ScaleExpressionReader.TryScale(expression, sample.Value, out var scaledValue, out var reason))
         {
@@ -571,6 +615,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         sample.Value = scaledValue;
         sample.IsScaled = true;
         sample.ScaledDecimals = decimals;
+        sample.ScaledUnit = unit;
         return true;
     }
 

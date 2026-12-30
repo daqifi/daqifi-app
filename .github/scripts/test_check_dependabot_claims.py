@@ -315,6 +315,24 @@ def main() -> int:
               run_glob("--dependabot-config",
                        os.path.join(repo, ".github/empty.yml")).returncode)
 
+        # The entry for GitHub Actions says `directory: /`. It must not widen the
+        # scope of the NuGet check to the unmanaged head.
+        with open(os.path.join(repo, ".github/dependabot.yml"),
+                  encoding="utf-8") as handle:
+            nuget_only = handle.read()
+        put(".github/with-actions.yml", nuget_only.rstrip("\n") + "\n" + "\n".join([
+            "  - package-ecosystem: github-actions",
+            "    directory: /",
+            "    schedule:",
+            "      interval: weekly",
+        ]) + "\n")
+        result = run_glob("--dependabot-config",
+                          os.path.join(repo, ".github/with-actions.yml"))
+        check("--glob: an entry for GitHub Actions does not widen the scope", 0,
+              result.returncode)
+        check("--glob: the unmanaged project stays out with that entry",
+              False, "App.iOS" in result.stdout)
+
         # `directory: /` (the singular form, whole repo) must scope to everything,
         # including the head that has no dependabot entry of its own.
         put(".github/root.yml", "\n".join([

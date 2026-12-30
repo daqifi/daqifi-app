@@ -11,7 +11,7 @@ namespace Daqifi.Avalonia.Tests;
 
 /// <summary>
 /// Issue #538, the second barrier: <see cref="ConnectionManager.Disconnect"/> and
-/// <see cref="ConnectionManager.Reboot"/> leave the device of a firmware update alone. The firmware
+/// <see cref="ConnectionManager.RebootAsync"/> leave the device of a firmware update alone. The firmware
 /// update uses that device's connection until it ends. The drop paths already obeyed
 /// <c>DeviceBeingUpdated</c> (issue #738); these two user paths did not, so a click on DISCONNECT
 /// or REBOOT during the write disposed the connection and the update failed.
@@ -219,16 +219,16 @@ public class ConnectionManagerFirmwareUpdateGuardTests
     }
 
     [Fact]
-    public void Reboot_sends_nothing_to_the_device_of_a_firmware_update()
+    public async Task Reboot_sends_nothing_to_the_device_of_a_firmware_update()
     {
         var manager = NewManager();
         var device = Connected(manager, "SN-538-B");
         manager.DeviceBeingUpdated = device;
 
-        manager.Reboot(device);
+        Assert.False(await manager.RebootAsync(device));
 
         Assert.Contains(device, manager.ConnectedDevices);
-        Assert.Empty(device.SentMessages);
+        Assert.Equal(0, device.RebootCalls);
         Assert.Equal(0, device.DisconnectCalls);
     }
 
@@ -238,19 +238,19 @@ public class ConnectionManagerFirmwareUpdateGuardTests
     /// does send the reboot command when nothing stops it.
     /// </summary>
     [Fact]
-    public void Without_an_update_disconnect_and_reboot_remove_the_device()
+    public async Task Without_an_update_disconnect_and_reboot_remove_the_device()
     {
         var manager = NewManager();
         var disconnected = Connected(manager, "SN-538-C");
         var rebooted = Connected(manager, "SN-538-D");
 
         manager.Disconnect(disconnected);
-        manager.Reboot(rebooted);
+        Assert.True(await manager.RebootAsync(rebooted));
 
         Assert.DoesNotContain(disconnected, manager.ConnectedDevices);
         Assert.Equal(1, disconnected.DisconnectCalls);
         Assert.DoesNotContain(rebooted, manager.ConnectedDevices);
-        Assert.Single(rebooted.SentMessages);
+        Assert.Equal(1, rebooted.RebootCalls);
         Assert.Equal(1, rebooted.DisconnectCalls);
     }
 

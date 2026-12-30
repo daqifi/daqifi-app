@@ -44,12 +44,15 @@
         <Grid ColumnDefinitions="*,*" ColumnSpacing="8" Margin="0,6,0,0">
             <StackPanel Spacing="6">
                 <TextBlock Text="LEVEL" Classes="readoutLabel"/>
+                <!-- Android only: the number pad of an iPhone has no minus. -->
                 <TextBox x:Name="LevelBox" Text="{Binding EditLevel, Mode=TwoWay}" PlaceholderText="3.0"
+                         TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
                          AutomationProperties.AutomationId="AlarmLevel" AutomationProperties.Name="Alarm level"/>
             </StackPanel>
             <StackPanel Grid.Column="1" Spacing="6">
                 <TextBlock Text="HYSTERESIS" Classes="readoutLabel"/>
                 <TextBox Text="{Binding EditHysteresis, Mode=TwoWay}" PlaceholderText="0"
+                         TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
                          AutomationProperties.Name="Alarm hysteresis"/>
             </StackPanel>
         </Grid>

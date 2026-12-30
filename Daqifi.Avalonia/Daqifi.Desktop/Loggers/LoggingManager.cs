@@ -370,7 +370,9 @@ public partial class LoggingManager : ObservableObject
                 {
                     try
                     {
-                        return PersistSessionSampleCount(sessionToFinalize, gaps);
+                        var (count, canTryAgain) = PersistSessionSampleCount(sessionToFinalize, gaps);
+                        if (canTryAgain) { _ = SaveSampleCountLaterAsync(sessionToFinalize, gaps); }
+                        return count;
                     }
                     finally
                     {
@@ -556,7 +558,8 @@ public partial class LoggingManager : ObservableObject
     private Dictionary<IChannel, RecordedChannel> ChannelsForNewSession() =>
         NamesForNewSession().ToDictionary(
             entry => entry.Key,
-            entry => new RecordedChannel(entry.Value, entry.Key.PhysicalName, entry.Key.AppliesScaling),
+            entry => new RecordedChannel(entry.Value, entry.Key.PhysicalName, entry.Key.AppliesScaling,
+                entry.Key is { IsAnalog: true, AppliesScaling: true, ScaledUnit: { Length: > 0 } unit } ? unit : null),
             (IEqualityComparer<IChannel>)ReferenceEqualityComparer.Instance);
 
     /// <summary>Whether two channel lists have the same channels and say the same of each.</summary>
@@ -770,6 +773,20 @@ public partial class LoggingManager : ObservableObject
     /// count. A seam so that a test of a writer that does not finish takes less than 10 s.
     /// </summary>
     internal TimeSpan SessionSaveWait { get; set; } = TimeSpan.FromSeconds(10);
+
+    /// <summary>
+    /// How often a save that got no count tries again (<see cref="SaveSampleCountLaterAsync"/>). A seam for the tests.
+    /// </summary>
+    internal TimeSpan LateSaveInterval { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>
+    /// The gate of the app shell, for the late tries. Each shell gives it at the start of a recording. Without it
+    /// there are no late tries.
+    /// </summary>
+    internal SessionStoreGate? SessionStore { get; set; }
+
+    /// <summary>With <see cref="LateSaveInterval"/> this is one hour. After that, the next start of the app counts.</summary>
+    private const int LATE_SAVE_ATTEMPTS = 720;
 
     /// <summary>How a session save puts its result on the UI thread.</summary>
     internal UiThread UiThread { get; set; } = UiThread.App;
@@ -1674,11 +1691,13 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     /// <returns>
     /// The committed count, or null when it is not confirmed: the writer still held samples after
-    /// the wait (slow or failing writes), or the count itself failed. A null result writes no
-    /// count, so <see cref="BackfillMissingSampleCounts"/> repairs it at the next start of the app
-    /// (not before: it does not count a recording of this process, see #1181).
+    /// the wait (slow or failing writes), or the count itself failed. Then no count is stored, and
+    /// <see cref="SaveSampleCountLaterAsync"/> tries again. When the app ends before that,
+    /// <see cref="BackfillMissingSampleCounts"/> counts at the next start (not before: it does not
+    /// count a recording of this process, see #1181). A recording that was deleted needs no other try.
     /// </returns>
-    private long? PersistSessionSampleCount(LoggingSession session, (long Gaps, TimeSpan Time)? gaps)
+    private (long? Count, bool CanTryAgain) PersistSessionSampleCount(
+        LoggingSession session, (long Gaps, TimeSpan Time)? gaps, bool isLate = false)
     {
         try
         {
@@ -1691,11 +1710,10 @@ public partial class LoggingManager : ObservableObject
             if (dbLogger?.WaitForIdle(SessionSaveWait, session.ID) == false)
             {
                 // The writer did not drain within the wait (slow or failing writes). A count now would be an
-                // undercount, and the backfill only repairs a null count. So the count stays null:
-                // the session list at the next start of the app counts the rows committed by then.
+                // undercount, and the backfill only repairs a null count. So the count stays null for now.
                 AppLogger.Warning(
                     $"Sample count for session {session.ID} left unset: the database writer did not drain within {SessionSaveWait.TotalSeconds:0.#} s.");
-                return null;
+                return (null, true);
             }
 
             long? gapCount = gaps?.Gaps;
@@ -1719,7 +1737,7 @@ public partial class LoggingManager : ObservableObject
             if (updated != 1)
             {
                 AppLogger.Warning($"Sample count for session {session.ID} not saved: its row is not in the database any more.");
-                return null;
+                return (null, false);
             }
 
             // The desktop list shows the row from the stop on, so it reads the duration here (#1220).
@@ -1762,12 +1780,45 @@ public partial class LoggingManager : ObservableObject
                 session.MissingSeconds = missingSeconds;
             });
 
-            return count;
+            return (count, false);
         }
         catch (Exception ex)
         {
-            AppLogger.Error(ex, $"Failed to persist sample count for session {session?.ID}");
-            return null;
+            // One report is enough: a full storage fails each later try too.
+            if (!isLate) { AppLogger.Error(ex, $"Failed to persist sample count for session {session.ID}"); }
+            return (null, true);
+        }
+    }
+
+    /// <summary>
+    /// Saves the count of a recording that could not get one at its stop, for example because the storage was
+    /// full (#1676). It waits until the writer has stored the last sample. Before, the recording stayed
+    /// without a count until the next start of the app, and its gaps were never stored.
+    /// </summary>
+    /// <remarks>
+    /// Each try holds a claim on the store, so DELETE ALL can't replace the database file under it. Nothing is held
+    /// between the tries.
+    /// </remarks>
+    private async Task SaveSampleCountLaterAsync(LoggingSession session, (long Gaps, TimeSpan Time)? gaps)
+    {
+        for (var attempt = 0; attempt < LATE_SAVE_ATTEMPTS; attempt++)
+        {
+            await Task.Delay(LateSaveInterval).ConfigureAwait(false);
+            if (Loggers.OfType<DatabaseLogger>().Any(logger => logger.HasUnsavedSamplesOf(session.ID))) { continue; }
+
+            using var claim = SessionStore?.TryBeginLateSave();
+            if (claim is null) { continue; }
+
+            // DELETE ALL then says that a recording is being saved, and not that an import runs.
+            Interlocked.Increment(ref _sessionsBeingSaved);
+            try
+            {
+                if (!PersistSessionSampleCount(session, gaps, isLate: true).CanTryAgain) { return; }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _sessionsBeingSaved);
+            }
         }
     }
 

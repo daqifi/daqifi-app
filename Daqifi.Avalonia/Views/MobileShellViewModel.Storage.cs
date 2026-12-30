@@ -89,11 +89,14 @@ public partial class MobileShellViewModel
             {
                 AppLogger.Instance.AddBreadcrumb(
                     "logging", $"Mobile recording stopped: {e.AvailableMegabytes} MB of storage free", BreadcrumbLevel.Warning);
-                StopRecordingKeepStreaming("The storage is almost full, so the recording stopped.");
+                StopRecordingKeepStreaming(StorageAlmostFull);
             }
         });
         return null;
     }
+
+    /// <summary>Why the check ended a recording. The stream goes on.</summary>
+    private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
 
     /// <summary>
     /// Starts the checks. Called when <see cref="IsRecording"/> is set, because the first check comes at once.
