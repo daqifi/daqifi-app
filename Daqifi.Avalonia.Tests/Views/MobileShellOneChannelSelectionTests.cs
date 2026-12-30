@@ -421,6 +421,47 @@ public sealed class MobileShellOneChannelSelectionTests : IDisposable
         }
     }
 
+    /// <summary>The demo starts by itself, so a start that waits must not become a recording. A tap on Start can.</summary>
+    [Theory]
+    [InlineData(false, false, 0)]
+    [InlineData(true, false, 1)]
+    [InlineData(false, true, 0)]
+    public async Task A_queued_preview_never_records(bool tapsStart, bool logsToDevice, int recordings)
+    {
+        var recorder = new MobileShellStartOffUiThreadTests.CountingRecorder();
+        _shell.Recorder = recorder;
+        var release = await HoldTheDeviceAsync(_core);
+        try
+        {
+            Connect();
+            _shell.RecordStream = true;
+            _shell.RestartStreamAsPreview();
+            Assert.Equal("Turning on the channels. Streaming starts when they are on.", _shell.Status);
+            if (tapsStart) { _shell.StreamToggleCommand.Execute(null); }
+            if (logsToDevice)
+            {
+                // The way of the app needs a device on USB.
+                typeof(Daqifi.Desktop.Device.AbstractStreamingDevice).GetProperty(nameof(_device.Mode))!
+                    .GetSetMethod(nonPublic: true)!.Invoke(_device, [Daqifi.Desktop.Device.DeviceMode.LogToDevice]);
+            }
+        }
+        finally
+        {
+            await release();
+        }
+
+        await Eventually.True(() => SelectedInPicker().Length == AnalogPorts);
+        if (!logsToDevice)
+        {
+            // The start sets the status last.
+            await Eventually.True(() => _shell.IsStreaming
+                && _shell.Status.StartsWith(tapsStart ? "Waiting for the first sample" : "Streaming", StringComparison.Ordinal));
+        }
+        Assert.Equal(!logsToDevice, _shell.IsStreaming);
+        Assert.False(_shell.IsLoggingToDevice);
+        Assert.Equal(recordings, recorder.Starts);
+    }
+
     /// <summary>
     /// Review of PR #841: a Start queued for one connection must not run on the next. A reconnect
     /// before the window ends cancels it.

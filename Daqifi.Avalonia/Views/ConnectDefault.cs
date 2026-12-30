@@ -15,11 +15,11 @@ namespace Daqifi.Avalonia.Views;
 /// on waits here, and runs when they are.
 /// </summary>
 /// <remarks>Call it on the UI thread, where the device also announces a channel change.</remarks>
-/// <param name="startStream">Starts the stream of a device, for a Start that waited.</param>
+/// <param name="startStream">Starts the stream of a device, for a Start that waited. True for a preview, which records nothing.</param>
 internal sealed class ConnectDefault(
     Func<TimeProvider> clock,
     Action<Action> postToUiThread,
-    Action<IStreamingDevice> startStream)
+    Action<IStreamingDevice, bool> startStream)
 {
     /// <summary>How long a Start waits before it streams whatever is active.</summary>
     public static readonly TimeSpan Window = TimeSpan.FromSeconds(5);
@@ -34,6 +34,7 @@ internal sealed class ConnectDefault(
         public HashSet<(ChannelType Type, int Index)> Keys { get; } = [.. channels.Select(c => (c.Type, c.Index))];
         public long RequestedAt => requestedAt;
         public bool StartIsQueued { get; set; }
+        public bool StartIsPreview { get; set; }
 
         /// <summary>
         /// Fires once at the end of <see cref="Window"/>, so a queued Start still runs when the
@@ -94,7 +95,8 @@ internal sealed class ConnectDefault(
     /// Makes a Start wait for the channels that are not on yet. Returns <c>false</c> when there is
     /// nothing to wait for: they are on, or the window is over. The caller then starts at once.
     /// </summary>
-    public bool TryQueueStart()
+    /// <param name="preview">The start must not record, whatever the Record switch says when it runs. The last call counts.</param>
+    public bool TryQueueStart(bool preview = false)
     {
         if (_landing is not { } landing) { return false; }
         if (IsOver(landing))
@@ -103,6 +105,7 @@ internal sealed class ConnectDefault(
             return false;
         }
         landing.StartIsQueued = true;
+        landing.StartIsPreview = preview;
         return true;
     }
 
@@ -134,7 +137,7 @@ internal sealed class ConnectDefault(
     {
         if (!ReferenceEquals(landing, _landing)) { return; }
         Cancel();
-        if (landing.StartIsQueued) { startStream(landing.Device); }
+        if (landing.StartIsQueued) { startStream(landing.Device, landing.StartIsPreview); }
     }
 
     /// <summary>Whether every channel is on, or the window ended and the timer is late.</summary>

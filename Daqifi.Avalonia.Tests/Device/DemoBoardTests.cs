@@ -54,7 +54,7 @@ public sealed class DemoBoardTests
             Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
             var analog = device.DataChannels.Where(c => c.Type == ChannelType.Analog && !c.IsOutput).OrderBy(c => c.Index).ToList();
 
-            new ConnectDefault(() => TimeProvider.System, action => action(), _ => { }).Apply(device, analog, new ChannelSetMemory());
+            new ConnectDefault(() => TimeProvider.System, action => action(), (_, _) => { }).Apply(device, analog, new ChannelSetMemory());
 
             await Eventually.True(() => device.DataChannels.Any(c => c.IsActive));
             Assert.Equal([0, 1, 2], device.DataChannels.Where(c => c.IsActive).Select(c => c.Index).Order());

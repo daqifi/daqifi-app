@@ -113,7 +113,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _connectDefault = new ConnectDefault(
             () => WatchdogClock,
             action => PostToUiThread(action),
-            device => { if (ReferenceEquals(_connected, device) && !IsStreaming) { StreamToggle(); } });
+            RunQueuedStart);
         Discovery = new DiscoverySweep(
             action => PostToUiThread(action),
             (reply, key) => new MobileDeviceItem(this, reply, key),
@@ -1496,17 +1496,28 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// must not start a new one (review of PR #1156). With no input active, nothing starts, and the
     /// stream waits for one (#1340).
     /// </summary>
-    private void RestartStreamAsPreview()
+    internal void RestartStreamAsPreview()
     {
         _previewWaitsForInput = _connected is { } device && ActiveStreamedInputs(device).Count == 0;
-        ToggleStream(record: false);
+        ToggleStream(record: false, preview: true);
+    }
+
+    /// <summary>
+    /// Runs a start that waited for the connect default. A preview stays one: it must not record, on the phone or on
+    /// the SD card. A tap on Start uses the switches as they are now.
+    /// </summary>
+    private void RunQueuedStart(IStreamingDevice device, bool preview)
+    {
+        if (!ReferenceEquals(_connected, device) || IsStreaming) { return; }
+        if (!preview) { StreamToggle(); }
+        else if (!IsLogToDeviceMode) { RestartStreamAsPreview(); }
     }
 
     /// <summary>
     /// The stream button: stops the run, or starts a stream that records when <paramref name="record"/>
-    /// is true.
+    /// is true. A <paramref name="preview"/> was not asked for with the button, so it stays without a recording when it has to wait.
     /// </summary>
-    private void ToggleStream(bool record)
+    private void ToggleStream(bool record, bool preview = false)
     {
         var device = _connected;
         // The device is still starting (#887). The button is disabled then; this also stops a
@@ -1528,7 +1539,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         EndDeviceLogStopConfirmation();
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
-        if (_connectDefault.TryQueueStart())
+        if (_connectDefault.TryQueueStart(preview))
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped Start streaming — waiting for the connect default");
             Status = StartsWhenChannelsAreOn;

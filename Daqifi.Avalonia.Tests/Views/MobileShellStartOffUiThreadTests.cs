@@ -553,7 +553,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         }
     }
 
-    private sealed class CountingRecorder : IMobileStreamRecorder
+    internal sealed class CountingRecorder : IMobileStreamRecorder
     {
         public int Starts { get; private set; }
         public int Stops { get; private set; }
