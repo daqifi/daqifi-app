@@ -29,6 +29,18 @@ public partial class LoggedSessionsMobileView : UserControl
         ViewVisibility<LoggedSessionsMobileViewModel>.Track(this, static (vm, visible) => vm.SetViewVisible(visible));
     }
 
+    /// <summary>The keyboard is open for a limit in the signal lab. The styles then leave the limits alone on the page.</summary>
+    public static readonly StyledProperty<bool> IsTypingLimitProperty =
+        AvaloniaProperty.Register<LoggedSessionsMobileView, bool>(nameof(IsTypingLimit));
+
+    public bool IsTypingLimit { get => GetValue(IsTypingLimitProperty); set => SetValue(IsTypingLimitProperty, value); }
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == IsTypingLimitProperty) { Classes.Set("typing", IsTypingLimit); }
+    }
+
     /// <summary>The part of the viewer's height that the portrait legend can take (#1137).</summary>
     internal const double PortraitLegendShare = 0.35;
 

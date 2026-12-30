@@ -52,6 +52,8 @@ internal static partial class AvaloniaCapture
                 Pump();
                 setKeyboard.Invoke(mobile, [keyboard]);
                 Pump();
+                bool IsOpenForPages() => Daqifi.Avalonia.Views.Mobile.KeyboardState.GetIsOpen(mobile.FindControl<MobileShellView>("StreamView")!);
+                if (!IsOpenForPages()) { problems.Add("the pages do not know that the keyboard is open"); }
                 foreach (var box in boxes)
                 {
                     box.Focus();
@@ -65,6 +67,7 @@ internal static partial class AvaloniaCapture
 
                 setKeyboard.Invoke(mobile, [default(Rect)]);
                 Pump();
+                if (IsOpenForPages()) { problems.Add("the pages do not know that the keyboard closed"); }
                 if (content.FindAncestorOfType<OverlayPopupHost>() is { RenderTransform: not null })
                 {
                     problems.Add("the popup is not back in its place after the keyboard closed");

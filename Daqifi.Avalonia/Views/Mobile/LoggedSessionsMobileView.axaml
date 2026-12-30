@@ -21,6 +21,13 @@
        StorageMobileView's ctor, hands this view a new LoggedSessionsMobileViewModel. Neither item
        template declares anything: their scopes are inferred from Sessions and ViewerChannels, and
        the row buttons' $parent[ItemsControl].DataContext reaches back out to the view model. -->
+  <mobile:LoggedSessionsMobileView.IsTypingLimit>
+    <MultiBinding Converter="{x:Static BoolConverters.And}">
+      <Binding Path="(mobile:KeyboardState.IsOpen)" RelativeSource="{RelativeSource Self}" />
+      <Binding Path="Lab.IsOpen" FallbackValue="False" />
+      <Binding Path="Lab.IsLimits" FallbackValue="False" />
+    </MultiBinding>
+  </mobile:LoggedSessionsMobileView.IsTypingLimit>
   <UserControl.Styles>
     <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
     <!-- The session viewer's layout (#1021). In portrait the title, the channel chips and the plot
@@ -116,6 +123,18 @@
     <Style Selector="mobile|LoggedSessionsMobileView.wide Panel.viewerPlot">
       <Setter Property="Grid.ColumnSpan" Value="1"/>
       <Setter Property="Margin" Value="0,52,0,0"/>
+    </Style>
+
+    <!-- The user types a limit in the signal lab: only that is above the keyboard. With all of the parts, the
+         boxes had no room on a small phone or on a phone on its side. -->
+    <Style Selector="mobile|LoggedSessionsMobileView.typing Grid.viewerHeader, mobile|LoggedSessionsMobileView.typing ScrollViewer.viewerLegend, mobile|LoggedSessionsMobileView.typing Grid.labFooter, mobile|LoggedSessionsMobileView.wide.typing Grid.labHead">
+      <Setter Property="IsVisible" Value="False"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide.typing Panel.viewerPlot">
+      <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style Selector="ScrollViewer.viewerLegend.noPlot">
+      <Setter Property="IsVisible" Value="False"/>
     </Style>
 
     <!-- Legend chips (#1137). A tap shows or hides the channel, as on the desktop legend. The chip
@@ -413,7 +432,7 @@
 
         <!-- Legend chips (name + colour swatch matching each plotted line). A tap shows or hides
              the channel (#1137). -->
-        <ScrollViewer x:Name="ViewerLegend" Classes="viewerLegend" IsVisible="{Binding !ViewerHasStatus}">
+        <ScrollViewer x:Name="ViewerLegend" Classes="viewerLegend" Classes.noPlot="{Binding ViewerHasStatus}">
           <DockPanel>
             <Button Classes="legendAll" DockPanel.Dock="Top" HorizontalAlignment="Left"
                     Command="{Binding ToggleAllViewerChannelsCommand}"
