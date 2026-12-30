@@ -2327,7 +2327,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// The banner of a recording that ended because the storage is almost full, while the stream goes on. The long
     /// text was cut after its reason. It is in the notification and on the Notifications page.
     /// </summary>
-    public const string StoppedForStorageWhileStreaming = "Storage full, stopped. See Logged Data.";
+    public const string StoppedForStorageWhileStreaming = "Storage full. See Logged Data.";
 
     /// <summary>The same, when the save is not confirmed. A tap shows the long text.</summary>
     public const string StorageStopNotConfirmedWhileStreaming = "Storage full. Save not confirmed.";

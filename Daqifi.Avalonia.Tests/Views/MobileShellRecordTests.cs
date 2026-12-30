@@ -1388,7 +1388,7 @@ public sealed class MobileShellRecordTests : IDisposable
         _recorder.Complete(new RecordingResult("Session_7", 1_600, null));
         await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
         // Whole in the two lines of the banner. The long text was cut there.
-        Assert.Equal("Storage full, stopped. See Logged Data.", _shell.RecordingOutcome);
+        Assert.Equal("Storage full. See Logged Data.", _shell.RecordingOutcome);
         Assert.Equal("Tap to open Logged Data", _shell.RecordingOutcomeTapHelp);
         Assert.True(_shell.ShowRecordingWarning);
     }
