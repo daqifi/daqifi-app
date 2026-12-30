@@ -1828,6 +1828,7 @@ internal static partial class AvaloniaCapture
         // In its own window, with its own sheet view-model: see DeviceSheetFits.cs.
         CheckDeviceSheetFits(mobile);
         CheckDeviceSpokenNames(mobile, host); // DeviceSpokenNames.cs
+        CheckListsSpokenNames(mobile); // ListsSpokenNames.cs
         CheckDeviceAnswerInView(mobile); // DeviceAnswerInView.cs
         // In its own window, with its own view-model: see ChannelTilesStayPut.cs (#1287).
         CheckChannelTilesStayPut();

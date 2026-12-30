@@ -77,6 +77,9 @@ public sealed class LabSignal
 
     public string Unit => _unit();
 
+    /// <summary>What a screen reader says for a choice of a list. It does not read the item template.</summary>
+    public override string ToString() => Name;
+
     /// <summary>
     /// True one time after the user changed the scale expression, or turned it on or off. The samples from before that are
     /// other numbers, possibly in another unit.
