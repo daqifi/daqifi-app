@@ -489,6 +489,7 @@
     // How much detail this view needs, and which parts that is.
     const from = partAt(view.a), to = partAt(view.b), rows = rowAt(view.b) - rowAt(view.a);
     const detail = { from: Math.max(0, view.a <= parts[from].first ? from - 1 : from), to: Math.min(parts.length - 1, view.b >= parts[to].last ? to + 1 : to), fine: rows <= w * 256 };
+    const strip = stripNeeds().filter(([p]) => arrived(p));
     if (detail.fine) {
       const need = [];
       for (let p = detail.from; p <= detail.to; p++) if (arrived(p)) for (const channel of shown) if (!peek(p + ':' + channel.c)) need.push([p, channel.c]);
@@ -496,8 +497,8 @@
       need.sort((x, y) => Math.abs(x[0] - middle) - Math.abs(y[0] - middle));
       const bytes = (detail.to - detail.from + 1) * (shown.length * 2.2 + 1) * 32768 * 8;      // a channel that misses rows has its own times
       cacheLimit = Math.max(box.w < 600 ? 48e6 : 96e6, bytes * 1.5);
-      want(need);
-    } else want([]);
+      want(need.concat(strip));
+    } else want(strip);
 
     const drawn = new Map(shown.map(channel => [channel, columns(channel, detail, w)]));
     const fontSize = 11;
@@ -650,9 +651,25 @@
   };
 
   // The strip under the graph: the whole recording, with a frame around the part on the screen.
+  // Three lines at most: more of them on this height only hide each other.
+  const stripChannels = () => {
+    const shown = channels.filter(channel => channel.on), analog = shown.filter(channel => !channel.digital);
+    return (analog.length ? analog : shown).slice(0, 3);
+  };
+  const stripKey = (w, h) => `${w}:${h}:${channels.map(channel => +channel.on)}:${parts.filter(part => part.state === 'bad').length}`;
+  /**
+   * The parts that the strip still waits for. In a short recording the overview has fewer steps than the
+   * strip has pixels, so its lowest and highest values make one solid block. Then the strip takes the readings.
+   */
+  const stripNeeds = () => {
+    const w = map.clientWidth, need = [];
+    if (rowSum > w * 256 || (mapPicture?.fine && mapPicture.key === stripKey(w, map.clientHeight))) return need;
+    for (const part of parts) if (part.state !== 'bad') for (const { c } of stripChannels()) if (!cache.has(part.p + ':' + c)) need.push([part.p, c]);
+    return need;
+  };
   const drawMap = () => {
-    const { w, h } = size(map, mapPen), key = `${w}:${h}:${channels.map(channel => +channel.on)}:${parts.filter(part => part.state === 'bad').length}`;
-    if (!mapPicture || mapPicture.key !== key) {
+    const { w, h } = size(map, mapPen), key = stripKey(w, h), fine = rowSum <= w * 256 && !stripNeeds().length;
+    if (!mapPicture || mapPicture.key !== key || (fine && !mapPicture.fine)) {
       const picture = document.createElement('canvas'), context = picture.getContext('2d');
       picture.width = map.width; picture.height = map.height;
       context.setTransform(map.width / w, 0, 0, map.height / h, 0, 0);
@@ -668,18 +685,18 @@
       }
       context.globalAlpha = 0.75;
       const whole = Math.max(1, Math.floor(w)), saved = view;
-      // Three lines at most: more of them on this height only hide each other.
-      const analog = channels.filter(channel => channel.on && !channel.digital);
-      for (const channel of (analog.length ? analog : channels.filter(channel => channel.on)).slice(0, 3)) {
+      for (const channel of stripChannels()) {
         view = { a: 0, b: end };
-        const shape = columns(channel, { from: 0, to: parts.length - 1, fine: false }, whole);
+        const shape = columns(channel, { from: 0, to: parts.length - 1, fine }, whole);
         view = saved;
         let min = Infinity, max = -Infinity;
-        for (let x = 0; x < whole; x++) { min = Math.min(min, shape.low[x]); max = Math.max(max, shape.high[x]); }
+        const see = (low, high) => { if (low < min && low !== -Infinity) min = low; if (high > max && high !== Infinity) max = high; };
+        if (shape.pieces) for (const { ready: { values }, from, to } of shape.pieces) for (let i = from; i < to; i++) see(values[i], values[i]);
+        else for (let x = 0; x < whole; x++) see(shape.low[x], shape.high[x]);
         const scale = (h - 12) / ((max - min) || 1);
         if (min <= max) drawLine(context, channel, shape, v => h - 4 - (v - min) * scale, 0, whole, 0, end);
       }
-      mapPicture = { key, picture };
+      mapPicture = { key, picture, fine };
     }
     mapPen.clearRect(0, 0, w, h);
     mapPen.drawImage(mapPicture.picture, 0, 0, w, h);
