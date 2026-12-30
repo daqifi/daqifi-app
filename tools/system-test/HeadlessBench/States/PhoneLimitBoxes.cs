@@ -17,7 +17,7 @@ internal static partial class HeadlessBench
     private static void CheckPhoneLimitBoxes(Window host, LoggedSessionsMobileView page, LoggedSessionsMobileViewModel viewer, int id)
     {
         var (width, height, level) = (host.Width, host.Height, viewer.Lab.Limits.LevelText);
-        foreach (var (w, h, hasKeyboard) in new[] { (384, 660, false), (360, 500, false), (320, 470, false), (740, 307, false), (384, 390, true), (360, 230, true), (740, 125, true) })
+        foreach (var (w, h, hasKeyboard) in new[] { (384, 660, false), (360, 560, false), (360, 500, false), (320, 568, false), (320, 470, false), (740, 307, false), (384, 390, true), (360, 230, true), (740, 125, true) })
         {
             foreach (var scale in new[] { 1.0, FontScale.Max })
             {
@@ -52,9 +52,15 @@ internal static partial class HeadlessBench
                     if (text.TextLayout.WidthIncludingTrailingWhitespace > text.Bounds.Width + 0.5) { problems.Add($"'{text.Text}' is cut"); }
                 }
 
+                // The table can never be out of sight: at least one whole row is.
+                var rows = limits.GetVisualDescendants().OfType<ListBox>().Single(l => AutomationProperties.GetAutomationId(l) == "LimitRows");
+                var firstRow = rows.GetVisualDescendants().OfType<ListBoxItem>().FirstOrDefault();
+                var shown = rows.Bounds.Height;
+                if (firstRow == null || shown + 0.5 < firstRow.Bounds.Height || firstRow.Bounds.Height < 43.5) { problems.Add($"the table has {shown:F0} px, a row {firstRow?.Bounds.Height:F0}"); }
+
                 var at = $"{w}x{h}{(hasKeyboard ? "-keyboard" : "")}-{scale:0.0}-{id}";
                 Step(1, "LAB-LOOK", $"phone-limit-boxes-{at}", problems.Count == 0,
-                    problems.Count == 0 ? "both boxes and all texts are whole" : string.Join("; ", problems.Distinct()), Capture(host, $"lab-phone-limit-boxes-{at}"), 0);
+                    problems.Count == 0 ? "both boxes, one row and all texts are whole" : string.Join("; ", problems.Distinct()), Capture(host, $"lab-phone-limit-boxes-{at}"), 0);
             }
         }
 

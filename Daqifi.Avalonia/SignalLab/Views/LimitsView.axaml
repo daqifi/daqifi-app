@@ -81,26 +81,24 @@
                                      AutomationProperties.Name="Hysteresis of the limit"/>
                         </StackPanel>
                     </Grid>
-                    <Panel x:Name="SumsPlace">
-                        <UniformGrid x:Name="Sums" Columns="2" IsVisible="{Binding HasRows}" AutomationProperties.Name="Sums">
-                            <StackPanel Classes="stat">
-                                <TextBlock Text="TIMES" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding Count}" Classes="readoutValue" AutomationProperties.AutomationId="LimitCount"/>
-                            </StackPanel>
-                            <StackPanel Classes="stat">
-                                <TextBlock Text="IN ALL" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding Total}" Classes="readoutValue"/>
-                            </StackPanel>
-                            <StackPanel Classes="stat">
-                                <TextBlock Text="LONGEST" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding Longest}" Classes="readoutValue"/>
-                            </StackPanel>
-                            <StackPanel Classes="stat">
-                                <TextBlock Text="{Binding FarthestTitle}" Classes="readoutLabel"/>
-                                <TextBlock Text="{Binding Farthest}" Classes="readoutValue"/>
-                            </StackPanel>
-                        </UniformGrid>
-                    </Panel>
+                    <UniformGrid x:Name="Sums" Columns="2" IsVisible="{Binding HasRows}" AutomationProperties.Name="Sums">
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="TIMES" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Count}" Classes="readoutValue" AutomationProperties.AutomationId="LimitCount"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="IN ALL" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Total}" Classes="readoutValue"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="LONGEST" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Longest}" Classes="readoutValue"/>
+                        </StackPanel>
+                        <StackPanel Classes="stat">
+                            <TextBlock Text="{Binding FarthestTitle}" Classes="readoutLabel"/>
+                            <TextBlock Text="{Binding Farthest}" Classes="readoutValue"/>
+                        </StackPanel>
+                    </UniformGrid>
                 </StackPanel>
             </ScrollViewer>
         </Border>
