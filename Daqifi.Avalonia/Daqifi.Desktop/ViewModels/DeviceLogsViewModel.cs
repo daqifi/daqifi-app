@@ -1091,15 +1091,23 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         var rows = DeviceFiles.ToList();
         try
         {
-            var imported = await Task.Run(
-                () => new ImportedSessionStore(database, _logger).CompleteImportsFrom(device.DeviceSerialNo));
+            var (imported, withDataLeftOut) = await Task.Run(() =>
+            {
+                var store = new ImportedSessionStore(database, _logger);
+                return (store.CompleteImportsFrom(device.DeviceSerialNo), store.ImportsWithDataLeftOut(device.DeviceSerialNo));
+            });
             // Not without a size: the log can have changed since the import.
             rows.ForEach(row => row.IsImported =
                 row.SizeInBytes is { } bytes && imported.Contains((row.RelativePath, row.CreatedDate, bytes)));
+            // Such a session knows no folder, so with two logs of one name it is not known which one it has.
+            rows.ForEach(row => row.IsImportedWithDataLeftOut =
+                row.SizeInBytes is { } bytes
+                && SdCardSessionImporter.SessionNamesOf(row.FileName).Any(name => withDataLeftOut.Contains((name, row.CreatedDate, bytes)))
+                && rows.Count(other => string.Equals(other.FileName, row.FileName, StringComparison.OrdinalIgnoreCase)) == 1);
         }
         catch (Exception ex)
         {
-            rows.ForEach(row => row.IsImported = false);
+            rows.ForEach(row => row.IsImported = row.IsImportedWithDataLeftOut = false);
             _logger.Warning(ex, "Could not read which SD card logs are already imported");
         }
     }
@@ -1301,7 +1309,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             // Read again, so that a log whose session the user deleted is not left out (#1286).
             await MarkImportedAsync(device);
-            var filesToImport = listed.Where(file => !file.IsImported).ToList();
+            var filesToImport = listed.Where(file => !file.IsImported && !file.IsImportedWithDataLeftOut).ToList();
             var outcome = new ImportAllOutcome
             {
                 TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count - filesToImport.Count,

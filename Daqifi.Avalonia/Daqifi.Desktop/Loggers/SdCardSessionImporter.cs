@@ -425,11 +425,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         using var lease = _sessions.HoldLease();
         var importedAt = TimeZoneInfo.ConvertTime(DateTimeOffset.UtcNow, LocalZone);
         var laterPart = SdCardLogPart.Of(logSession.FileName);
-        var logName = laterPart is null
-            ? Path.GetFileNameWithoutExtension(logSession.FileName)
-            : $"{laterPart.RecordingName} (part {laterPart.Position})";
         var session = _sessions.Create(
-            $"SD Import - {logName}", logSession.CreatedDate ?? importedAt.DateTime,
+            SessionNameOf(logSession.FileName), logSession.CreatedDate ?? importedAt.DateTime,
             source: logSession.CreatedDate is null ? null : hints.Source,
             // The clock of the device wrote a date in the name, and nothing says which zone it was in.
             utcOffset: logSession.CreatedDate is null ? importedAt.Offset : null);
@@ -925,6 +922,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     private static string SessionNameFor(LoggingSession session, AnalogChannelSource source) =>
         source == AnalogChannelSource.Position ? session.Name + NamesByPositionSuffix : session.Name;
 
+    /// <summary>The name of the session of an SD card log, before <see cref="SessionNameFor"/>.</summary>
+    private static string SessionNameOf(string fileName) => SdCardLogPart.Of(fileName) is { } part
+        ? $"SD Import - {part.RecordingName} (part {part.Position})"
+        : $"SD Import - {Path.GetFileNameWithoutExtension(fileName)}";
+
+    /// <summary>The names that an import of <paramref name="fileName"/> can give its session.</summary>
+    internal static IReadOnlyList<string> SessionNamesOf(string fileName) =>
+        [SessionNameOf(fileName), SessionNameOf(fileName) + NamesByPositionSuffix];
 }
 
 /// <summary>

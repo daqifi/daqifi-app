@@ -129,6 +129,29 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             .ToHashSet();
     }
 
+    /// <summary>
+    /// The logs of the device <paramref name="serial"/> that were read to their end and hold data that no import can
+    /// use, such as a last record that was cut: the name that the import gave its session, the start and the size.
+    /// Such a session does not name its log (<see cref="Finish"/>), because the user must not delete that log as one
+    /// that is in the app completely. But to import it again gives the same readings one more time.
+    /// </summary>
+    internal IReadOnlySet<(string Name, DateTime Start, long Bytes)> ImportsWithDataLeftOut(string serial)
+    {
+        if (!DeviceSerials.NamesADevice(serial))
+        {
+            return new HashSet<(string Name, DateTime Start, long Bytes)>();
+        }
+
+        using var context = loggingContext.CreateDbContext();
+        return context.Sessions
+            .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.SourceLogPath == null && s.SourceLogBytes != null)
+            .Select(s => new { s.SourceDeviceSerial, s.Name, s.SessionStart, s.SourceLogBytes })
+            .AsEnumerable()
+            .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
+            .Select(s => (s.Name, s.SessionStart, s.SourceLogBytes!.Value))
+            .ToHashSet();
+    }
+
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>
     /// <param name="batch">The samples.</param>
