@@ -303,7 +303,7 @@
                                        Margin="0,2,0,0"
                                        IsVisible="{Binding ShowDeviceLabel}"/>
                         </StackPanel>
-                        <Button Grid.RowSpan="2" AutomationProperties.Name="Channel settings" HorizontalAlignment="Right"
+                        <Button Grid.RowSpan="2" AutomationProperties.Name="{Binding SettingsName}" HorizontalAlignment="Right"
                                 VerticalAlignment="Bottom"
                                 Width="22" Height="22"
                                 Padding="0"

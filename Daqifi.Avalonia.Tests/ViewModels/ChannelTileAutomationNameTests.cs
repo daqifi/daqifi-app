@@ -62,6 +62,24 @@ public sealed class ChannelTileAutomationNameTests
         Assert.Equal("AI0, analog input, Nyquist 1, inactive", tile.AutomationName);
     }
 
+    /// <summary>On the phone, a screen reader said "⚙" for the gear button of each channel.</summary>
+    [Theory]
+    [InlineData(false, "AI0 settings")]
+    [InlineData(true, "AI0 settings, Nyquist 1")]
+    public void The_gear_button_names_its_channel(bool showDeviceLabel, string expected)
+    {
+        var channel = new AnalogChannel(new RecordingStreamingDevice(), new CoreAnalogChannel(0)) { Name = "AI0" };
+        using var tile = new ChannelTileViewModel(channel, parent: null, deviceName: "Nyquist 1", showDeviceLabel);
+
+        Assert.Equal(expected, tile.SettingsName);
+        foreach (var view in new[] { Desktop, Mobile })
+        {
+            var gear = Assert.Single(System.Xml.Linq.XDocument.Parse(BindingFacts.Source(view)).Descendants(),
+                e => (string?)e.Attribute("AutomationProperties.AutomationId") == "ChannelSettingsButton");
+            Assert.Equal("{Binding SettingsName}", (string?)gear.Attribute("AutomationProperties.Name"));
+        }
+    }
+
     [Fact]
     public void The_name_follows_the_channel_state()
     {

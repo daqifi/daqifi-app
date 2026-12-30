@@ -68,6 +68,12 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// What a screen reader says for the gear button of the tile: "AI0 settings", with the device when the tile
+    /// shows one. The button has only a picture, and a list has many of them.
+    /// </summary>
+    public string SettingsName => ShowDeviceLabel ? $"{Name} settings, {DeviceName}" : $"{Name} settings";
+
     /// <summary>The tile's tooltip: the names in full, because a narrow tile cuts them.</summary>
     // Downstream-only (issues #779, #1429).
     public string ToolTipText => ShowDeviceLabel ? $"{Name}\n{DeviceName}" : Name;
@@ -183,6 +189,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(ToolTipText));
             OnPropertyChanged(nameof(HasCustomName));
             OnPropertyChanged(nameof(FooterLabel));
+            OnPropertyChanged(nameof(SettingsName));
             OnPropertyChanged(nameof(AutomationName));
         }
         else if (e.PropertyName == nameof(IChannel.IsDigitalOn) ||

@@ -81,6 +81,22 @@ public sealed class AlarmTests : IDisposable
         Assert.True(_alarms.HasNotices);
     }
 
+    /// <summary>After a disconnect the notice stays, and it said "AI0 was above 3.000".</summary>
+    [Fact]
+    public void Notice_KeepsItsUnit_WhenTheChannelIsGone()
+    {
+        var alarm = Add(0, "3");
+        Send(0, [1, 3.7, 1]);
+        Eventually(() => alarm.IsShown);
+
+        _signals.Clear();
+        _alarms.Sync();
+
+        Assert.True(alarm.IsWaiting);
+        Assert.Equal("AI0 was above 3.000 V", alarm.Title);
+        Assert.StartsWith("Highest 3.700 V", alarm.Detail);
+    }
+
     [Fact]
     public void Editor_RefusesWhatIsNoNumber_AndASecondSaveDoesNotAddItAgain()
     {
