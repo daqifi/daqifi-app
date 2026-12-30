@@ -41,6 +41,27 @@ public class SessionStoreGateTests
         Assert.NotNull(import);
     }
 
+    /// <summary>#1676: a late save does not stop a rewrite, which gives storage back.</summary>
+    [Fact]
+    public void A_late_save_leaves_a_rewrite_alone_and_holds_off_a_purge()
+    {
+        var gate = new SessionStoreGate();
+        var rewrite = gate.TryBeginRewrite();
+        Assert.NotNull(rewrite);
+        Assert.Null(gate.TryBeginLateSave());
+        Assert.False(rewrite.Stopping.IsCancellationRequested);
+        rewrite.Dispose();
+
+        var save = gate.TryBeginLateSave();
+        Assert.NotNull(save);
+        Assert.Null(gate.TryBeginPurge());
+        save.Dispose();
+
+        using var purge = gate.TryBeginPurge();
+        Assert.NotNull(purge);
+        Assert.Null(gate.TryBeginLateSave());
+    }
+
     /// <summary>The phone reads its session list again at this event, so the import must be over then.</summary>
     [Fact]
     public void AnImport_SaysWhenItEnds_Once()

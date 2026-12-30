@@ -133,8 +133,8 @@ call returns. `ParkedCommandFollower` tells the app when the command has gone ou
    is only one set of import rules and one set of export rules.
 6. `SdCardFailureClassifier` and `SdCardImportReport.cs` make the text that the user reads.
 
-On the desktop, DELETE ALL replaces the database file. `SessionStoreGate` stops an import and
-DELETE ALL from working at the same time. The phone deletes the rows. Its gate
+On the desktop, DELETE ALL replaces the database file. `SessionStoreGate` stops DELETE ALL and an
+import, or a late save of a sample count, from working at the same time. The phone deletes the rows. Its gate
 (`SessionStoreGate.Phone`) stops "Delete all" during an import, and the delete of the session that the
 import writes.
 

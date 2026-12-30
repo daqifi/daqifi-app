@@ -10,6 +10,7 @@ namespace Daqifi.Desktop.Logger;
 /// <remarks>
 /// <para>A recording start claims an import too, while it saves its session row on another thread
 /// (review of #914): a purge in that time would delete the row the recording then records into.</para>
+/// <para>So does a late try to save the sample count of a recording (<see cref="TryBeginLateSave"/>, #1676).</para>
 /// <para>Every import entry point claims an import before it writes, and the purge claims the store
 /// before it starts. A claim is atomic, so there is no window between a check and the work. Imports
 /// may overlap each other (two devices at once); the purge needs the store to itself. Dispose the
@@ -73,6 +74,22 @@ public sealed class SessionStoreGate
     /// <see cref="ImportEnded"/>, which would read the phone's session list again at each start.
     /// </summary>
     internal IDisposable? TryBeginRecordingStart() => Begin(ended: null);
+
+    /// <summary>
+    /// The same claim for a late try to save the sample count of a recording. Null while anything else has the
+    /// store to itself. It does not stop a rewrite, because that gives space back, and a full storage is the usual
+    /// reason for the late try.
+    /// </summary>
+    internal IDisposable? TryBeginLateSave()
+    {
+        lock (_sync)
+        {
+            if (_purging || _rewrite is not null) { return null; }
+            _imports++;
+        }
+
+        return new Claim(() => { lock (_sync) { _imports--; } });
+    }
 
     private Claim? Begin(Action? ended)
     {

@@ -670,6 +670,8 @@ public sealed class StartOffUiThreadTests : IDisposable
 
         Assert.True(_viewModel.IsRecording);
         Assert.True(LoggingManager.Instance.IsRecording);
+        // The late save of a sample count needs the gate that DELETE ALL claims (#1676).
+        Assert.Same(host.SessionStore, LoggingManager.Instance.SessionStore);
     }
 
     /// <summary>Review of #914: the same for REC from idle, which saves its row the same way (#882).</summary>

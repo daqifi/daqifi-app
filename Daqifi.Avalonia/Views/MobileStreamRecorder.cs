@@ -140,6 +140,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         try
         {
             var manager = _manager();
+            manager.SessionStore = _sessionStore;
             EnsureDatabaseLogger(manager);
 
             // The phone records what it streams. SD-card mode records on the device instead and
