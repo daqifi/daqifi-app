@@ -1933,7 +1933,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Task.Run for the same reason as in StartLogInCore.
             var deviceLog = Task.Run(() => coreDevice.DrainSystemLogAsync(token)).GetAwaiter().GetResult()
                 .Select(entry => entry.Message).ToList();
-            var aboutCard = deviceLog.Where(entry => entry.StartsWith("[SD]", StringComparison.Ordinal)).TakeLast(5).ToList();
+            var aboutCard = deviceLog.Where(SdCardNotReadableException.IsAboutCard).TakeLast(5).ToList();
             if (aboutCard.Count > 0)
             {
                 AppLogger.Information($"DAQiFi device {DisplayIdentifier} says about its SD card: {string.Join(" | ", aboutCard)}");
