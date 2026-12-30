@@ -60,7 +60,7 @@ public abstract partial class AbstractStreamingDevice
             // An ordinary connect that loses its link here fails in the initialization, with its own reason.
             if (use == OtherProgramUse.None || use == agreed || (agreed is null && !coreDevice.IsConnected)) { return; }
             if (!coreDevice.IsConnected) { throw BoardNotTakenException.LinkLost(); }
-            if (use == OtherProgramUse.Possible) { throw BoardNotTakenException.NoAnswer(); }
+            if (use == OtherProgramUse.Possible) { throw BoardNotTakenException.NoAnswer(ConnectionType); }
             if (AskToTakeOver is not { } ask) { throw BoardNotTakenException.InUse(use); }
 
             if (!AskUser(ask, new TakeOverQuestion(use, boardName), coreDevice)) { throw new TakeOverDeclinedException(); }
@@ -146,8 +146,17 @@ public sealed class BoardNotTakenException : Exception
     public OtherProgramUse Use { get; }
 
     /// <summary>The board did not say if it streams or records.</summary>
-    internal static BoardNotTakenException NoAnswer() =>
-        new("The board did not answer. Try again.", OtherProgramUse.Possible);
+    /// <remarks>
+    /// Over WiFi, a board can be off the network for about 19 s after a program that streamed over USB was killed
+    /// (firmware 3.10.0, 5 of 30 connects). While nobody reads that stream, a later connect can bring the silence
+    /// back, so the wait alone often fails. A connect over USB stops the stream. It would also stop the stream of
+    /// a program that still runs, as a restart would, so the text names both only for a board that nobody uses.
+    /// </remarks>
+    internal static BoardNotTakenException NoAnswer(ConnectionType connection) =>
+        new(connection == ConnectionType.Wifi
+            ? "The board did not answer. Wait 30 s and connect again. If nobody uses it or records with it, " +
+              "connect over USB or switch it off and on."
+            : "The board did not answer. Try again.", OtherProgramUse.Possible);
 
     /// <summary>The link went down while the user had the question.</summary>
     internal static BoardNotTakenException LinkLost() =>
