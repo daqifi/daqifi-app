@@ -92,6 +92,44 @@ public sealed class SdCardLogFileImportTests : IDisposable
         }
     }
 
+    /// <summary>
+    /// The list is in the order of the recording times, so the box offers to open the new session,
+    /// as after an import from the SD card. A recording that is open stays open otherwise.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task TheBoxOffersToOpenTheNewSession(bool open)
+    {
+        _messages.PickAction = open;
+        try
+        {
+            await _shell.LoggedData.ImportLogFileAsync(WriteLog("log_20261222_141500.csv", samples: 3));
+
+            Assert.Equal("Open session", _messages.Action);
+            Assert.Equal(open, _shell.LoggedData.SelectedLoggingSession?.Name.Contains("log_20261222_141500", StringComparison.Ordinal) ?? false);
+        }
+        finally
+        {
+            await RemoveImportsAsync("log_20261222_141500");
+        }
+    }
+
+    /// <summary>Another CSV file, picked by mistake, is not called an incomplete recording.</summary>
+    [Fact]
+    public async Task AFileThatIsNoRecording_IsNotCalledIncomplete()
+    {
+        var path = Path.Combine(_directory, "shopping.csv");
+        File.WriteAllText(path, "item,price\nmilk,2\n");
+
+        await _shell.LoggedData.ImportLogFileAsync(path);
+
+        var (title, text) = Assert.Single(_messages.Shown);
+        Assert.Equal("No Readings Found", title);
+        Assert.Contains(SdCardImportReport.NotARecording, text, StringComparison.Ordinal);
+        Assert.Null(_messages.Action);
+    }
+
     /// <summary>A log with nothing in it is no failure, and it adds no session.</summary>
     [Fact]
     public async Task AnEmptyLog_AddsNoSession_AndSaysWhy()
@@ -385,6 +423,20 @@ public sealed class SdCardLogFileImportTests : IDisposable
             OnShow?.Invoke();
             Shown.Add((caption, messageBoxText));
             return Task.FromResult(MessageBoxResult.OK);
+        }
+
+        /// <summary>The label of the second button of the last box that had one.</summary>
+        internal string? Action { get; private set; }
+
+        /// <summary>Whether the user picks that button.</summary>
+        internal bool PickAction { get; set; }
+
+        public async Task<MessageBoxResult> ShowWithActionAsync(
+            string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
+        {
+            Action = actionLabel;
+            await ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
+            return PickAction ? MessageBoxResult.Yes : MessageBoxResult.OK;
         }
     }
 }

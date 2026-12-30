@@ -1749,6 +1749,24 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     Task ILoggedDataHost.ShowMessageAsync(string title, string message) => ShowMessage(title, message, MessageBoxButton.OK);
 
+    // The same button as after an import from the SD card (#1214): the list is in the order of the
+    // recording times, so an older recording is not where the user looks.
+    async Task ILoggedDataHost.ShowImportOutcomeAsync(SdCardOutcome outcome)
+    {
+        if (outcome.ImportedSession is not { } session)
+        {
+            await ShowMessage(outcome.Title, outcome.Message, MessageBoxButton.OK);
+            return;
+        }
+
+        var choice = await MessageBox.ShowWithActionAsync(
+            outcome.Message, outcome.Title, DeviceLogsViewModel.OpenSessionLabel, MessageBoxImage.Information);
+        if (choice == MessageBoxResult.Yes)
+        {
+            await OpenImportedSessionAsync(session);
+        }
+    }
+
     private IDbContextFactory<LoggingContext> GetLoggingContextFactory()
     {
         return _loggingContextFactory

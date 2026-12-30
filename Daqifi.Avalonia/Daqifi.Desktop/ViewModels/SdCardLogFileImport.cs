@@ -72,7 +72,10 @@ internal sealed class SdCardLogFileImport(
             }
 
             // The sample count and any recovery warnings must agree with device imports.
-            return SdCardImportReport.DescribeImport(Path.GetFileName(selectedPath), result);
+            return SdCardImportReport.DescribeImport(Path.GetFileName(selectedPath), result) with
+            {
+                ImportedSession = result.SessionPersisted ? result.Session : null,
+            };
         }
         catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
         {

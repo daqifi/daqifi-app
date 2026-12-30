@@ -10,7 +10,11 @@ namespace Daqifi.Desktop.ViewModels;
 /// <param name="IsCancelled">Whether the user cancelled. The phone's notice is then not green, but the
 /// desktop dialog has no warning icon: the user knows what they did.</param>
 internal sealed record SdCardOutcome(
-    string Title, string Message, bool IsFailure, bool IsWarning = false, bool IsCancelled = false);
+    string Title, string Message, bool IsFailure, bool IsWarning = false, bool IsCancelled = false)
+{
+    /// <summary>The session that the import of a file from the disk made, which the box then offers to open.</summary>
+    internal Logger.LoggingSession? ImportedSession { get; init; }
+}
 
 /// <summary>
 /// The texts that the user reads after an import or an export of an SD card log. A log with nothing
@@ -22,16 +26,23 @@ internal static class SdCardImportReport
     /// <summary>A card can hold dozens of empty logs, and their names must not make the dialog taller than the screen.</summary>
     private const int MAX_LISTED_SKIPPED_FILES = 5;
 
+    /// <summary>What the user reads when a file has rows and the app can use none of them.</summary>
+    internal const string NotARecording = "The file is damaged, or it is not a DAQiFi recording.";
+
     /// <summary>Words an import that did not throw, also when it made no finished session.</summary>
     internal static SdCardOutcome DescribeImport(string fileName, SdCardImportResult result)
     {
         var message = result.SessionPersisted
             ? $"{(result.HasIncompleteData ? "Partially imported" : "Imported")} {fileName}{CountAndGuidance(result)}"
             : $"{fileName}: {result.OutcomeGuidance}";
+        // No row at all could be read: often another CSV file, picked by mistake.
+        var noRowRead = result is { SessionPersisted: false, SamplesImported: 0, ReadingsDropped: 0, ReadingsNotScaled: 0, RowsSkipped: > 0, TruncatedFinalRow: false };
+        if (noRowRead) { message += " " + NotARecording; }
         // A user who reads only the title must not look for a session that is not there (#1642).
         var title = result switch
         {
             { SessionPersisted: true } => result.HasIncompleteData ? "Partial Import" : "Import Complete",
+            _ when noRowRead => "No Readings Found",
             { HasIncompleteData: true } => "Incomplete Recording",
             { SamplesImported: > 0 } => "Import Not Finished",
             _ => "Nothing to Import",
