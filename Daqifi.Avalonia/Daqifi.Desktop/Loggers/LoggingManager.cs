@@ -779,6 +779,12 @@ public partial class LoggingManager : ObservableObject
     /// </summary>
     internal TimeSpan LateSaveInterval { get; set; } = TimeSpan.FromSeconds(5);
 
+    /// <summary>
+    /// The gate of the app shell, for the late tries. Each shell gives it at the start of a recording. Without it
+    /// there are no late tries.
+    /// </summary>
+    internal SessionStoreGate? SessionStore { get; set; }
+
     /// <summary>With <see cref="LateSaveInterval"/> this is one hour. After that, the next start of the app counts.</summary>
     private const int LATE_SAVE_ATTEMPTS = 720;
 
@@ -1789,13 +1795,30 @@ public partial class LoggingManager : ObservableObject
     /// full (#1676). It waits until the writer has stored the last sample. Before, the recording stayed
     /// without a count until the next start of the app, and its gaps were never stored.
     /// </summary>
+    /// <remarks>
+    /// Each try holds a claim on the store, so DELETE ALL can't replace the database file under it. Nothing is held
+    /// between the tries.
+    /// </remarks>
     private async Task SaveSampleCountLaterAsync(LoggingSession session, (long Gaps, TimeSpan Time)? gaps)
     {
         for (var attempt = 0; attempt < LATE_SAVE_ATTEMPTS; attempt++)
         {
             await Task.Delay(LateSaveInterval).ConfigureAwait(false);
             if (Loggers.OfType<DatabaseLogger>().Any(logger => logger.HasUnsavedSamplesOf(session.ID))) { continue; }
-            if (!PersistSessionSampleCount(session, gaps, isLate: true).CanTryAgain) { return; }
+
+            using var claim = SessionStore?.TryBeginLateSave();
+            if (claim is null) { continue; }
+
+            // DELETE ALL then says that a recording is being saved, and not that an import runs.
+            Interlocked.Increment(ref _sessionsBeingSaved);
+            try
+            {
+                if (!PersistSessionSampleCount(session, gaps, isLate: true).CanTryAgain) { return; }
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _sessionsBeingSaved);
+            }
         }
     }
 

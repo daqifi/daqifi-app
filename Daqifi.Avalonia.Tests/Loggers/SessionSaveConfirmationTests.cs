@@ -33,6 +33,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     private readonly SwitchableContexts _writerContexts;
     private readonly LoggingManager _manager;
     private readonly DatabaseLogger _writer;
+    private readonly SessionStoreGate _store = new();
     private readonly TestChannel _channel = new("AI0", Serial);
 
     public SessionSaveConfirmationTests()
@@ -47,6 +48,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
             CurrentMode = LoggingMode.Stream,
             SessionSaveWait = TimeSpan.FromMilliseconds(500),
             LateSaveInterval = Timeout.InfiniteTimeSpan,
+            SessionStore = _store,
         };
         _writer = new DatabaseLogger(_writerContexts);
         _manager.AddLogger(_writer);
@@ -172,6 +174,36 @@ public sealed class SessionSaveConfirmationTests : IDisposable
 
         await Eventually.True(() => session.SampleCount == 1, "The recording got no count.");
         Assert.Equal(1, StoredCount(session.ID));
+    }
+
+    /// <summary>
+    /// DELETE ALL moves the database file, so a late try must not write while the purge has the store. Between the
+    /// tries nothing stops the purge. When the purge failed, the recording is still there and gets its count.
+    /// </summary>
+    [Fact]
+    public async Task A_late_count_waits_for_DELETE_ALL_and_does_not_block_it()
+    {
+        _manager.LateSaveInterval = TimeSpan.FromMilliseconds(50);
+        _manager.Active = true;
+        var session = _manager.Session;
+        Sample(1);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+        Execute("CREATE TRIGGER Full BEFORE UPDATE OF SampleCount ON Sessions BEGIN SELECT RAISE(ABORT, 'full'); END");
+        _manager.Active = false; // STOP
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+
+        IDisposable? purge = null;
+        await Eventually.True(() => (purge = _store.TryBeginPurge()) is not null, "The late tries blocked DELETE ALL.");
+        Execute("DROP TRIGGER Full");
+        await Task.Delay(500); // some tries
+        Assert.Null(StoredCount(session.ID));
+        Assert.False(_manager.IsSavingSession);
+
+        purge!.Dispose();
+
+        await Eventually.True(() => session.SampleCount == 1, "The recording got no count.");
+        Assert.Equal(1, StoredCount(session.ID));
+        await Eventually.True(() => !_store.IsImportRunning, "The late try kept its claim.");
     }
 
     private void Execute(string sql)
