@@ -326,8 +326,6 @@ public abstract partial class AbstractStreamingDevice
     /// </remarks>
     private string? WhyNotToTakeControl(CoreStreamingDevice coreDevice)
     {
-        // A new connection: a late answer to a question on the old one cannot arrive here.
-        _missedPowerAnswer = false;
         try
         {
             // Core waits for this handler, so the questions run to their end here.

@@ -1,28 +1,11 @@
-using System.Diagnostics;
-using System.Globalization;
-using System.Runtime.CompilerServices;
 using Daqifi.Core.Channel;
 using Daqifi.Core.Communication;
-using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
-
-/// <summary>What the board said about its power, before a start switched it on.</summary>
-internal enum PowerBeforeStart
-{
-    /// <summary>The board was on, and the start did not wait.</summary>
-    On,
-
-    /// <summary>The board was in standby, and the start waited until it was on.</summary>
-    Standby,
-
-    /// <summary>The board gave no clear answer.</summary>
-    Unknown
-}
 
 /// <summary>
 /// Asks the board whose stream it runs, before the app takes the board over.
@@ -37,9 +20,6 @@ internal enum PowerBeforeStart
 // Downstream-only: no upstream counterpart.
 public abstract partial class AbstractStreamingDevice
 {
-    /// <summary>How long the first line of an answer can take.</summary>
-    private static readonly TimeSpan BoardAnswerTimeout = TimeSpan.FromSeconds(3);
-
     /// <summary>
     /// How long one question can take. The frames of a fast stream arrive without a pause and would
     /// hold it open.
@@ -56,13 +36,6 @@ public abstract partial class AbstractStreamingDevice
     internal const string StartRefusedWithoutAnswer =
         "The device did not say whether another program uses it, so the app did not start it. If no other "
         + "program uses the device, disconnect it here and connect it again.";
-
-    /// <summary>
-    /// The question about the power got no clear answer on this connection. The board answers in order,
-    /// so a slow answer would be read as the answer to the next one. It is not asked again. Core looks
-    /// after this itself in its own questions.
-    /// </summary>
-    private volatile bool _missedPowerAnswer;
 
     /// <summary>
     /// Ends with the connection. Core's disconnect waits for a running question, so without this a
@@ -100,7 +73,7 @@ public abstract partial class AbstractStreamingDevice
 
         // Before the settings: the board can refuse them in standby. Another program can start during
         // the wait, so the answer from before it does not count.
-        if (WakeBoard(coreDevice) != PowerBeforeStart.On) { MakeSureBoardIsFree(coreDevice); }
+        if (WakeBoard(coreDevice) != DeviceWakeResult.AlreadyOn) { MakeSureBoardIsFree(coreDevice); }
 
         SetUpLiveStream(coreDevice);
     }
@@ -154,24 +127,38 @@ public abstract partial class AbstractStreamingDevice
     /// <exception cref="OperationCanceledException">The caller cancelled, or the connection ended.</exception>
     private async Task<DeviceStreamOwner> AskWhoStreamsAsync(CoreStreamingDevice coreDevice, CancellationToken cancellationToken)
     {
+        // Core ends the question itself after 4 s.
+        var owner = await WhenFreeAsync(coreDevice, coreDevice.GetStreamOwnerAsync, cancellationToken).ConfigureAwait(false);
+
+        // Core gives a log to the card that this app started to this connection. It must not be stopped like
+        // a stream that was left on it.
+        return owner == DeviceStreamOwner.ThisConnection && coreDevice.IsLoggingToSdCard ? DeviceStreamOwner.SdCard : owner;
+    }
+
+    /// <summary>
+    /// Runs a question to the board when no other operation of this app holds the device. The wait for that
+    /// ends after <see cref="StreamRate.BusyLimit"/>, and the time of the question itself does not count.
+    /// </summary>
+    /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
+    /// <exception cref="OperationCanceledException">The caller cancelled, or the connection ended.</exception>
+    private async Task<T> WhenFreeAsync<T>(
+        CoreStreamingDevice coreDevice, Func<CancellationToken, Task<T>> question, CancellationToken cancellationToken)
+        where T : struct
+    {
         using var ends = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, _connectionEnd.Token);
         var end = ends.Token;
         ends.CancelAfter(StreamRate.BusyLimit);
         try
         {
-            var owner = DeviceStreamOwner.Unknown;
+            T answer = default;
             await coreDevice.RunExclusiveAsync(
                 async _ =>
                 {
-                    // The device is free now, and Core ends the question itself after 4 s.
                     ends.CancelAfter(Timeout.InfiniteTimeSpan);
-                    owner = await coreDevice.GetStreamOwnerAsync(end).ConfigureAwait(false);
+                    answer = await question(end).ConfigureAwait(false);
                 },
                 end).ConfigureAwait(false);
-
-            // Core gives a log to the card that this app started to this connection. It must not be stopped like
-            // a stream that was left on it.
-            return owner == DeviceStreamOwner.ThisConnection && coreDevice.IsLoggingToSdCard ? DeviceStreamOwner.SdCard : owner;
+            return answer;
         }
         catch (OperationCanceledException ex)
             when (!cancellationToken.IsCancellationRequested && !_connectionEnd.IsCancellationRequested)
@@ -181,68 +168,31 @@ public abstract partial class AbstractStreamingDevice
     }
 
     /// <summary>
-    /// Switches a board on that is in standby, and waits until it is on. The button of the board puts
-    /// it in standby, and over USB it stays connected. It takes the power-on at once, but it refuses
-    /// each start until it is awake, about 1 s later, and nothing tells the app.
+    /// Switches a board on that is in standby, and waits until it is on, through <see cref="CoreStreamingDevice.WakeAsync"/>.
+    /// The button of the board puts it in standby, and over USB it stays connected.
     /// </summary>
     /// <remarks>
     /// A board that does not wake in time does not stop the start: the graph says so when no data comes.
-    /// A board that is on gets one question, which takes 0.3 s. This blocks the calling thread, as the
-    /// rest of a start does.
+    /// This blocks the calling thread, as the rest of a start does.
     /// </remarks>
     /// <returns>
-    /// What the board said first. If that is not <see cref="PowerBeforeStart.On"/>, this waited, and
+    /// What the board said. If that is not <see cref="DeviceWakeResult.AlreadyOn"/>, this can have waited, and
     /// what the board said before can be out of date.
     /// </returns>
     /// <exception cref="DeviceNotConnectedException">The connection ended during the wait.</exception>
     /// <exception cref="DeviceBusyException">Another operation of this app held the device too long.</exception>
-    private PowerBeforeStart WakeBoard(CoreStreamingDevice coreDevice)
+    private DeviceWakeResult WakeBoard(CoreStreamingDevice coreDevice)
     {
-        if (_missedPowerAnswer) { return PowerBeforeStart.Unknown; }
-
-        var before = PowerBeforeStart.Unknown;
         var connectionEnd = _connectionEnd.Token;
+        var result = DeviceWakeResult.Unknown;
         try
         {
             // Task.Run for the same reason as in MakeSureBoardIsFree.
-            var isAwake = Task.Run(async () =>
-            {
-                var power = await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false);
-                before = power switch
-                {
-                    null => PowerBeforeStart.Unknown,
-                    Standby => PowerBeforeStart.Standby,
-                    _ => PowerBeforeStart.On
-                };
-                if (power != Standby) { return true; }
-
-                AppLogger.Information($"DAQiFi device {DisplayIdentifier} is in standby; switching it on before the start.");
-                coreDevice.Send(ScpiMessageProducer.TurnDeviceOn);
-                var asked = Stopwatch.StartNew();
-                while (asked.Elapsed < WakeLimit)
-                {
-                    await Task.Delay(WakePollInterval, connectionEnd).ConfigureAwait(false);
-                    if (await AskNumberAsync(coreDevice, PowerQuestion).ConfigureAwait(false) != Standby) { return true; }
-                }
-
-                return false;
-            }).GetAwaiter().GetResult();
-            if (!isAwake)
-            {
-                AppLogger.Warning($"DAQiFi device {DisplayIdentifier} is still in standby {WakeLimit.TotalSeconds:0} s after the power-on.");
-            }
+            result = Task.Run(() => WhenFreeAsync(coreDevice, coreDevice.WakeAsync, CancellationToken.None)).GetAwaiter().GetResult();
         }
-        catch (OperationCanceledException ex) when (!_missedPowerAnswer && !connectionEnd.IsCancellationRequested)
-        {
-            throw new DeviceBusyException(BoardQuestionLimit, ex);
-        }
-        catch (Exception ex) when (!connectionEnd.IsCancellationRequested && coreDevice.IsConnected)
+        catch (Exception ex) when (ex is not DeviceBusyException)
         {
             AppLogger.Warning(ex, $"DAQiFi device {DisplayIdentifier} could not be asked whether it is in standby.");
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning(ex, $"The connection of DAQiFi device {DisplayIdentifier} ended while it was asked whether it is in standby.");
         }
 
         if (connectionEnd.IsCancellationRequested || !coreDevice.IsConnected)
@@ -250,22 +200,18 @@ public abstract partial class AbstractStreamingDevice
             throw new DeviceNotConnectedException();
         }
 
-        return before;
+        switch (result)
+        {
+            case DeviceWakeResult.Woken:
+                AppLogger.Information($"DAQiFi device {DisplayIdentifier} was in standby and is on now.");
+                break;
+            case DeviceWakeResult.StillInStandby:
+                AppLogger.Warning($"DAQiFi device {DisplayIdentifier} is still in standby after the power-on.");
+                break;
+        }
+
+        return result;
     }
-
-    /// <summary>
-    /// The answer is 0 in standby, 1 when the board is on, and 2 when it is on with the supply for
-    /// sensors off. Firmware 3.4.3, 3.5.0 and 3.10.0 have it, also in standby.
-    /// </summary>
-    private static readonly ScpiMessage PowerQuestion = new("SYSTem:POWer:STATe?");
-
-    /// <summary>The answer to <see cref="PowerQuestion"/> of a board in standby.</summary>
-    private const int Standby = 0;
-
-    /// <summary>How long a start waits for a board to wake. It takes about 1 s (firmware 3.10.0).</summary>
-    private static readonly TimeSpan WakeLimit = TimeSpan.FromSeconds(4);
-
-    private static readonly TimeSpan WakePollInterval = TimeSpan.FromMilliseconds(100);
 
     /// <summary>
     /// Sends what a live stream needs again: the format, where the stream goes, and the channels that
@@ -301,47 +247,4 @@ public abstract partial class AbstractStreamingDevice
             else if (inputs.Count > 0) { coreDevice.DisableChannel(inputs[0]); }
         }
     }
-
-    /// <summary>
-    /// The one number that the board answers, or null when none came in time or there is more than one.
-    /// Never asks a second time; see <see cref="_missedPowerAnswer"/>.
-    /// </summary>
-    /// <exception cref="OperationCanceledException">
-    /// Lines arrived without a pause until the limit, or the connection ends.
-    /// </exception>
-    private async Task<int?> AskNumberAsync(CoreStreamingDevice coreDevice, IOutboundMessage<string> question)
-    {
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(_connectionEnd.Token);
-        limit.CancelAfter(BoardQuestionLimit);
-        var lines = await ExecuteTextCommandAsync(
-            coreDevice,
-            _ =>
-            {
-                _missedPowerAnswer = true;
-                coreDevice.Send(question);
-                return Task.CompletedTask;
-            },
-            BoardAnswerTimeout,
-            completionTimeout: null,
-            limit.Token).ConfigureAwait(false);
-
-        // Other lines can be there: an echo of the question, or an error from old firmware.
-        var numbers = lines.Select(line => line.Trim()).Where(line => line.Length > 0 && line.All(char.IsAsciiDigit)).ToList();
-        if (numbers.Count != 1 || !int.TryParse(numbers[0], CultureInfo.InvariantCulture, out var number)) { return null; }
-
-        _missedPowerAnswer = false;
-        return number;
-    }
-
-    /// <summary>
-    /// Core's text exchange. It is part of Core's public surface, but for subclasses only, and
-    /// Core's factory makes the device here. Remove this when Core can wake a board by itself.
-    /// </summary>
-    [UnsafeAccessor(UnsafeAccessorKind.Method, Name = nameof(ExecuteTextCommandAsync))]
-    private static extern Task<IReadOnlyList<string>> ExecuteTextCommandAsync(
-        DaqifiDevice device,
-        Func<CancellationToken, Task> setupActionAsync,
-        TimeSpan? responseTimeout,
-        TimeSpan? completionTimeout,
-        CancellationToken cancellationToken);
 }
