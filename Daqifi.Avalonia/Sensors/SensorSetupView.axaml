@@ -40,7 +40,8 @@
                     <DataTemplate x:DataType="sensors:SensorFieldViewModel">
                         <Grid RowDefinitions="Auto,Auto" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="0,0,0,8">
                             <TextBlock Grid.ColumnSpan="3" Text="{Binding Field.Label}" Classes="note" Margin="0,0,0,4"/>
-                            <TextBox Grid.Row="1" Text="{Binding Text, Mode=TwoWay}" AutomationProperties.Name="{Binding SpokenName}"/>
+                            <TextBox Grid.Row="1" Text="{Binding Text, Mode=TwoWay}" AutomationProperties.Name="{Binding SpokenName}"
+                                     TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"/>
                             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding Field.Unit}" Classes="readoutValue"
                                        IsVisible="{Binding Field.Unit, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
                             <Button Grid.Row="1" Grid.Column="2" Theme="{StaticResource PillButton}" Content="Measure" Padding="10,6"

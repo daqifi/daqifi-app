@@ -1794,6 +1794,7 @@ internal static partial class AvaloniaCapture
             CheckRateNoticeShowsWhileStreaming(mobile, host);
             CheckSavedResultOpensLoggedData(mobile, host);
             CheckRecordingNoticeFits(mobile, host);
+            CheckAlarmBoxesAboveKeyboard(mobile, host); // AlarmBoxesAboveKeyboard.cs
         }
 
         // Last in the mobile phase: it leaves the Storage pane on DEVICE LOGS, and no mobile

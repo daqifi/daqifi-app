@@ -316,14 +316,14 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
             return;
         }
 
-        if (!TryRead(EditLevel, out var level))
+        if (!LabFormat.TryRead(EditLevel, out var level))
         {
             EditError = "GIVE THE LEVEL AS A NUMBER";
             return;
         }
 
         var hysteresis = 0.0;
-        if (!string.IsNullOrWhiteSpace(EditHysteresis) && (!TryRead(EditHysteresis, out hysteresis) || hysteresis < 0))
+        if (!string.IsNullOrWhiteSpace(EditHysteresis) && (!LabFormat.TryRead(EditHysteresis, out hysteresis) || hysteresis < 0))
         {
             EditError = "GIVE THE HYSTERESIS AS A NUMBER, 0 OR MORE";
             return;
@@ -447,7 +447,4 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         // One is enough, however many alarms change before the UI thread comes to it.
         if (Interlocked.Exchange(ref _isRefreshQueued, 1) == 0) { _post(Refresh); }
     }
-
-    private static bool TryRead(string text, out double value) =>
-        double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out value) && double.IsFinite(value);
 }

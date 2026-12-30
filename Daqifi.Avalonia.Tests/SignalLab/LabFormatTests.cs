@@ -76,4 +76,20 @@ public class LabFormatTests
         range.Fit(-80, 0, 7.1);
         Assert.Equal(20, range.High);
     }
+
+    /// <summary>The number keyboard of a phone can have the point only, also where the language has a comma.</summary>
+    [Theory]
+    [InlineData("de-DE", "3,5", true, 3.5)]
+    [InlineData("de-DE", "-3.5", true, -3.5)]
+    [InlineData("en-US", "3.5", true, 3.5)]
+    [InlineData("en-US", "3,5", false, 0)]
+    [InlineData("en-US", "", false, 0)]
+    [InlineData("en-US", "NaN", false, 0)]
+    public void A_typed_number_can_have_a_point_in_each_language(string culture, string text, bool isNumber, double expected)
+    {
+        CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+
+        Assert.Equal(isNumber, LabFormat.TryRead(text, out var value));
+        if (isNumber) { Assert.Equal(expected, value); }
+    }
 }

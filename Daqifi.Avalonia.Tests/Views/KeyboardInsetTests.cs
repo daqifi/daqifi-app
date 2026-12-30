@@ -55,6 +55,35 @@ public sealed class KeyboardInsetTests
     public void A_keyboard_below_the_area_lifts_nothing() =>
         Assert.Equal(0, KeyboardInset.Overlap(728.9, new Rect(0, 780, 384, 52)));
 
+    /// <summary>The alarms are in a popup over the page. With room above the keyboard, all of it goes there.</summary>
+    [Fact]
+    public void A_popup_with_room_goes_above_the_keyboard() =>
+        Assert.Equal(180, KeyboardInset.PopupLift(new Rect(100, 400, 270, 200), boxBottom: 520, keyboardTop: 420, safeTop: 24));
+
+    /// <summary>On a phone on its side there is no room for the whole popup, and the box with the focus is what must show.</summary>
+    [Theory]
+    [InlineData(200, 58)]
+    [InlineData(250, 83)]
+    public void A_popup_without_room_shows_the_box_with_the_focus(double boxBottom, double expected) =>
+        Assert.Equal(expected, KeyboardInset.PopupLift(new Rect(100, 60, 270, 220), boxBottom, keyboardTop: 175, safeTop: 2));
+
+    [Fact]
+    public void A_popup_that_the_keyboard_does_not_cover_stays() =>
+        Assert.Equal(0, KeyboardInset.PopupLift(new Rect(100, 100, 270, 200), boxBottom: 220, keyboardTop: 420, safeTop: 24));
+
+    /// <summary>
+    /// The boxes for a number open the number keyboard. Android only: the number pad of an iPhone has no minus sign.
+    /// </summary>
+    [Theory]
+    [InlineData("SignalLab/Views/AlarmEditor.axaml", 2)]
+    [InlineData("SignalLab/Views/CaptureSettingsView.axaml", 2)]
+    [InlineData("SignalLab/Views/LimitsView.axaml", 2)]
+    [InlineData("Sensors/SensorSetupView.axaml", 1)]
+    public void The_boxes_for_a_number_open_the_number_keyboard(string view, int count) =>
+        Assert.Equal(count, XDocument.Parse(BindingFacts.Source("Daqifi.Avalonia/" + view)).Descendants()
+            .Count(e => e.Name.LocalName == "TextBox"
+                && (string?)e.Attribute("TextInputOptions.ContentType") == "{OnPlatform Normal, Android=Number}"));
+
     /// <summary>
     /// The shell must listen to the keyboard while it is on screen, and stop when it leaves, so a
     /// shell that is gone is not kept alive by the input pane.
