@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.Core.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
 
 namespace Daqifi.Sensors;
 
@@ -37,10 +38,7 @@ public sealed partial class SensorFieldViewModel : ObservableObject
     }
 
     /// <summary>The number in the box, with the decimal mark of the country or a point.</summary>
-    internal double? Value =>
-        (double.TryParse(Text, NumberStyles.Float, CultureInfo.CurrentCulture, out var value)
-         || double.TryParse(Text, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-        && double.IsFinite(value) ? value : null;
+    internal double? Value => LabFormat.TryRead(Text, out var value) ? value : null;
 
     /// <summary>Puts the voltage that the board measures now in the box.</summary>
     [RelayCommand]
