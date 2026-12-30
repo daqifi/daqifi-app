@@ -945,7 +945,24 @@ internal static partial class HeadlessBench
             isDone && lab.Test is { VerdictText: "FAIL", Name: "Pump acceptance" } && lab.Test.Rows[0].IsFail && lab.Test.Rows[1].IsPass && double.IsFinite(lab.MarkerAt),
             $"{lab.Test.Summary} {lab.Test.Rows[0].Detail} {samples:N0} samples of each channel in {elapsed} ms", shot, 0);
         CheckHalfWrittenLimit(main, lab, id);
+        CheckSavedNoteIsInView(main, lab, id);
         lab.SelectedSignal = lab.Signals[0];
+    }
+
+    /// <summary>The note that says where the report is came below the visible part of the panel, so a save seemed to do nothing.</summary>
+    private static void CheckSavedNoteIsInView(Window main, RecordedLabViewModel lab, int id)
+    {
+        var save = main.GetVisualDescendants().OfType<Button>().Single(b => AutomationProperties.GetAutomationId(b) == "SaveTestReport");
+        save.BringIntoView();
+        PumpFor(TimeSpan.FromMilliseconds(100));
+        // The save itself opens a window of the system.
+        typeof(TestViewModel).GetProperty(nameof(TestViewModel.Saved))!.SetValue(lab.Test, "Saved in Reports: Pump acceptance.pdf");
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var note = main.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) == "TestReportSaved");
+        var scroll = note.FindAncestorOfType<ScrollViewer>()!;
+        var top = note.TranslatePoint(default, scroll)!.Value.Y;
+        Step(1, "LAB-LOOK", $"recorded-test-saved-{id}", note.IsEffectivelyVisible && top >= 0 && top + note.Bounds.Height <= scroll.Bounds.Height + 0.5,
+            $"the note is at {top:F0} to {top + note.Bounds.Height:F0} px of {scroll.Bounds.Height:F0} px", Capture(main, $"lab-18-recorded-test-saved-{id}"), 0);
     }
 
     /// <summary>Beside a limit that the user is still writing there was the PASS of the old one, until the focus left the box.</summary>
