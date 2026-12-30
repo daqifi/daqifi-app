@@ -123,15 +123,18 @@ public sealed class TakeOverAtConnectTests
         Assert.Equal("3", board.StreamsTo);
     }
 
-    [Fact]
-    public async Task Without_an_answer_the_connect_fails_and_nothing_is_stopped()
+    /// <summary>Over WiFi the board can be out of reach for up to 20 s, so an immediate try fails too.</summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "The board did not answer. Wait 30 s, then connect again.")]
+    [InlineData(ConnectionType.Usb, "The board did not answer. Try again.")]
+    public async Task Without_an_answer_the_connect_fails_and_nothing_is_stopped(ConnectionType connection, string text)
     {
-        using var board = new BoardInUse(ConnectionType.Wifi, "0") { IsMute = true };
+        using var board = new BoardInUse(connection, "0") { IsMute = true };
 
         Assert.False(await Connect(board));
 
         Assert.Empty(board.Questions);
-        Assert.Equal("The board did not answer. Try again.", board.Device.LastConnectError?.Message);
+        Assert.Equal(text, board.Device.LastConnectError?.Message);
         Assert.Equal([], board.Changes);
         Assert.Equal("0", board.StreamsTo);
     }

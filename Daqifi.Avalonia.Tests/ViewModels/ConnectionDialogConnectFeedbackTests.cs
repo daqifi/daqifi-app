@@ -209,7 +209,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { board.Device });
 
-        Assert.EndsWith("The board did not answer. Try again.", viewModel.Value.WiFiConnectError);
+        Assert.EndsWith("The board did not answer. Wait 30 s, then connect again.", viewModel.Value.WiFiConnectError);
         Assert.DoesNotContain("switch", viewModel.Value.WiFiConnectError);
     }
 
