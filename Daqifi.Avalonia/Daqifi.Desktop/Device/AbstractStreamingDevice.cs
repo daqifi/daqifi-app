@@ -690,7 +690,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _connectionLost = false;
         LostToOtherProgram = OtherProgramUse.None;
         WasTakeOverDeclined = false;
-        _missedPowerAnswer = false;
         MayRetrySdCardLog = true;
         if (!PendingReleaseOfThisEndpoint().Wait(ReleaseWaitBeforeConnect))
         {
@@ -1834,7 +1833,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             var connectionEnd = _connectionEnd.Token;
 
             // Before the deadline: the time to wake is not a wait for another operation.
-            var wasInStandby = WakeBoard(coreDevice) == PowerBeforeStart.Standby;
+            var wasInStandby = WakeBoard(coreDevice) is DeviceWakeResult.Woken or DeviceWakeResult.StillInStandby;
 
             // One deadline for both waits below, because both are for the same thing: the device
             // coming free.

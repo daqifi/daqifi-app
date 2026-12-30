@@ -18,7 +18,7 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="../../../Daqifi.Avalonia/Daqifi.Desktop/Loggers/SampleChunkCodec.cs" Link="SampleChunkCodec.cs" />
-    <PackageReference Include="Daqifi.Core" Version="2.6.0" />
+    <PackageReference Include="Daqifi.Core" Version="2.7.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 </Project>

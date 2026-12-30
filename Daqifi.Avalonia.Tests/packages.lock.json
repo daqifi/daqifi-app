@@ -80,8 +80,8 @@
       },
       "Daqifi.Core": {
         "type": "Transitive",
-        "resolved": "2.6.0",
-        "contentHash": "KZQk5cxJ+A0xOFPN3RK/YzkbtFPZ4nsYfeGc6J5qS9JsaYkOhcoOgK+CffnID7hW1mu5HRkDonFAqcNX5Pqmnw==",
+        "resolved": "2.7.0",
+        "contentHash": "YABSFc8kNtq5Ixi2vSwmWUJaiWvJ+2lpfiKyGm2octZb1y+6fRVOn21n0RQRMmwtKRO4FCxgc4mMUvplpjd4JA==",
         "dependencies": {
           "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
@@ -582,7 +582,7 @@
           "Avalonia.Fonts.Inter": "[12.2.2, )",
           "Avalonia.Themes.Fluent": "[12.2.2, )",
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "Daqifi.Core": "[2.6.0, )",
+          "Daqifi.Core": "[2.7.0, )",
           "Microsoft.Data.Sqlite": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore": "[10.0.16, )",
           "Microsoft.EntityFrameworkCore.Sqlite": "[10.0.16, )",
