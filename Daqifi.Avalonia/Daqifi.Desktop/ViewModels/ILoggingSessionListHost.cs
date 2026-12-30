@@ -51,6 +51,9 @@ public interface ILoggingSessionListHost
     /// </summary>
     ObservableCollection<LoggingSession> LoggingSessions { get; }
 
+    /// <summary>How many of <see cref="LoggingSessions"/> the list does not show because of a search.</summary>
+    int SessionsHiddenBySearch => 0;
+
     /// <summary>True while a logging session is active. Gates the "delete all" path.</summary>
     bool IsLoggingActive { get; }
 

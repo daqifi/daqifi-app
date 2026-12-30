@@ -327,6 +327,8 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     /// <summary>True while a stopped session is still being saved. Sourced from <see cref="LoggingManager"/>.</summary>
     bool ILoggingSessionListHost.IsSavingSession => LoggingManager.Instance.IsSavingSession;
 
+    int ILoggingSessionListHost.SessionsHiddenBySearch => LoggingSessions.Count - VisibleLoggingSessions.Count();
+
     SessionStoreGate ILoggingSessionListHost.SessionStore => _sessionStore;
 
     /// <summary>The session the plot shows (#998). Null until a load finishes, and after a clear.</summary>

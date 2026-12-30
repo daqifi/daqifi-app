@@ -366,6 +366,21 @@ public class LoggingSessionListViewModel
     }
 
     /// <summary>
+    /// The question before DELETE ALL. It has the number, and it says so when a search hides some of the
+    /// sessions: else a user who sees only the matches takes "all" for the ones in the list.
+    /// </summary>
+    internal static string DeleteAllQuestion(int total, int hidden)
+    {
+        var what = total == 1 ? "the 1 logging session" : $"all {total} logging sessions";
+        var also = hidden == 0 ? ""
+            : total == 1 ? " The search hides it now, and it is deleted too."
+            : hidden == total ? " The search hides all of them now, and they are deleted too."
+            : hidden == 1 ? " The search hides 1 of them now, and it is deleted too."
+            : $" The search hides {hidden} of them now, and they are deleted too.";
+        return $"Are you sure you want to delete {what}?{also} This cannot be undone.";
+    }
+
+    /// <summary>
     /// Deletes every session. Refuses to run while logging or an import is active (asked before and
     /// after the confirmation), confirms the destructive action, then purges the database storage
     /// off the UI thread under the busy flag.
@@ -402,7 +417,7 @@ public class LoggingSessionListViewModel
 
             var confirmed = await _host.ShowConfirmAsync(
                 "Delete Confirmation",
-                "Are you sure you want to delete all logging sessions? This cannot be undone.",
+                DeleteAllQuestion(_host.LoggingSessions.Count, _host.SessionsHiddenBySearch),
                 affirmativeLabel: "DELETE ALL",
                 isDestructive: true);
             if (!confirmed)
