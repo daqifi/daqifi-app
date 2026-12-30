@@ -91,13 +91,15 @@ public partial class ConfirmOverlayViewModel : ObservableObject
 
         // RunContinuationsAsynchronously avoids re-entrancy/deadlocks when the awaiter resumes
         // synchronously on the UI thread from inside the command handler that completes the task.
-        _confirmTcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answer = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _confirmTcs = answer;
         Title = title;
         Message = message;
         AffirmativeLabel = affirmativeLabel;
         AffirmativeIsDestructive = isDestructive;
         IsOpen = true;
-        return _confirmTcs.Task;
+        // Not the field: an answer that comes as soon as IsOpen is set has already cleared it.
+        return answer.Task;
     }
 
     /// <summary>
