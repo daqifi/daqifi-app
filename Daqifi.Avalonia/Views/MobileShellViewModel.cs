@@ -2329,6 +2329,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public const string StoppedForStorageWhileStreaming = "Storage full, stopped. See Logged Data.";
 
+    /// <summary>The same, when the save is not confirmed. A tap shows the long text.</summary>
+    public const string StorageStopNotConfirmedWhileStreaming = "Storage full. Save not confirmed.";
+
+    /// <summary>The same, when no sample came before the stop. A tap shows the long text.</summary>
+    public const string StorageStopWithoutSamplesWhileStreaming = "Storage full. No samples saved.";
+
     /// <summary>
     /// The banner, the notification and the Notifications page of a recording that the user did not
     /// stop (#1283): first why it stopped, then what is saved.
@@ -2347,16 +2353,23 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         IsSavingRecording = false;
         RecordingSaved = result.IsSaved;
-        var isStorageStop = earlyEnd == StorageAlmostFull && IsStreaming;
-        if (isStorageStop && result.Problem is not null)
+        var storageStop = earlyEnd == StorageAlmostFull && IsStreaming
+            ? result switch
+            {
+                { IsSaved: true } => StoppedForStorageWhileStreaming,
+                { Problem: not null } => StorageStopNotConfirmedWhileStreaming,
+                _ => StorageStopWithoutSamplesWhileStreaming,
+            }
+            : null;
+        if (storageStop is not null && !result.IsSaved)
         {
-            // Not a tap to Logged Data, because nothing confirms the recording. So a tap shows the whole text.
-            _recordingNotice = (StoppedForStorageWhileStreaming, DescribeEarlyEnd(result, StorageAlmostFull));
+            // No tap to Logged Data, because no recording is certain to be there. So a tap shows the whole text.
+            _recordingNotice = (storageStop, DescribeEarlyEnd(result, StorageAlmostFull));
         }
 
         RecordingOutcome = result switch
         {
-            _ when isStorageStop && (result.IsSaved || result.Problem is not null) => StoppedForStorageWhileStreaming,
+            _ when storageStop is not null => storageStop,
             _ when earlyEnd is not null => DescribeEarlyEnd(result, earlyEnd),
             // REC ended the recording and the stream continues (#1144): the portrait banner then
             // has two lines, and landscape a one-line pill. The long text below was cut there, and

@@ -1353,7 +1353,7 @@ internal static partial class AvaloniaCapture
                 // says where the session is, was cut (#1194). The pill: one line, which the
                 // instruction does not fit at large text. It must still say what was saved, and a tap
                 // opens Logged Data (see CheckSavedResultOpensLoggedData).
-                if ((state.Saved || state.Name == StorageStop) && !asPill)
+                if ((state.Saved || state.Name.StartsWith(StorageStop, StringComparison.Ordinal)) && !asPill)
                 {
                     // Looked up here: the text is in the button's template, which a hidden banner
                     // has not applied yet.
@@ -1547,6 +1547,10 @@ internal static partial class AvaloniaCapture
         // in the portrait banner's two lines (review of PR #1191).
         new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
         new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+        new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 
