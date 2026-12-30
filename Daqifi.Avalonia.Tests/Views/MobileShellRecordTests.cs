@@ -1387,10 +1387,36 @@ public sealed class MobileShellRecordTests : IDisposable
 
         _recorder.Complete(new RecordingResult("Session_7", 1_600, null));
         await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
-        Assert.Equal(
-            $"The storage is almost full, so the recording stopped. The {1_600:N0} samples up to then are saved in Logged Data as Session_7.",
-            _shell.RecordingOutcome);
+        // Whole in the two lines of the banner. The long text was cut there.
+        Assert.Equal("Storage full. See Logged Data.", _shell.RecordingOutcome);
+        Assert.Equal("Tap to open Logged Data", _shell.RecordingOutcomeTapHelp);
         Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>
+    /// A storage stop with no recording that is certain to be in Logged Data: the short text says so, and a tap
+    /// shows all of it.
+    /// </summary>
+    [Theory]
+    [InlineData("the last samples are still being written", "Storage full. Save not confirmed.",
+        "The recording could not be confirmed as saved: the last samples are still being written. "
+        + "To check it, open Logged Data, IN THIS APP.")]
+    [InlineData(null, "Storage full. No samples saved.", "No samples arrived, so no session was saved.")]
+    public async Task A_full_storage_with_no_confirmed_recording_shows_the_whole_text_at_a_tap(
+        string? problem, string outcome, string details)
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        if (problem is not null) { PublishFirstSample(); }
+        _storage.RaiseCritical(49 * Megabyte);
+        _recorder.Complete(new RecordingResult("Session_7", 0, problem));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.Equal(outcome, _shell.RecordingOutcome);
+        Assert.False(_shell.RecordingSaved);
+        Assert.True(_shell.CanTapRecordingOutcome);
+        Assert.Equal(
+            "The storage is almost full, so the recording stopped. " + details, _shell.RecordingOutcomeDetails);
     }
 
     /// <summary>With almost no storage left, a recording does not start, and the text says why.</summary>

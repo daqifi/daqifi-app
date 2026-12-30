@@ -1355,7 +1355,7 @@ internal static partial class AvaloniaCapture
                 // says where the session is, was cut (#1194). The pill: one line, which the
                 // instruction does not fit at large text. It must still say what was saved, and a tap
                 // opens Logged Data (see CheckSavedResultOpensLoggedData).
-                if (state.Saved && !asPill)
+                if ((state.Saved || state.Name.StartsWith(StorageStop, StringComparison.Ordinal)) && !asPill)
                 {
                     // Looked up here: the text is in the button's template, which a hidden banner
                     // has not applied yet.
@@ -1364,7 +1364,7 @@ internal static partial class AvaloniaCapture
                     var lines = outcomeText is { IsEffectivelyVisible: true } ? LineCount(outcomeText) : 0;
                     var whole = lines is > 0 and <= 2;
                     allOnScreen &= whole;
-                    report.Add($"saved result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
+                    report.Add($"result in the banner {(whole ? "whole" : "NOT WHOLE")} ({lines} line(s), at most 2)");
                 }
                 else if (state.Saved)
                 {
@@ -1535,6 +1535,7 @@ internal static partial class AvaloniaCapture
     }
 
     private const string SavedSessionName = "Session 123";
+    private const string StorageStop = "storage almost full";
 
     private static readonly StreamingRecordState[] StreamingRecordStates =
     [
@@ -1547,6 +1548,11 @@ internal static partial class AvaloniaCapture
         // A save that is not confirmed while the stream runs gets the short text, which must hold
         // in the portrait banner's two lines (review of PR #1191).
         new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
+        new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+        new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
+            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 
