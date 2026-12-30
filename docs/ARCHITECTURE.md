@@ -240,8 +240,10 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| Another recording under the open one | `DatabaseLogger.Compare.cs` |
 | The markers of a recording | `SessionMark.cs`, `SessionMarksViewModel`, `DatabaseLogger.Marks.cs`; live: `DaqifiViewModel.Marks.cs` |
 | When a recording starts and stops by itself | `RecordingPlan`, `DaqifiViewModel.RecordingPlan.cs`; the phone: `MobileShellViewModel` |
+| The plots above one another in the live graph | `DaqifiViewModel.Plots.cs`, `PlotModelFactory` (its `LayOutValueAxes`); each channel holds the number of its plot |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
 | The measurement cursors on any plot | `CursorsViewModel`, `CursorOverlay`, `CursorStrip`; the lines come from `PlotLogger.CursorSources` and `DatabaseLogger.CursorSources` |
 | The alarms and their notice | `AlarmDetector`, `AlarmTask`, `AlarmsViewModel`, `AlarmNotices` |

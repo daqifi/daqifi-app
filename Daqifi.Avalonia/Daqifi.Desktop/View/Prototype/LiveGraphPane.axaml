@@ -525,6 +525,16 @@
                                    VerticalAlignment="Center"/>
 
                         <Button Theme="{StaticResource PlotIconButton}"
+                                Command="{Binding ToggleSplitPlotsCommand}"
+                                AutomationProperties.AutomationId="SplitPlotsButton"
+                                AutomationProperties.Name="Several plots"
+                                ToolTip.Tip="Several plots: each with its own values, above one time axis. The number beside a channel moves it.">
+                            <i:Icon Value="mdi-view-agenda-outline"
+                                    FontSize="14"
+                                    Classes="tool"
+                                    Classes.on="{Binding IsPlotSplit}"/>
+                        </Button>
+                        <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding Plotter.ResetZoomLiveGraphCommand}"
                                 AutomationProperties.Name="Reset zoom"
                                 ToolTip.Tip="{OnPlatform 'Reset zoom (Ctrl+0)', macOS='Reset zoom (⌘0)'}">
@@ -1201,7 +1211,25 @@
                                             Theme="{StaticResource LegendItemButton}"
                                             AutomationProperties.Name="{Binding AutomationName}"
                                             ToolTip.Tip="{Binding ToolTipText}">
-                                        <Grid ColumnDefinitions="Auto,*,Auto">
+                                        <Grid ColumnDefinitions="Auto,Auto,*,Auto">
+
+                                            <!-- The plot of the channel. A click moves it to the next one. -->
+                                            <Button Grid.Column="1" IsVisible="{Binding ShowsPlot}"
+                                                    Command="{Binding $parent[ItemsControl].((vm:DaqifiViewModel)DataContext).NextPlotCommand}"
+                                                    CommandParameter="{Binding Channel}"
+                                                    Theme="{StaticResource LegendItemButton}"
+                                                    AutomationProperties.AutomationId="NextPlotButton"
+                                                    AutomationProperties.Name="{Binding Channel.Plot, StringFormat='Plot {0}'}"
+                                                    AutomationProperties.HelpText="Moves the channel to the next plot"
+                                                    ToolTip.Tip="Plot of this channel. Click for the next one."
+                                                    Margin="0,0,10,0" VerticalAlignment="Center">
+                                                <Border Width="20" Height="20" CornerRadius="4" BorderThickness="1"
+                                                        BorderBrush="{DynamicResource BorderBright}">
+                                                    <TextBlock Text="{Binding Channel.Plot}" FontSize="11"
+                                                               Foreground="{DynamicResource TextSecondary}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Border>
+                                            </Button>
 
                                             <!-- Color stripe (dims via channelHidden class
                                                  when the channel is hidden on the plot) -->
@@ -1218,7 +1246,7 @@
                                                  name gets an ellipsis, but not the part of the serial
                                                  that tells two boards with one name apart (#1429).
                                                  The row's tooltip shows them in full (issue #803). -->
-                                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <StackPanel Grid.Column="2" VerticalAlignment="Center">
                                                 <TextBlock Text="{Binding Channel.Name}"
                                                            FontSize="12"
                                                            Foreground="{DynamicResource TextPrimary}"
@@ -1235,7 +1263,7 @@
                                             <!-- Live value, read on a 250 ms tick while streaming
                                                  (LegendChannelViewModel). Monospace, so the digits
                                                  do not shift as the value changes. -->
-                                            <TextBlock Grid.Column="2"
+                                            <TextBlock Grid.Column="3"
                                                        Text="{Binding Value}"
                                                        FontFamily="{DynamicResource MonoFontFamily}"
                                                        FontSize="12"

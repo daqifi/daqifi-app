@@ -475,6 +475,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             Cursors.IsOn = false;
             _labSession = null;
             Lab.SetRecording(null, []);
+            StopComparing();
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
@@ -1373,6 +1374,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     public void SetMinimapSeriesVisibility(string deviceSerialNo, string channelName, bool visible)
     {
         AllChannelsHidden = HasSessionData && !LegendItems.Any(item => item.IsVisible);
+        ShowComparedLine(deviceSerialNo, channelName, visible);
         if (_minimapSeries.TryGetValue((deviceSerialNo, channelName), out var series))
         {
             series.IsVisible = visible;

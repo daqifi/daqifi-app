@@ -582,6 +582,33 @@
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
                                 </WrapPanel>
+                                <!-- The other recording, pale under this one. -->
+                                <WrapPanel x:Name="Comparison" Margin="0,5,0,0" IsVisible="{Binding DbLogger.IsComparing}">
+                                    <TextBlock Text="COMPARED WITH" FontSize="9" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                                    <TextBlock Text="{Binding DbLogger.ComparedSession.Name}" FontSize="11" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"
+                                               MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="SHIFT (S)" FontSize="9" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                                    <TextBox Text="{Binding DbLogger.ComparisonShift, UpdateSourceTrigger=LostFocus}"
+                                             lab:EnterKey.Used="{Binding DbLogger.ComparisonShift, Mode=OneWay}"
+                                             AutomationProperties.AutomationId="ComparisonShiftBox"
+                                             AutomationProperties.Name="Shift of the compared session in seconds"
+                                             ToolTip.Tip="Move the compared session to the right, in seconds. A minus moves it to the left."
+                                             FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center"/>
+                                    <Button Theme="{StaticResource PlotIconButton}" Margin="4,0,0,0"
+                                            Command="{Binding DbLogger.StopComparingCommand}"
+                                            AutomationProperties.AutomationId="StopComparingButton"
+                                            AutomationProperties.Name="End the comparison"
+                                            ToolTip.Tip="End the comparison">
+                                        <i:Icon Value="mdi-close" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                    </Button>
+                                    <TextBlock Text="{Binding DbLogger.ComparisonNote}" FontSize="11" Margin="6,0,0,0"
+                                               MaxWidth="420" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
+                                </WrapPanel>
                                 </StackPanel>
 
                                 <!-- Plot toolbar: zoom + save image -->
@@ -1274,6 +1301,14 @@
                                                             Orientation="Horizontal"
                                                             VerticalAlignment="Center"
                                                             Margin="0,0,16,0">
+                                                    <Button AutomationProperties.Name="Compare with the open session" Theme="{StaticResource TileIconButton}"
+                                                            AutomationProperties.AutomationId="CompareSessionButton"
+                                                            ToolTip.Tip="Compare: show this session under the open one"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.CompareLoggingSessionCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <i:Icon Value="mdi-compare" FontSize="13"
+                                                                Foreground="{DynamicResource TextTertiary}"/>
+                                                    </Button>
                                                     <Button AutomationProperties.Name="Session settings" Theme="{StaticResource TileIconButton}"
                                                             ToolTip.Tip="Session settings"
                                                             Command="{Binding $parent[UserControl].DataContext.LoggedData.OpenLoggingSessionSettingsCommand}"

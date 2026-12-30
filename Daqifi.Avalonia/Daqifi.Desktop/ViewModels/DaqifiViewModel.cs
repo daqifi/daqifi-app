@@ -2653,8 +2653,10 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             ActiveInputChannels, ConnectionManager.Instance.ConnectedDevices))
         {
             if (Plotter != null) { row.RefreshTraceStyle(Plotter); }
+            row.PlotChanged += (_, _) => RunOnUiThread(RefreshPlots);
             LegendChannels.Add(row);
         }
+        RefreshPlots();
 
         SignalLab?.SetChannels(ActiveInputChannels);
     }

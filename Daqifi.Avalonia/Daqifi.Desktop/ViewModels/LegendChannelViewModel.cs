@@ -143,8 +143,27 @@ public sealed class LegendChannelViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(AutomationName));
     }
 
+    /// <summary>Whether the row shows the number of its plot: an analog channel, while there is more than one plot.</summary>
+    public bool ShowsPlot { get; private set; }
+
+    /// <summary>Tells the row whether Live Graph has more than one plot.</summary>
+    internal void SetSplit(bool isSplit)
+    {
+        if (ShowsPlot == (isSplit && Channel.IsAnalog)) { return; }
+        ShowsPlot = !ShowsPlot;
+        OnPropertyChanged(nameof(ShowsPlot));
+    }
+
+    /// <summary>The user or a profile put the channel on another plot.</summary>
+    internal event EventHandler? PlotChanged;
+
     private void OnChannelPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (e.PropertyName == nameof(IChannel.Plot))
+        {
+            PlotChanged?.Invoke(this, EventArgs.Empty);
+            return;
+        }
         if (e.PropertyName != nameof(IChannel.Name)) return;
         OnPropertyChanged(nameof(ToolTipText));
         OnPropertyChanged(nameof(AutomationName));

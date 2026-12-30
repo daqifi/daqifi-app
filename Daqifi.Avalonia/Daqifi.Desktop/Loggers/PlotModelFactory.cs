@@ -161,6 +161,7 @@ public sealed class PlotModelFactory
         var analogUsed = visible.Count > digital.Count;
 
         var band = DigitalLanes.Band(digital.Count, analogUsed);
+        LayOutAnalogPlots(plotModel, analogUsed && digital.Count > 0 ? band + DigitalLanes.GAP : 0, visible);
 
         foreach (var axis in plotModel.Axes.ToList())
         {
@@ -170,7 +171,7 @@ public sealed class PlotModelFactory
             }
             else if (axis.Key is ANALOG_AXIS_KEY or MINIMAP_Y_AXIS_KEY)
             {
-                axis.StartPosition = analogUsed && digital.Count > 0 ? band + DigitalLanes.GAP : 0;
+                if (axis.Key == MINIMAP_Y_AXIS_KEY) { axis.StartPosition = analogUsed && digital.Count > 0 ? band + DigitalLanes.GAP : 0; }
                 if (axis.Key == ANALOG_AXIS_KEY)
                 {
                     // The vertical zoom buttons must not move an axis that the user cannot see.
@@ -203,12 +204,61 @@ public sealed class PlotModelFactory
         }
     }
 
+    /// <summary>The space between two analog plots, as a share of the plot height.</summary>
+    private const double PLOT_GAP = 0.04;
+
+    /// <summary>
+    /// Stacks the analog plots from <paramref name="bottom"/> to the top of the picture: one for each
+    /// <see cref="ChannelLineSeries.Plot"/> in use, all with the same height, each with a value axis of its own, over
+    /// one time axis (issue #1631). The analog axis of the model is the one at the top, so a model with one plot does
+    /// not change.
+    /// </summary>
+    private static void LayOutAnalogPlots(PlotModel plotModel, double bottom, IReadOnlyList<XYAxisSeries> visible)
+    {
+        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is not { } first) { return; }
+
+        var numbers = visible.OfType<ChannelLineSeries>().Where(series => !series.IsDigital)
+            .Select(series => series.Plot).Distinct().Order().ToList();
+        var count = Math.Max(numbers.Count, 1);
+        var height = (1 - bottom - PLOT_GAP * (count - 1)) / count;
+        for (var at = 0; at < count; at++)
+        {
+            var key = AnalogAxisKey(at);
+            var axis = plotModel.Axes.FirstOrDefault(other => other.Key == key);
+            if (axis is null)
+            {
+                axis = ((AnalogAxis)first).Another(key);
+                plotModel.Axes.Add(axis);
+            }
+
+            axis.EndPosition = 1 - at * (height + PLOT_GAP);
+            axis.StartPosition = at == count - 1 ? bottom : axis.EndPosition - height;
+        }
+
+        foreach (var unused in plotModel.Axes.Where(axis => IsAnalogAxis(axis) && axis != first).ToList())
+        {
+            if (Enumerable.Range(1, count - 1).All(at => AnalogAxisKey(at) != unused.Key)) { plotModel.Axes.Remove(unused); }
+        }
+
+        // The hidden ones too: their axis can be gone, and OxyPlot needs one for each series.
+        foreach (var series in plotModel.Series.OfType<ChannelLineSeries>().Where(series => !series.IsDigital))
+        {
+            series.YAxisKey = AnalogAxisKey(Math.Max(numbers.IndexOf(series.Plot), 0));
+        }
+    }
+
+    /// <summary>The key of the value axis of the analog plot <paramref name="at"/> places from the top.</summary>
+    private static string AnalogAxisKey(int at) => at == 0 ? ANALOG_AXIS_KEY : $"{ANALOG_AXIS_KEY} plot {at + 1}";
+
+    /// <summary>True for the value axis of an analog plot, whichever place it has.</summary>
+    public static bool IsAnalogAxis(Axis axis) => axis.Key?.StartsWith(ANALOG_AXIS_KEY, StringComparison.Ordinal) == true;
+
     /// <summary>
     /// Only name a unit if it describes every analog series. The tracker and PNG both use this axis.
     /// </summary>
-    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts, IEnumerable<string?> units)
+    public static void LabelAnalogAxis(PlotModel plotModel, bool rawCounts, IEnumerable<string?> units, string axisKey = ANALOG_AXIS_KEY)
     {
-        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == ANALOG_AXIS_KEY) is { } analogAxis)
+        if (plotModel.Axes.FirstOrDefault(axis => axis.Key == axisKey) is { } analogAxis)
         {
             var distinct = units.Distinct().ToList();
             analogAxis.Title = rawCounts ? RAW_COUNTS_AXIS_TITLE

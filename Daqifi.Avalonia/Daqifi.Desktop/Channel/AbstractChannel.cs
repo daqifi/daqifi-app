@@ -283,6 +283,19 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         }
     }
 
+    /// <summary>The most plots of Live Graph: four are still high enough to read in a small window.</summary>
+    internal const int MaxPlots = 4;
+
+    /// <inheritdoc />
+    [NotMapped]
+    public int Plot
+    {
+        get => _plot;
+        set => SetProperty(ref _plot, Math.Clamp(value, 1, MaxPlots));
+    }
+
+    private int _plot = 1;
+
     // Null, never empty, with no unit. Written on the UI thread, read on the device reader thread.
     private string? _scaledUnit;
 

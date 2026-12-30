@@ -459,7 +459,7 @@ jobs:
           set -euo pipefail
           # Longest first (durations from the serial run above).
           parallel_states=(mode-change-mid-session session-list-keys session-10h
-                           rec-refused simulated-board demo-board
+                           rec-refused simulated-board demo-board split-plots compare-sessions
                            first-live-trace session-id-reuse disconnect-mid-stream
                            phone-pwm-frequency
                            drop-mid-stream legend-chip-trim name-refused sd-empty
@@ -539,6 +539,8 @@ jobs:
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
+          required["split-plots"] = [("PLOTS", check) for check in ("split", "move", "one")]
+          required["compare-sessions"] = [("COMPARE", check) for check in ("shown", "ended")]
           required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
           required["demo-board"] = [("DEMO", check) for check in (
               "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]

@@ -32,6 +32,9 @@ public class ChannelLineSeries : LineSeries
     /// </summary>
     public int LaneOrder { get; set; }
 
+    /// <summary>The number of the plot that draws an analog channel. The lowest number in use is at the top.</summary>
+    public int Plot { get; set; } = 1;
+
     /// <inheritdoc />
     protected override void RenderLine(IRenderContext rc, IList<ScreenPoint> pointsToRender)
     {
