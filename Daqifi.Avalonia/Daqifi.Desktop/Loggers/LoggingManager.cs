@@ -168,17 +168,11 @@ public partial class LoggingManager : ObservableObject
                 channel.OnChannelUpdated -= HandleChannelUpdate;
             }
 
-            // Clear loggers
-            foreach (var logger in Loggers)
+            // The live graph only. A recording that is open in Logged Data stays open: an alarm can start
+            // recordings one after the other while the user looks at an earlier one.
+            foreach (var plotLogger in Loggers.OfType<PlotLogger>())
             {
-                if (logger is PlotLogger plotLogger)
-                {
-                    plotLogger.ClearPlot();
-                }
-                else if (logger is DatabaseLogger dbLogger)
-                {
-                    dbLogger.ClearPlot();
-                }
+                plotLogger.ClearPlot();
             }
 
             if (CurrentMode != LoggingMode.Stream)
@@ -233,13 +227,7 @@ public partial class LoggingManager : ObservableObject
             return;
         }
 
-        // What a start does for the database side, without the live plot: the stream continues and
-        // the trace on the screen stays.
-        foreach (var dbLogger in Loggers.OfType<DatabaseLogger>())
-        {
-            dbLogger.ClearPlot();
-        }
-
+        // The stream continues, and the trace on the screen stays.
         OpenApplicationSession();
     }
 

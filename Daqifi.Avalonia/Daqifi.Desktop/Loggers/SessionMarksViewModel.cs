@@ -71,12 +71,18 @@ public sealed partial class SessionMarksViewModel(Action<double> show, Func<doub
     [RelayCommand]
     private void Show(SessionMarkViewModel item) => show(item.X);
 
+    /// <summary>The marker that the user added last, so that its name can be typed at once.</summary>
+    internal SessionMarkViewModel? Newest { get; private set; }
+
     [RelayCommand]
     private void Add()
     {
         if (_first is not { } first || middle() is not (var x and >= 0) || !double.IsFinite(x)) { return; }
-        var marks = Current();
-        Insert(new SessionMark(first.Ticks + (long)(x * TimeSpan.TicksPerMillisecond), SessionMarks.NextName(marks)), first);
+        var ticks = first.Ticks + (long)(x * TimeSpan.TicksPerMillisecond);
+        // A second click without a move of the plot is the same moment. Two names there cover each other.
+        Newest = Items.FirstOrDefault(item => item.Ticks == ticks);
+        if (Newest is not null) { return; }
+        Newest = Insert(new SessionMark(ticks, SessionMarks.NextName(Current())), first);
         TellCount();
         changed(Current());
     }
@@ -90,11 +96,12 @@ public sealed partial class SessionMarksViewModel(Action<double> show, Func<doub
         changed(Current());
     }
 
-    private void Insert(SessionMark mark, DateTime first)
+    private SessionMarkViewModel Insert(SessionMark mark, DateTime first)
     {
         var item = new SessionMarkViewModel(mark, (mark.Ticks - first.Ticks) / (double)TimeSpan.TicksPerMillisecond);
         item.PropertyChanged += OnNameChanged;
         Items.Insert(Items.TakeWhile(other => other.Ticks <= mark.Ticks).Count(), item);
+        return item;
     }
 
     private void OnNameChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) => changed(Current());

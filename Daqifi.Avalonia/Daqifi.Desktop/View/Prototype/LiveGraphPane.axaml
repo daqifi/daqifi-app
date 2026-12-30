@@ -226,7 +226,11 @@
                 <Setter Property="(Grid.ColumnSpan)" Value="3"/>
                 <Setter Property="Margin" Value="0,0,0,10"/>
             </Style>
-            <Style Selector="TextBlock.followHint">
+        </ContainerQuery>
+        <!-- One row that is not wide: a pause, a recording and its plan add buttons and words to the
+             toolbar, which then covered RATE and ELAPSED in the window of the first start. -->
+        <ContainerQuery Name="liveGraphHeader" Query="max-width:1200">
+            <Style Selector="StackPanel.modeChip:not(.toCard), TextBlock.followHint">
                 <Setter Property="IsVisible" Value="False"/>
             </Style>
         </ContainerQuery>
@@ -333,23 +337,27 @@
                                    Margin="0,0,20,0"/>
                     </StackPanel>
 
-                    <!-- Mode -->
-                    <TextBlock Text="MODE"
-                               FontSize="9"
-                               FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextTertiary}"
-                               VerticalAlignment="Center"
-                               Margin="0,1,5,0"/>
-                    <TextBlock Text="{Binding SelectedLoggingMode}"
-                               FontFamily="{DynamicResource MonoFontFamily}"
-                               FontSize="11"
-                               Foreground="{DynamicResource TextSecondary}"
-                               VerticalAlignment="Center"/>
+                    <!-- Mode. A header below 1200 px leaves out "Stream to App": REC or LIVE says it (see the styles). -->
+                    <StackPanel Classes="modeChip" Classes.toCard="{Binding IsSdCardLoggingActive}"
+                                Orientation="Horizontal"
+                                VerticalAlignment="Center">
+                        <TextBlock Text="MODE"
+                                   FontSize="9"
+                                   FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   VerticalAlignment="Center"
+                                   Margin="0,1,5,0"/>
+                        <TextBlock Text="{Binding SelectedLoggingMode}"
+                                   FontFamily="{DynamicResource MonoFontFamily}"
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextSecondary}"
+                                   VerticalAlignment="Center"/>
 
-                    <TextBlock Text="  ·  "
-                               FontSize="11"
-                               Foreground="{DynamicResource TextTertiary}"
-                               VerticalAlignment="Center"/>
+                        <TextBlock Text="  ·  "
+                                   FontSize="11"
+                                   Foreground="{DynamicResource TextTertiary}"
+                                   VerticalAlignment="Center"/>
+                    </StackPanel>
 
                     <!-- Sample rate (stream mode) -->
                     <StackPanel Orientation="Horizontal"

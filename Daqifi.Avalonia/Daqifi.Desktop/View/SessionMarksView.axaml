@@ -20,7 +20,7 @@
                    Foreground="{DynamicResource TextSecondary}"
                    TextWrapping="Wrap"/>
         <ScrollViewer MaxHeight="280" IsVisible="{Binding HasAny}">
-            <ItemsControl ItemsSource="{Binding Items}">
+            <ItemsControl x:Name="MarksList" ItemsSource="{Binding Items}">
                 <ItemsControl.ItemTemplate>
                     <DataTemplate x:DataType="logger:SessionMarkViewModel">
                         <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6" Margin="0,0,10,6">
@@ -58,7 +58,7 @@
                     FontSize="{DynamicResource FontSizeSmall}"/>
         </Grid>
         <StackPanel Orientation="Horizontal" Spacing="8">
-            <Button Content="ADD IN THE MIDDLE" Command="{Binding AddCommand}"
+            <Button Content="ADD IN THE MIDDLE" Command="{Binding AddCommand}" Click="OnAdd"
                     AutomationProperties.AutomationId="AddMarkInMiddle"
                     FontSize="{DynamicResource FontSizeSmall}"/>
             <Button x:Name="CopyButton" Content="COPY" Click="OnCopy" IsVisible="{Binding HasAny}"

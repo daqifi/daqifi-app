@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -47,11 +48,18 @@ internal static partial class HeadlessBench
 
             var alarms = shell.SignalLab!.Alarms;
             plan.StartsOnAlarm = true;
-            var signal = alarms.Signals[1];
-            alarms.Load([new AlarmDefinition(signal.Identity, signal.Name, AlarmKind.Above, 2)]);
+            Click(main, (Button)ByAutomationId(main, "AddAlarm")!);
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            alarms.EditSignal = alarms.Signals[1];
+            main.KeyTextInput("2");
+            main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            Step(1, "PLAN", "enter", !alarms.IsEditorOpen && alarms.Alarms.Count == 1, "Enter in the box of the level saves the alarm", null);
             var records = PumpUntil(() => shell.IsRecording, TimeSpan.FromSeconds(30));
             PumpFor(TimeSpan.FromMilliseconds(1500));
             Step(1, "PLAN", "alarm", records && shell.IsRecording, "the alarm started a recording", Capture(main, "plan-2-alarm"));
+
+            CheckHeaderFits(main, shell);
 
             var stops = PumpUntil(() => !shell.IsRecording, TimeSpan.FromSeconds(6));
             var saved = PumpUntil(() => shell.IsRecordingOutcomeSaved, TimeSpan.FromSeconds(10));
@@ -64,6 +72,24 @@ internal static partial class HeadlessBench
         }
 
         CheckPhonePlan();
+    }
+
+    /// <summary>The window of the first start, with everything that makes the toolbar wide: a recording, its plan and a pause.</summary>
+    private static void CheckHeaderFits(Window main, DaqifiViewModel shell)
+    {
+        var (width, height) = (main.Width, main.Height);
+        (main.Width, main.Height) = (1088, 688);
+        shell.Plotter.PauseCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var elapsed = ByAutomationId(main, "LoggingElapsedText")!;
+        var pause = main.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, shell.Plotter.FollowLiveCommand) && b.IsEffectivelyVisible);
+        var end = elapsed.TranslatePoint(new Point(elapsed.Bounds.Width, 0), main)!.Value.X;
+        var start = pause.TranslatePoint(default, main)!.Value.X;
+        Step(1, "PLAN", "header", elapsed.IsEffectivelyVisible && end < start,
+            $"the elapsed time ends at {end:0} px and the toolbar starts at {start:0} px", Capture(main, "plan-2-header"));
+        shell.Plotter.FollowLiveCommand.Execute(null);
+        (main.Width, main.Height) = (width, height);
+        PumpFor(TimeSpan.FromMilliseconds(200));
     }
 
     private static void CheckPhonePlan()

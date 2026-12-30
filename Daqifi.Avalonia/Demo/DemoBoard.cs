@@ -13,6 +13,9 @@ public static class DemoBoard
     /// <summary>The name that the app shows wherever it names the board, also in a recording and in its CSV file.</summary>
     public const string Name = "Demo board";
 
+    /// <summary>The inputs that TRY THE DEMO turns on. The signals of the others lie on top of each other.</summary>
+    internal const int FirstInputs = 3;
+
     /// <summary>No real board has it: theirs are 16 digits long.</summary>
     internal const ulong Serial = 0xDE30;
 

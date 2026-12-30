@@ -57,11 +57,14 @@
             <TextBox Text="{Binding Unit, Mode=TwoWay}" MaxLength="12" PlaceholderText="kg, bar, °C, …" Margin="0,-4,0,0"
                      AutomationProperties.AutomationId="SensorUnit" AutomationProperties.Name="Unit of the result"/>
 
-            <TextBlock Classes="note" Text="{Binding Problem}" Foreground="{DynamicResource StatusAmber}"
-                       IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"/>
-            <TextBlock Classes="note" Text="{Binding Warning}" Foreground="{DynamicResource StatusAmber}"
-                       IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"
-                       AutomationProperties.AutomationId="SensorWarning" AutomationProperties.LiveSetting="Polite"/>
+            <!-- One line of room at all times. Without it, the boxes move under the finger when the last one is filled in. -->
+            <StackPanel MinHeight="16">
+                <TextBlock Classes="note" Text="{Binding Problem}" Foreground="{DynamicResource StatusAmber}"
+                           IsVisible="{Binding Problem, Converter={x:Static ObjectConverters.IsNotNull}}"/>
+                <TextBlock Classes="note" Text="{Binding Warning}" Foreground="{DynamicResource StatusAmber}"
+                           IsVisible="{Binding Warning, Converter={x:Static ObjectConverters.IsNotNull}}"
+                           AutomationProperties.AutomationId="SensorWarning" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
             <TextBlock Classes="note" Text="{Binding Now}" Foreground="{DynamicResource TextPrimary}"
                        AutomationProperties.AutomationId="SensorNow"/>
 
