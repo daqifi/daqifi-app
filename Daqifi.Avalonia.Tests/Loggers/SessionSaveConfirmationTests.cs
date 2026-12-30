@@ -15,7 +15,7 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// Review of PR #894 (issue #888): when the database writer still holds samples after the save's
 /// wait, the save reports the count as not confirmed and writes no count. A partial count would
 /// stay for ever, because the backfill repairs only a null count. Once the late rows are
-/// committed, the next load of the session list counts all of them.
+/// committed, the save tries again. When the app ended before, the next start counts all of them.
 /// </summary>
 /// <remarks>
 /// A real <see cref="LoggingManager"/>, a real <see cref="DatabaseLogger"/> and a migrated SQLite
@@ -46,6 +46,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         {
             CurrentMode = LoggingMode.Stream,
             SessionSaveWait = TimeSpan.FromMilliseconds(500),
+            LateSaveInterval = Timeout.InfiniteTimeSpan,
         };
         _writer = new DatabaseLogger(_writerContexts);
         _manager.AddLogger(_writer);
@@ -114,8 +115,8 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         Assert.False(_writer.HasUnsavedSamples, "The writer did not commit after it recovered.");
         Assert.Null(StoredCount(session.ID));
 
-        // This process does not count its own recording after the stop (#1181): it cannot know
-        // that its writer has no more rows to commit. The phone's list read leaves it, too.
+        // A list read leaves a recording of this process (#1181): the save of the recording counts it. Here
+        // that save does not try again, as when the app ends too early.
         _manager.GetLoggingSessionsSnapshot();
         Assert.Null(StoredCount(session.ID));
 
@@ -128,6 +129,55 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         NewWindow().LoadPersistedLoggingSessions();
 
         Assert.Equal(3, StoredCount(session.ID));
+    }
+
+    /// <summary>
+    /// #1676: a phone recorded until its storage was full, and the recording had no sample count until the next start
+    /// of the app. The count comes as soon as the writer can store the last samples.
+    /// </summary>
+    [Fact]
+    public async Task The_count_comes_when_the_writer_can_store_the_last_samples()
+    {
+        _manager.LateSaveInterval = TimeSpan.FromMilliseconds(50);
+        _manager.Active = true;
+        var session = _manager.Session;
+        _writerContexts.Fail = true;
+        Sample(1);
+        Sample(2);
+        _manager.Active = false; // STOP while the writer cannot commit
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+        await Task.Delay(300); // some tries while it still cannot
+        Assert.Null(session.SampleCount);
+
+        _writerContexts.Fail = false; // the user made room
+
+        await Eventually.True(() => session.SampleCount == 2, "The recording got no count.");
+        Assert.Equal(2, StoredCount(session.ID));
+    }
+
+    /// <summary>#1676: the samples are stored, and then there is no room for the count.</summary>
+    [Fact]
+    public async Task The_count_comes_when_only_its_own_write_failed()
+    {
+        _manager.LateSaveInterval = TimeSpan.FromMilliseconds(50);
+        _manager.Active = true;
+        var session = _manager.Session;
+        Sample(1);
+        Assert.True(_writer.WaitForIdle(TimeSpan.FromSeconds(60)), "The writer did not finish.");
+        Execute("CREATE TRIGGER Full BEFORE UPDATE OF SampleCount ON Sessions BEGIN SELECT RAISE(ABORT, 'full'); END");
+        _manager.Active = false; // STOP
+        Assert.Null(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(20)));
+
+        Execute("DROP TRIGGER Full");
+
+        await Eventually.True(() => session.SampleCount == 1, "The recording got no count.");
+        Assert.Equal(1, StoredCount(session.ID));
+    }
+
+    private void Execute(string sql)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.Database.ExecuteSqlRaw(sql);
     }
 
     /// <summary>
