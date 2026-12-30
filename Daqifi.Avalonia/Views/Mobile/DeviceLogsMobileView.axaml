@@ -268,6 +268,15 @@
           </StackPanel>
         </Border>
 
+        <!-- The device had to skip a part of the card, so rows are missing. -->
+        <Border x:Name="PartialListingPanel" IsVisible="{Binding HasPartialListing}"
+                Background="{DynamicResource SurfaceRaised}"
+                BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1"
+                CornerRadius="8" Padding="16,14">
+          <TextBlock Text="{Binding PartialListingNotice}" TextWrapping="Wrap"
+                     FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}" />
+        </Border>
+
         <!-- File list (desktop DataGrid → touch list rows with mono name + chips). -->
         <ItemsControl x:Name="FileRows" ItemsSource="{Binding DeviceFiles}" IsVisible="{Binding HasFiles}">
           <ItemsControl.ItemTemplate>

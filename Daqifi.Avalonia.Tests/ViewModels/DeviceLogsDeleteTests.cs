@@ -265,6 +265,25 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         AssertSaysDeleted(vm, "P001");
     }
 
+    /// <summary>A log that is missing from a list of a part of the card can still be on it.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_log_that_is_missing_from_a_partial_list_is_not_reported_as_deleted(bool deleteThrows)
+    {
+        var (vm, device) = await Pane();
+        device.OnDelete = path =>
+        {
+            Remove(device, path);
+            device.IsSdCardListPartial = true;
+            return deleteThrows ? throw new SdCardListIncompleteException([]) : Task.CompletedTask;
+        };
+
+        await DeleteAndConfirm(vm, _first);
+
+        Assert.StartsWith($"The app could not confirm that {TheName} (P001) was deleted.", vm.ImportOutcomeMessage);
+    }
+
     [Fact]
     public async Task With_no_answer_at_all_the_rows_stay_and_the_result_is_not_known()
     {

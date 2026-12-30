@@ -220,7 +220,7 @@
 
     </UserControl.Styles>
 
-    <Grid Background="{StaticResource Surface}" RowDefinitions="Auto,Auto,*">
+    <Grid Background="{StaticResource Surface}" RowDefinitions="Auto,Auto,Auto,*">
 
         <!-- Device selector row. Hidden with no device (#988): an empty picker and two
              buttons that do nothing sat above the NO DEVICE CONNECTED state. -->
@@ -314,8 +314,32 @@
             </StackPanel>
         </Border>
 
+        <!-- The device had to skip a part of the card, so rows are missing. -->
+        <Border Grid.Row="2"
+                Margin="20,0,20,8"
+                Padding="10,8"
+                Background="{StaticResource SurfaceRaised}"
+                BorderBrush="{StaticResource StatusAmber}"
+                BorderThickness="1"
+                CornerRadius="3"
+                IsVisible="{Binding HasPartialListing}">
+            <Grid ColumnDefinitions="Auto,*">
+                <i:Icon Value="mdi-alert-outline"
+                        FontSize="14"
+                        Margin="0,0,8,0"
+                        Foreground="{StaticResource StatusAmber}"
+                        VerticalAlignment="Top"/>
+                <TextBlock Grid.Column="1"
+                           Text="{Binding PartialListingNotice}"
+                           AutomationProperties.AutomationId="PartialListingNotice"
+                           FontSize="11"
+                           TextWrapping="Wrap"
+                           Foreground="{StaticResource TextPrimary}"/>
+            </Grid>
+        </Border>
+
         <!-- File list area -->
-        <Grid Grid.Row="2" Margin="20,0,20,16">
+        <Grid Grid.Row="3" Margin="20,0,20,16">
             <!-- Empty state: no files on SD card -->
             <StackPanel VerticalAlignment="Center"
                         HorizontalAlignment="Center"
