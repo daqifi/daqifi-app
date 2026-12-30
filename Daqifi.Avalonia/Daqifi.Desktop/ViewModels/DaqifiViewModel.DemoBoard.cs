@@ -9,9 +9,6 @@ namespace Daqifi.Desktop.ViewModels;
 // Downstream-only: no upstream counterpart.
 public partial class DaqifiViewModel
 {
-    /// <summary>The inputs that TRY THE DEMO turns on: a vibration, a slow drift and a clean tone.</summary>
-    private const int DemoInputs = 3;
-
     /// <summary>
     /// TRY THE DEMO: connects the <see cref="DemoBoard"/>, turns on its first inputs and starts a live preview, so a
     /// person with no board sees moving signals after one click. It records nothing until the user turns on REC.
@@ -35,7 +32,7 @@ public partial class DaqifiViewModel
             if (!device.DataChannels.Any(channel => channel.IsActive))
             {
                 var inputs = device.DataChannels
-                    .Where(channel => channel is { Type: ChannelType.Analog, IsOutput: false, Index: < DemoInputs })
+                    .Where(channel => channel is { Type: ChannelType.Analog, IsOutput: false, Index: < DemoBoard.FirstInputs })
                     .ToList();
                 device.AddChannels(inputs);
                 foreach (var input in inputs) { LoggingManager.Instance.Subscribe(input); }

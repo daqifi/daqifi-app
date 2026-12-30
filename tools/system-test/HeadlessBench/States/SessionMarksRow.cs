@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Headless;
+using Avalonia.Input;
 using Avalonia.VisualTree;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.View;
@@ -58,12 +59,30 @@ internal static partial class HeadlessBench
             shell.DbLogger.Marks.ShowCommand.Execute(second);
             PumpFor(TimeSpan.FromMilliseconds(800));
             var middle = (axis.ActualMinimum + axis.ActualMaximum) / 2;
+            CheckAddedMark(main, shell, id);
             Step(1, "MARKS", "go", Math.Abs(middle - second.X) < 5, $"the marker at {second.Time} is in the middle", Capture(main, "marks-4-go"));
         }
         finally
         {
             StopAndDisconnect(shell);
         }
+    }
+
+    /// <summary>The user adds a marker in Logged Data and types its name at once.</summary>
+    private static void CheckAddedMark(Window main, DaqifiViewModel shell, int? id)
+    {
+        shell.DbLogger.PlotModel.Axes.First(a => a.Key == PlotModelFactory.TIME_AXIS_KEY).Zoom(200, 1000);
+        Click(main, (Button)ByAutomationId(main, "MarksButton")!);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Click(main, (Button)ByAutomationId(main, "AddMarkInMiddle")!);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        main.KeyTextInput("Valve opens");
+        main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        var isStored = PumpUntil(() => StoredMarks(id).Any(mark => mark.Name == "Valve opens"), TimeSpan.FromSeconds(5));
+        Step(1, "MARKS", "add", isStored && shell.DbLogger.Marks.Items.Count == 3,
+            $"the database has {string.Join(" and ", StoredMarks(id).Select(mark => mark.Name))}", Capture(main, "marks-5-added"));
+        Click(main, (Button)ByAutomationId(main, "MarksButton")!);
+        PumpFor(TimeSpan.FromMilliseconds(300));
     }
 
     private static IReadOnlyList<SessionMark> StoredMarks(int? session) =>

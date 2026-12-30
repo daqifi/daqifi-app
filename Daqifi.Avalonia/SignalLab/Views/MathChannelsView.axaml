@@ -12,7 +12,7 @@
 
     <UserControl.Resources>
         <Flyout x:Key="Editor" Placement="LeftEdgeAlignedTop">
-            <StackPanel Width="300" Spacing="6">
+            <StackPanel Width="300" Spacing="6" KeyDown="OnEditorKeyDown">
                 <TextBlock Text="NAME" Classes="drawerSectionLabel" Margin="0"/>
                 <Border Classes="drawerTextField" Background="{DynamicResource Surface}"
                         BorderBrush="{DynamicResource BorderDim}" BorderThickness="1" CornerRadius="3">
@@ -90,7 +90,7 @@
                     <Button Grid.Column="2" Theme="{StaticResource PillButton}" Content="Cancel"
                             IsVisible="{Binding !IsAskingDelete}" Click="OnEditorDone"/>
                     <Button Grid.Column="3" IsVisible="{Binding !IsAskingDelete}" Theme="{StaticResource AccentPillButton}" Content="Save"
-                            AutomationProperties.AutomationId="MathSave" IsDefault="True"
+                            AutomationProperties.AutomationId="MathSave"
                             Command="{Binding SaveCommand}" Click="OnEditorDone"/>
                 </Grid>
             </StackPanel>

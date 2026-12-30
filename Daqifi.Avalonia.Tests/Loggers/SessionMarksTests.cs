@@ -94,6 +94,48 @@ public sealed class SessionMarksTests : IDisposable
         Assert.Empty(_writer.PlotModel.Annotations);
     }
 
+    /// <summary>An alarm can start recordings one after the other while the user looks at an earlier one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_new_recording_leaves_the_open_one_open(bool duringPreview)
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        await Stop();
+        var shown = _manager.Session;
+        _writer.DisplayLoggingSession(shown);
+
+        _manager.IsPreview = duringPreview;
+        _manager.Active = true;
+        _manager.IsPreview = false;
+        Feed(4, 5);
+
+        Assert.NotSame(shown, _manager.Session);
+        Assert.Same(shown, _writer.CurrentSession);
+        Assert.True(_writer.HasSessionData);
+    }
+
+    [Fact]
+    public async Task A_second_click_on_add_at_the_same_moment_makes_no_second_marker()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2, 3);
+        await Stop();
+        _writer.DisplayLoggingSession(_manager.Session);
+        var marks = _writer.Marks;
+
+        marks.AddCommand.Execute(null);
+        var first = marks.Newest;
+        marks.AddCommand.Execute(null);
+
+        Assert.Same(first, Assert.Single(marks.Items));
+        Assert.Same(first, marks.Newest);
+        Assert.Single(await StoredMarks());
+    }
+
     /// <summary>The database refuses the write, as a full disk does. The user sees it, and can try again.</summary>
     [Fact]
     public async Task A_marker_that_is_not_saved_says_so_until_a_write_succeeds()

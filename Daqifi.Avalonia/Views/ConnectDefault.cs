@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using Daqifi.Demo;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -45,7 +46,7 @@ internal sealed class ConnectDefault(
     public IReadOnlyCollection<(ChannelType Type, int Index)> Pending => _landing?.Keys ?? [];
 
     /// <summary>
-    /// Turns on every input in <paramref name="analog"/>, or the set the board had when it last left
+    /// Turns on every input in <paramref name="analog"/> (the first ones of the demo board), or the set the board had when it last left
     /// in this run (#1200), as on the desktop (#878).
     /// </summary>
     /// <remarks>
@@ -64,7 +65,7 @@ internal sealed class ConnectDefault(
             return;
         }
 
-        var wanted = analog;
+        var wanted = device is DemoDevice ? analog.Take(DemoBoard.FirstInputs).ToList() : analog;
         if (channelSets.Recall(device.DeviceSerialNo) is { } remembered)
         {
             wanted = device.DataChannels.ToList().Where(c => remembered.Contains((c.Type, c.Index))).ToList();

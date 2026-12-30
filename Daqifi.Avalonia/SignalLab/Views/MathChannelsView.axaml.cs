@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Interactivity;
 
 namespace Daqifi.SignalLab.Views;
@@ -38,6 +39,16 @@ public partial class MathChannelsView : UserControl
     private void OnDeleteClick(object? sender, RoutedEventArgs e)
     {
         if (Math is { IsAskingDelete: true }) { Editor.Hide(); }
+    }
+
+    // Enter in a box saves. The flyout has a window of its own, where IsDefault of the button does not get the key.
+    private void OnEditorKeyDown(object? sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || e.Source is not TextBox || Math is not { } math) { return; }
+        e.Handled = true;
+        if (math.IsAskingDelete || !math.SaveCommand.CanExecute(null)) { return; }
+        Editor.Hide();
+        math.SaveCommand.Execute(null);
     }
 
     private void OnEditorDone(object? sender, RoutedEventArgs e) => Editor.Hide();

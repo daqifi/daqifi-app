@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using Daqifi.Core.Device;
+using Daqifi.Avalonia.Views;
 using Daqifi.Demo;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device.Firmware;
@@ -41,6 +42,24 @@ public sealed class DemoBoardTests
             Assert.True(device.Connect(), $"turn {turn}: {device.LastConnectError}");
             device.Disconnect();
         }
+    }
+
+    /// <summary>All 16 signals in one graph are an unreadable band, so the phone starts with those of the desktop.</summary>
+    [Fact]
+    public async Task OnThePhone_AConnectTurnsOnTheFirstThreeInputs()
+    {
+        var device = DemoBoard.CreateDevice();
+        try
+        {
+            Assert.True(await Task.Run(device.Connect), device.LastConnectError?.ToString());
+            var analog = device.DataChannels.Where(c => c.Type == ChannelType.Analog && !c.IsOutput).OrderBy(c => c.Index).ToList();
+
+            new ConnectDefault(() => TimeProvider.System, action => action(), _ => { }).Apply(device, analog, new ChannelSetMemory());
+
+            await Eventually.True(() => device.DataChannels.Any(c => c.IsActive));
+            Assert.Equal([0, 1, 2], device.DataChannels.Where(c => c.IsActive).Select(c => c.Index).Order());
+        }
+        finally { device.Disconnect(); }
     }
 
     [Fact]
