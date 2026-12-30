@@ -91,10 +91,8 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
             await lost.Task.WaitAsync(HangCeiling);
             var replacementCommands = transport.Commands.Skip(initialCommands).ToArray();
             Assert.NotEmpty(replacementCommands);
-            // Core also asks *IDN? when the status does not come (daqifi-core#1233). All three only read.
-            Assert.All(
-                replacementCommands,
-                command => Assert.Contains(command, new[] { StreamQuery, StatusQuery, IdentityQuery }));
+            // Core also asks *IDN? when the status does not come (daqifi-core#1233).
+            Assert.All(replacementCommands, command => Assert.True(OnlyReads(command), command));
         }
         finally
         {
@@ -120,8 +118,10 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
         var streams = false;
         var transport = new ScriptedReplyTransport(command =>
             !streams ? board.ReplyFor(command)
-            : command == StreamQuery ? Line("1")
-            : command == InterfaceQuery ? streamsTo is null ? Line("**ERROR: -113, \"Undefined header\"") : Line(streamsTo)
+            : ScriptedReplyTransport.IsConnectQuestion(command)
+                ? Line(streamsTo is null
+                    ? $"{ScriptedReplyTransport.Identification};1;**ERROR: -113, \"Undefined header\""
+                    : ScriptedReplyTransport.ConnectAnswer(streamsTo))
             : board.ReplyFor(command));
         var device = new ScriptedWifiDevice(transport);
         var reasons = new List<string>();
@@ -140,11 +140,8 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
             transport.Disconnect();
             await ended.Task.WaitAsync(HangCeiling);
 
-            Assert.Equal(
-                [],
-                transport.Commands.Skip(before)
-                    .Where(c => c is not StreamQuery && c != InterfaceQuery && c != StatusQuery && c != IdentityQuery));
-            var reason = streamsTo == "2" ? "the board records to its SD card" : "another program uses the board";
+            Assert.DoesNotContain(transport.Commands.Skip(before), c => !OnlyReads(c));
+            var reason = streamsTo is "2" or "3" ? "the board records to its SD card" : "another program uses the board";
             lock (reasons) { Assert.Equal([reason], reasons); }
             Assert.False(device.IsConnected);
             Assert.False(core.IsConnected);
@@ -160,20 +157,24 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
     /// and stop a stream. With a second try, the late answer to the first question was read as the
     /// answer to the next one, and the recording of another program ended.
     /// </summary>
-    /// <param name="firstMs">How long the board needs for its first answer, "1" for a running stream.</param>
-    /// <param name="interfaceAnswer">Its answer to where the stream goes, or null when none comes.</param>
+    /// <param name="firstMs">
+    /// How long the board needs for its first answer, which says that it is free. Another program starts
+    /// after that, so each later answer says that it streams.
+    /// </param>
+    /// <param name="answer">Its later answers, or null when none comes.</param>
     [Theory]
-    [InlineData(1200, "0")]
-    [InlineData(3500, "0")]
+    [InlineData(1200, ";1;0;0")]
+    [InlineData(3500, ";1;0;0")]
     [InlineData(0, null)]
-    [InlineData(0, "0\r\n1")]
-    public async Task Without_a_clear_answer_the_hidden_reconnect_only_asks(int firstMs, string? interfaceAnswer)
+    [InlineData(0, ";1")]
+    public async Task Without_a_clear_answer_the_hidden_reconnect_only_asks(int firstMs, string? answer)
     {
         var questions = 0;
         using var board = new LoopbackBoard(BoardStatus(), command =>
-            command == StreamQuery ? (questions++ == 0 ? firstMs : 550, "1")
-            : command == InterfaceQuery ? (firstMs == 0 ? 0 : 700, interfaceAnswer)
-            : (0, null));
+            command == IdentityQuery ? (0, ScriptedReplyTransport.Identification)
+            : !ScriptedReplyTransport.IsConnectQuestion(command) ? (0, null)
+            : firstMs > 0 && questions++ == 0 ? (firstMs, ScriptedReplyTransport.ConnectAnswer(null))
+            : (0, answer is null ? null : ScriptedReplyTransport.Identification + answer));
         var device = new TcpWifiDevice(board.Port);
         var lost = 0;
         device.ConnectionLost += (_, _) => Interlocked.Increment(ref lost);
@@ -189,10 +190,8 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
             await ended.Task.WaitAsync(HangCeiling);
             await board.ClientClosed.WaitAsync(HangCeiling);
 
-            Assert.Contains(StreamQuery, board.Commands.Skip(before));
-            Assert.All(
-                board.Commands.Skip(before),
-                command => Assert.Contains(command, new[] { StreamQuery, InterfaceQuery }));
+            Assert.Contains(board.Commands.Skip(before), ScriptedReplyTransport.IsConnectQuestion);
+            Assert.All(board.Commands.Skip(before), command => Assert.True(OnlyReads(command), command));
             Assert.Equal(1, Volatile.Read(ref lost));
         }
         finally
@@ -225,7 +224,7 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
             await ended.Task.WaitAsync(HangCeiling);
             await board.ClientClosed.WaitAsync(HangCeiling);
 
-            Assert.Equal([StreamQuery], board.Commands.Skip(before));
+            Assert.All(board.Commands.Skip(before), command => Assert.True(OnlyReads(command), command));
             Assert.Equal(["the device gave no clear answer"], reasons);
             Assert.Equal(OtherProgramUse.Possible, device.LostToOtherProgram);
         }
@@ -237,10 +236,10 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
 
     /// <summary>
     /// A stop that went into the dead connection leaves the board streaming to WiFi. Only this app
-    /// can receive that stream, so the reconnect stops it and works as before. When the frames hide
+    /// can receive that stream, so the reconnect stops it and works as before. If the frames hide
     /// the answers, it is not clear whose stream it is, and the reconnect ends.
     /// </summary>
-    /// <param name="framesWithoutPause">True when the frames never let a question end.</param>
+    /// <param name="framesWithoutPause">True when the frames of that stream come during the question.</param>
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -252,8 +251,7 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
         {
             if (command == StopCommand) { Volatile.Write(ref streams, false); }
             return !Volatile.Read(ref streams) ? board.ReplyFor(command)
-                : command == StreamQuery ? Line("1")
-                : command == InterfaceQuery ? Line("1")
+                : ScriptedReplyTransport.IsConnectQuestion(command) ? Line(ScriptedReplyTransport.ConnectAnswer("1"))
                 : board.ReplyFor(command);
         });
         var device = new ScriptedWifiDevice(transport);
@@ -281,10 +279,12 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
 
             transport.Disconnect();
 
-            Assert.Equal(!framesWithoutPause, await ended.Task.WaitAsync(HangCeiling));
-            Assert.Equal(!framesWithoutPause, transport.Commands.Skip(before).Contains(StopCommand));
-            Assert.Equal(framesWithoutPause ? 1 : 0, Volatile.Read(ref lost));
-            Assert.Equal(!framesWithoutPause, device.IsConnected);
+            // Core finds the answer between the frames most of the time.
+            var reconnected = await ended.Task.WaitAsync(HangCeiling);
+            Assert.True(reconnected || framesWithoutPause);
+            Assert.Equal(reconnected, transport.Commands.Skip(before).Contains(StopCommand));
+            Assert.Equal(reconnected ? 0 : 1, Volatile.Read(ref lost));
+            Assert.Equal(reconnected, device.IsConnected);
         }
         finally
         {
@@ -735,9 +735,11 @@ public abstract class WifiSilentReconnectTestBase
 {
     private protected static readonly string StatusQuery = ScpiMessageProducer.GetDeviceInfo.Data.Trim();
     private protected static readonly string IdentityQuery = ScpiMessageProducer.GetDeviceIdentity.Data.Trim();
-    private protected static readonly string InterfaceQuery = ScpiMessageProducer.GetStreamInterface.Data.Trim();
     private protected static readonly string StopCommand = ScpiMessageProducer.StopStreaming.Data.Trim();
-    private protected const string StreamQuery = "SYSTem:StreamData?";
+
+    /// <summary>Whether a command changes nothing on the board.</summary>
+    private protected static bool OnlyReads(string command) =>
+        ScriptedReplyTransport.IsConnectQuestion(command) || command == StatusQuery || command == IdentityQuery;
 
     /// <summary>The board's console idle timeout (firmware #663).</summary>
     private protected static readonly TimeSpan BoardIdleTimeout = TimeSpan.FromSeconds(300);

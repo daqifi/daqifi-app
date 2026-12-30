@@ -155,9 +155,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.DoesNotContain(commands, IsStartOrStop);
     }
 
-    /// <summary>
-    /// The second start does not ask: the late answer to the first question would be read as its own.
-    /// </summary>
+    /// <summary>When the board answers again, the next start says what the board said.</summary>
     [Fact]
     public void A_board_that_does_not_answer_is_not_started()
     {
@@ -165,14 +163,13 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         bench.Board.AnotherProgramStreams(0, OnlyAi5);
         bench.Board.IsMute = true;
 
-        for (var i = 0; i < 2; i++)
-        {
-            var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
-            Assert.Contains("did not say whether another program uses it", refusal.Message, StringComparison.Ordinal);
-            bench.Board.IsMute = false;
-        }
+        var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+        Assert.Contains("did not say whether another program uses it", refusal.Message, StringComparison.Ordinal);
+        bench.Board.IsMute = false;
+        refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+        Assert.Contains("probably for another program", refusal.Message, StringComparison.Ordinal);
 
-        Assert.Equal([StreamQuery], bench.CommandsUntilNow());
+        Assert.DoesNotContain(bench.CommandsUntilNow(), IsStartOrStop);
         Assert.True(bench.Board.Streams);
     }
 
@@ -182,7 +179,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         var bench = NewBench(ConnectionType.Wifi);
         bench.Board.IsMute = true;
         var start = Task.Run(() => Record.Exception(bench.Device.InitializeStreaming));
-        bench.WaitFor(StreamQuery);
+        bench.WaitFor("*IDN?");
 
         await Task.Run(bench.Device.Disconnect).WaitAsync(HangGuard);
 
@@ -278,17 +275,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
             Board = new SharedBoard(connection);
             _core = new TestCoreDevice("shared board", Board.Transport, NullLogger.Instance);
             _core.Connect();
-            if (connection == ConnectionType.Usb)
-            {
-                // Core's own switches the SD log off, and Core refuses a start over USB without that.
-                _core.InitializeAsync().WaitAsync(HangGuard).GetAwaiter().GetResult();
-            }
-            else
-            {
-                // Core's own takes seconds, and a network link does not need it.
-                _core.UpdateMetadataForTest(metadata => metadata with { FirmwareVersion = SharedBoard.Status.DeviceFwRev });
-                _core.PopulateChannelsFromStatus(SharedBoard.Status);
-            }
+            _core.InitializeAsync().WaitAsync(HangGuard).GetAwaiter().GetResult();
 
             Device = new ShellTestDevice($"Shared board {connection}") { Connection = connection };
             Device.AttachCore(_core);
@@ -311,12 +298,12 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
             return CommandsSoFar;
         }
 
-        /// <summary>What went out since the connect. For a device that is disconnected.</summary>
+        /// <summary>What went out since the connect, without the <c>*IDN?</c> that Core puts around its questions. For a device that is disconnected.</summary>
         public List<string> CommandsSoFar => Board.Transport.Commands.Skip(_seen)
-            .Where(command => !command.StartsWith("SYSTem:MARKer", StringComparison.Ordinal)).ToList();
+            .Where(command => !command.StartsWith("SYSTem:MARKer", StringComparison.Ordinal) && command != "*IDN?").ToList();
 
         public void WaitFor(string command) =>
-            Assert.True(Eventually(() => Board.Transport.Commands.Contains(command)), $"{command} was not sent");
+            Assert.True(Eventually(() => Board.Transport.Commands.Skip(_seen).Contains(command)), $"{command} was not sent");
 
         public IReadOnlyList<StartedStream> EachStart(int starts)
         {
@@ -412,6 +399,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
                 {
                     case StreamQuery: answer = _streams ? "1" : "0"; break;
                     case InterfaceQuery: answer = $"{(_streams ? _streamsTo : _selected)}"; break;
+                    case "*IDN?": answer = ScriptedReplyTransport.Identification; break;
                     case PowerQuery:
                         answer = _standbyAnswers > 0 ? "0" : "1";
                         if (_standbyAnswers > 0 && --_standbyAnswers == 0) { _onAwake?.Invoke(); }

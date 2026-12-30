@@ -70,6 +70,9 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     /// <summary>Where its stream goes: 0 is USB, 1 is WiFi and 2 is the SD card.</summary>
     private int _goesTo = 1;
 
+    /// <summary>The board takes commands, and its answers come later, in order.</summary>
+    private volatile bool _hangs;
+
     /// <summary>Runs when the app asks the board.</summary>
     private Action? _onQuestion;
 
@@ -85,7 +88,10 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         _transport = NewLink();
         _core = new TestCoreDevice("board-in-use", _transport);
         _core.Connect();
-        _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 1, AnalogInRes = 65535 });
+        // Core takes the board over at the connect, so another program starts after that.
+        _streams = 0;
+        _core.InitializeAsync().WaitAsync(Patience).GetAwaiter().GetResult();
+        _streams = 1;
     }
 
     public void Dispose()
@@ -103,7 +109,21 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
             DevicePn = "Nq1", DeviceSn = 1, DeviceFwRev = "3.4.0",
             AnalogInPortNum = 1, AnalogInRes = 65535, TimestampFreq = CoreDecodingHarness.TicksPerSecond,
         });
+        var late = new List<byte>();
         return new ScriptedReplyTransport(command =>
+        {
+            late.AddRange(Answer(command) ?? []);
+            if (_hangs) { return null; }
+
+            byte[] answers = [.. late];
+            late.Clear();
+            return answers;
+        })
+        {
+            IsUsbConnection = true,
+        };
+
+        byte[]? Answer(string command)
         {
             if (command == StreamStateQuestion)
             {
@@ -119,10 +139,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
                 : command == ScpiMessageProducer.GetStreamStats.Data.Trim()
                     ? Encoding.ASCII.GetBytes("TotalSamplesStreamed=0\r\nTimerISRCalls=0\r\nSampleLossPercent=0\r\n")
                 : board.ReplyFor(command);
-        })
-        {
-            IsUsbConnection = true,
-        };
+        }
     }
 
     /// <summary>A stream over WiFi, or a log to the SD card, that this app did not start.</summary>
@@ -188,17 +205,18 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         Assert.Equal([UpdateQuestion], host.Questions);
         Assert.Equal(taken ? [$"The firmware update did not start. {InUse}"] : [], host.ErrorMessages);
         Assert.Equal(taken ? 0 : 1, updates.Pic32FlashCount);
-        Assert.Equal([StreamStateQuestion, s_destinationQuestion], _transport.Commands.Skip(before));
+        Assert.Equal([StreamStateQuestion, s_destinationQuestion], WithoutIdentity(_transport.Commands.Skip(before)));
     }
 
     /// <summary>The board says that it writes to its card. This app started that, so the user can stop it here.</summary>
     [Fact]
     public async Task Our_own_log_to_the_card_must_be_stopped_before_a_reboot()
     {
-        _goesTo = 2;
+        (_streams, _goesTo) = (0, 2);
         var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
         device.SwitchMode(DeviceMode.LogToDevice);
         device.StartSdCardLogging();
+        _streams = 1;
         Assert.True(device.IsLoggingToSdCard);
 
         var (left, messages, sent) = await RebootOnTheComputerAsync(device);
@@ -345,11 +363,9 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         var sent = await WhileNumberedSamplesComeInAsync(
             device, link, await PressAsync(device, update, yes: true), streamGoesOn: false, pause);
 
-        // Core reads the error queue for the reboot itself. That asks nobody who uses the board.
-        var errorQuestion = ScpiMessageProducer.GetSystemError.Data.Trim();
-        Assert.Equal(
-            duringTheQuestionToTheBoard ? [StreamStateQuestion] : [],
-            sent.Where(command => command.EndsWith('?') && (update || command != errorQuestion)));
+        // Core reads some of the answers between the frames, and then it asks where the stream goes too.
+        var questions = sent.Where(command => command is StreamStateQuestion || command == s_destinationQuestion).Distinct();
+        Assert.Equal(duringTheQuestionToTheBoard ? [StreamStateQuestion] : [], questions.Take(1));
         if (!update) { Assert.InRange(sent.IndexOf(StopStream), 0, sent.IndexOf(Reboot) - 1); }
     }
 
@@ -361,54 +377,42 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     public void A_stream_runs_now_when_a_frame_came_in_the_last_two_periods(int rateHz, long milliseconds) =>
         Assert.Equal(milliseconds, AbstractStreamingDevice.OwnStreamLimitMilliseconds(rateHz));
 
-    /// <summary>The late "0" answers the first REBOOT. By the second one, another program can stream.</summary>
+    /// <summary>
+    /// The board hangs behind the question, and says later that it was free then. By the next REBOOT another
+    /// program streams, and that late answer must not count.
+    /// </summary>
     [Fact]
     public async Task A_late_answer_is_not_taken_for_the_answer_to_the_next_reboot()
     {
-        _streams = null;
+        _streams = 0;
+        _onQuestion = () => _hangs = true;
         var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
-        await RebootOnTheComputerAsync(device, MessageBoxResult.No);
-        _onQuestion = () => _transport.Answer("0\r\n"u8.ToArray());
+        var (_, messages, _) = await RebootOnTheComputerAsync(device, MessageBoxResult.No);
+        Assert.Equal([$"{NoAnswer}a reboot ends that recording. Reboot it anyway?"], messages);
+        (_streams, _onQuestion, _hangs) = (1, null, false);
 
-        var (left, messages, sent) = await RebootOnTheComputerAsync(device, MessageBoxResult.No);
+        (var left, messages, var sent) = await RebootOnTheComputerAsync(device, MessageBoxResult.No);
 
         Assert.False(left);
-        Assert.Equal([$"{NoAnswer}a reboot ends that recording. Reboot it anyway?"], messages);
-        Assert.Empty(sent);
+        Assert.Equal([$"The device did not reboot. {InUse}"], messages);
+        Assert.Equal([StreamStateQuestion, s_destinationQuestion], sent);
     }
 
-    /// <summary>
-    /// START, REBOOT and UPDATE share one connection, so they share a question without an answer too: the
-    /// late answer to one of them would be read by the next one.
-    /// </summary>
+    /// <summary>A question without an answer does not block the next one when the board answers again.</summary>
     [Fact]
-    public async Task A_start_and_a_reboot_share_the_missed_answer()
+    public async Task A_board_that_answers_again_can_start_after_a_reboot_without_an_answer()
     {
-        _streams = null;
+        _hangs = true;
         var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
-        Assert.Throws<CaptureStartBlockedException>(device.InitializeStreaming);
-        _streams = 0;
-
-        var (left, messages, sent) = await RebootOnTheComputerAsync(device, MessageBoxResult.No);
-
-        Assert.False(left);
-        Assert.Equal([$"{NoAnswer}a reboot ends that recording. Reboot it anyway?"], messages);
-        Assert.Empty(sent);
-    }
-
-    [Fact]
-    public async Task A_start_does_not_ask_again_after_a_reboot_without_an_answer()
-    {
-        _streams = null;
-        var device = new SerialStreamingDevice("COM-TEST-IN-USE", _core);
+        Assert.Equal(
+            AbstractStreamingDevice.StartRefusedWithoutAnswer,
+            Assert.Throws<CaptureStartBlockedException>(device.InitializeStreaming).Message);
         await RebootOnTheComputerAsync(device, MessageBoxResult.No);
-        _streams = 0;
-        var before = _transport.Commands.Count;
+        (_streams, _hangs) = (0, false);
 
-        var refusal = Assert.Throws<CaptureStartBlockedException>(device.InitializeStreaming);
+        await StartWhenTheCardIsOffAsync(device.InitializeStreaming);
 
-        Assert.Equal(AbstractStreamingDevice.StartRefusedWithoutAnswer, refusal.Message);
-        Assert.Empty(_transport.Commands.Skip(before));
+        Assert.True(device.IsStreaming);
     }
 
     /// <summary>The user presses REBOOT during a preview, and then NO. The next start asks the board as usual.</summary>
@@ -437,7 +441,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
         Assert.Equal(taken ? AbstractStreamingDevice.StartRefusedForAnotherProgram : null, refusal?.Message);
         Assert.Equal(!taken, device.IsStreaming);
-        Assert.Equal(StreamStateQuestion, link.Commands.Skip(start).First());
+        Assert.Equal(StreamStateQuestion, WithoutIdentity(link.Commands.Skip(start)).First());
     }
 
     /// <summary>
@@ -585,8 +589,8 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
     [InlineData(null, false)]
     public async Task Reboot_on_the_phone_is_refused_only_while_the_board_streams(int? streams, bool refused)
     {
-        // Not over WiFi, where the phone would be the program that gets the stream.
-        (_streams, _goesTo) = (streams, 0);
+        // Over WiFi: this link of the test is USB, and a stream to that one would be left from this app.
+        (_streams, _goesTo) = (streams, 1);
         var device = new ShellTestDevice("DAQiFi-TEST");
         device.AttachCore(_core);
         device.SyncFromCore(_core);
@@ -693,7 +697,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
             Assert.True(device.IsStreaming);
         }
 
-        return link.Commands.Skip(before).ToList();
+        return WithoutIdentity(link.Commands.Skip(before));
     }
 
     /// <summary>The frames come again, and the app gets one before the user answers.</summary>
@@ -814,6 +818,9 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
         }
     });
 
+    /// <summary>These commands without the <c>*IDN?</c> that Core puts around its questions.</summary>
+    private static List<string> WithoutIdentity(IEnumerable<string> commands) => commands.Where(command => command != "*IDN?").ToList();
+
     /// <summary>REBOOT in the desktop drawer.</summary>
     /// <returns>Whether the device left the list, what the user read, and what went to the board.</returns>
     private async Task<(bool Left, List<string> Messages, List<string> Sent)> RebootOnTheComputerAsync(
@@ -831,7 +838,7 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
 
             var left = !ConnectionManager.Instance.ConnectedDevices.Contains(device);
             Assert.Equal(left, !ReferenceEquals(device, shell.SelectedDevice));
-            return (left, messages.Shown, _transport.Commands.Skip(before).ToList());
+            return (left, messages.Shown, WithoutIdentity(_transport.Commands.Skip(before)));
         }
         finally
         {

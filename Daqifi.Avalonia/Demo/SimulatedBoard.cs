@@ -125,6 +125,8 @@ public static class SimulatedBoard
                 case var question when question.StartsWith("*IDN?;", StringComparison.Ordinal):
                     Send(Encoding.ASCII.GetBytes($"DAQiFi,Nq1,1,01-02;{(_run is null ? 0 : 1)};1;0\r\n"));
                     break;
+                // Core puts this around its questions, to know which answer is the last one.
+                case "*IDN?": Send("DAQiFi,Nq1,1,01-02\r\n"u8.ToArray()); break;
                 case "SYSTEM:STREAM:INTERFACE?": Send("1\r\n"u8.ToArray()); break;
                 case "ENABLE:VOLTAGE:DC" when parts.Length == 2 && uint.TryParse(parts[1], out var mask): _enabled = mask; break;
                 case "DIO:PORT:ENABLE" when parts.Length == 2: _hasDigital = parts[1] == "1"; break;
