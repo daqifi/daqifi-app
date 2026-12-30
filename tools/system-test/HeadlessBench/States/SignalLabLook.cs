@@ -976,6 +976,7 @@ internal static partial class HeadlessBench
             Capture(host, $"lab-phone-recorded-limits-{session.ID}");
             var row = host.GetVisualDescendants().OfType<ListBoxItem>().First(i => i.DataContext is LimitRow).Bounds.Height;
             Step(1, "LAB-LOOK", $"phone-recorded-limits-{session.ID}", isDone && row >= 44, $"a row is {row:F0} high", null, 0);
+            CheckPhoneLimitBoxes(host, view, viewer, session.ID);
             var rows = RowsOfTheLists(host);
             Step(1, "LAB-LOOK", $"phone-recorded-lists-{session.ID}", rows.Count > 1 && rows.All(h => h >= 44),
                 $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
