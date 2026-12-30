@@ -31,6 +31,23 @@ flowchart LR
 
 ## Results
 
+### 2026-12-30: v4.2.0-beta.1 and v4.0.2 → v4.2.0-beta.2
+
+v4.2.0-beta.2 is commit `dfe52757`. The updater did not change since v4.2.0-beta.1, so only the normal
+update was tested, two times: with the draft from a local feed, and from GitHub after the beta was
+published at 21:43 UTC, with "Receive beta updates" on. The Mac is the one of the runs below. Windows was
+not the VM but a GitHub runner with Windows Server, x64 ([how](#without-a-windows-computer)).
+
+| | Windows, per-user | macOS, arm64 |
+|---|---|---|
+| 4.2.0-beta.1 to beta 2 | Pass, both feeds | Pass, both feeds |
+| 4.0.2 to beta 2 | Pass, both feeds | Pass, both feeds |
+| 4.1.1 with "Receive beta updates" off, from GitHub | Pass: "Up to date", nothing offered | Not tested |
+| New installation, demo recording and export | Pass | Not tested |
+
+Pass has the same meaning as in the run of v4.1.1. On Windows, 4.0.2 had a recording that the test wrote
+into its database. Not tested: the machine install, Windows on ARM, an Intel Mac and Linux.
+
 ### 2026-12-29: v4.1.1 → v4.2.0-beta.1
 
 v4.2.0-beta.1 is commit `c6401bb4`. The same Windows VM and Mac as in the runs below. The updater did not
@@ -416,6 +433,18 @@ The examples use a Parallels VM named "Windows 11" on a Mac host.
 - To give the VM the bench Nyquist (row 17 and the restart gates), connect the USB device to the
   VM with `prlctl set "Windows 11" --device-connect <device name>`. It shows up as a USB serial
   COM port. The Mac does not see the board until you disconnect it again.
+
+### Without a Windows computer
+
+The workflow "Update test (Windows)" (`.github/workflows/update-test-windows.yml`) does the normal update on
+a GitHub runner, for the current user. It installs N-1, changes a setting, makes a recording, updates through
+the app's own buttons, and checks the version, the setting, the recording, the CSV export and the signatures.
+Then it records and exports the demo board. Start it by hand with the version, the id of the Release run,
+and the older versions. It reads the files from that run, so it works while the release is a draft: compare
+the SHA-256 lines in its log with the digests of the draft.
+
+A runner is Windows Server and has no board, so it covers neither Windows 11 nor USB. It does not do the
+machine install, the damaged downloads or the Sentry rows.
 
 ### Set-up, once per run
 
