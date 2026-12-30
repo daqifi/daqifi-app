@@ -1,0 +1,7 @@
+• Try the app without a device: a demo board shows live signals.
+• Record during a live stream. Start at an alarm, and stop after a set time.
+• Set up a sensor without a formula, and see values in °C, bar or your own unit.
+• Pan and pinch the live graph, and hold a finger on it to read a value.
+• Share a recording by email or chat.
+• The app starts faster.
+• Many fixes for WiFi, USB, recordings and SD card imports.

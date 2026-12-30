@@ -48,9 +48,9 @@
       },
       "Daqifi.Core": {
         "type": "Direct",
-        "requested": "[2.5.2, )",
-        "resolved": "2.5.2",
-        "contentHash": "//SaBudT1rKiZLLFUR++FiehjLWMcKfGJ+huiBk2OpX76FrdN8TFgeQRSjQO9WT5XE98yhK4VF8zD/fyGGUnBQ==",
+        "requested": "[2.6.0, )",
+        "resolved": "2.6.0",
+        "contentHash": "KZQk5cxJ+A0xOFPN3RK/YzkbtFPZ4nsYfeGc6J5qS9JsaYkOhcoOgK+CffnID7hW1mu5HRkDonFAqcNX5Pqmnw==",
         "dependencies": {
           "Google.Protobuf": "3.37.1",
           "HidSharp": "2.6.4",
