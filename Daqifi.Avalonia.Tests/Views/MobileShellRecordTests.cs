@@ -1387,10 +1387,29 @@ public sealed class MobileShellRecordTests : IDisposable
 
         _recorder.Complete(new RecordingResult("Session_7", 1_600, null));
         await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
-        Assert.Equal(
-            $"The storage is almost full, so the recording stopped. The {1_600:N0} samples up to then are saved in Logged Data as Session_7.",
-            _shell.RecordingOutcome);
+        // Whole in the two lines of the banner. The long text was cut there.
+        Assert.Equal("Storage full, stopped. See Logged Data.", _shell.RecordingOutcome);
+        Assert.Equal("Tap to open Logged Data", _shell.RecordingOutcomeTapHelp);
         Assert.True(_shell.ShowRecordingWarning);
+    }
+
+    /// <summary>With a full storage the save is often not confirmed. A tap on the short text shows all of it.</summary>
+    [Fact]
+    public async Task A_full_storage_with_a_save_that_is_not_confirmed_shows_the_whole_text_at_a_tap()
+    {
+        _shell.RecordStream = true;
+        StartStream();
+        PublishFirstSample();
+        _storage.RaiseCritical(49 * Megabyte);
+        _recorder.Complete(new RecordingResult("Session_7", 0, "the last samples are still being written"));
+        await _shell.RecordingSaveTask.WaitAsync(SendTimeout);
+
+        Assert.Equal("Storage full, stopped. See Logged Data.", _shell.RecordingOutcome);
+        Assert.True(_shell.CanTapRecordingOutcome);
+        Assert.Equal(
+            "The storage is almost full, so the recording stopped. The recording could not be confirmed as saved: "
+            + "the last samples are still being written. To check it, open Logged Data, IN THIS APP.",
+            _shell.RecordingOutcomeDetails);
     }
 
     /// <summary>With almost no storage left, a recording does not start, and the text says why.</summary>

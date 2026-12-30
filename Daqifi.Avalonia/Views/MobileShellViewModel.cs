@@ -2324,6 +2324,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
 
     /// <summary>
+    /// The banner of a recording that ended because the storage is almost full, while the stream goes on. The long
+    /// text was cut after its reason. It is in the notification and on the Notifications page.
+    /// </summary>
+    public const string StoppedForStorageWhileStreaming = "Storage full, stopped. See Logged Data.";
+
+    /// <summary>
     /// The banner, the notification and the Notifications page of a recording that the user did not
     /// stop (#1283): first why it stopped, then what is saved.
     /// </summary>
@@ -2341,8 +2347,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         IsSavingRecording = false;
         RecordingSaved = result.IsSaved;
+        var isStorageStop = earlyEnd == StorageAlmostFull && IsStreaming;
+        if (isStorageStop && result.Problem is not null)
+        {
+            // Not a tap to Logged Data, because nothing confirms the recording. So a tap shows the whole text.
+            _recordingNotice = (StoppedForStorageWhileStreaming, DescribeEarlyEnd(result, StorageAlmostFull));
+        }
+
         RecordingOutcome = result switch
         {
+            _ when isStorageStop && (result.IsSaved || result.Problem is not null) => StoppedForStorageWhileStreaming,
             _ when earlyEnd is not null => DescribeEarlyEnd(result, earlyEnd),
             // REC ended the recording and the stream continues (#1144): the portrait banner then
             // has two lines, and landscape a one-line pill. The long text below was cut there, and
