@@ -30,7 +30,8 @@ removes data that a user has today. Turn it on one release after the format, and
 | Does an export start and stop fast? (#1248) | 57 million samples. The time to more than 0 %, and to the end after a cancel at four moments | Compact: 0.1 s, cancel in 23 ms or less. Rows: 0.8 s, cancel in 6 ms or less. Rows from a version that stored no channel list: 14 s (the app says "Preparing"), cancel in 2 ms or less |
 
 A cut journal is what a loss of power can leave: the last writes are not on the disk. Both formats lose the
-last commits then. This was made on a file, and not with a computer that lost its power.
+last commits then. This was made on a file. The test with a
+computer that is switched off is number 4 under "Before it is on for everyone".
 
 On 29 December 2026, with the version `4.2.0-beta.1`, so with the format on: 18 scripted app states, among them markers,
 the demo board and timed recordings, had the same results as with rows. The tests of an interrupted import and of a save
@@ -66,7 +67,10 @@ the version is.
    opened, exported and deleted. 4.1.1 opened and exported it too.
 3. **A real board, one hour: done** on 29 December 2026. Nyquist 1, firmware 3.10.0, USB, 16 inputs at 3,500 Hz, on macOS:
    201,609,696 samples in 3,600.2 seconds, no gaps. It opened in 0.3 seconds, and the CSV had every row.
-4. **A computer that loses power while it records: not done.**
+4. **A computer that loses power while it records: done** on 30 December 2026, two times. A Windows 11 virtual machine was
+   switched off hard while main (`8a495d41`, built as 4.2.0-beta.2) recorded the demo board, 16 inputs at 100 Hz. At most
+   0.7 seconds were missing at the end, with no holes. SQLite found no damage, and the app listed both recordings without
+   an error. The virtual disk is not a real one: its host kept its power.
 
 ## The switch
 
