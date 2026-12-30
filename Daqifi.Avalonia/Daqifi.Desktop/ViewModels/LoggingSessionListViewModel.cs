@@ -415,9 +415,10 @@ public class LoggingSessionListViewModel
                 return;
             }
 
+            var asked = _host.LoggingSessions.ToList();
             var confirmed = await _host.ShowConfirmAsync(
                 "Delete Confirmation",
-                DeleteAllQuestion(_host.LoggingSessions.Count, _host.SessionsHiddenBySearch),
+                DeleteAllQuestion(asked.Count, _host.SessionsHiddenBySearch),
                 affirmativeLabel: "DELETE ALL",
                 isDestructive: true);
             if (!confirmed)
@@ -440,6 +441,15 @@ public class LoggingSessionListViewModel
             if (purge is null)
             {
                 await _host.ShowMessageAsync("Cannot Delete", WaitForImport);
+                return;
+            }
+
+            // An import or a recording can also start AND end while the question is open. Its session is
+            // not in the number that the user agreed to, so nothing is deleted. Checked under the claim:
+            // no import can add another one after this. The same recording can have a fresh object (#680).
+            if (_host.LoggingSessions.Any(s => !asked.Exists(a => ReferenceEquals(a, s) || (s.RecordingId is { } id && a.RecordingId == id))))
+            {
+                await _host.ShowMessageAsync("Cannot Delete", SessionAddedMeanwhile);
                 return;
             }
 
@@ -530,6 +540,8 @@ public class LoggingSessionListViewModel
     private const string WaitForLogging = "Please stop logging before deleting all sessions.";
     private const string WaitForSave = "Wait for the stopped session to finish saving before you delete all sessions.";
     private const string WaitForImport = "Wait for the import to finish before you delete all sessions.";
+    private const string SessionAddedMeanwhile =
+        "A new session came in while the question was open, so nothing was deleted. Look at the list and try again.";
 
     /// <summary>
     /// Purges the database storage. Runs off the UI thread.
