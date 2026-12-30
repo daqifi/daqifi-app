@@ -289,6 +289,84 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
     }
 
+    /// <summary>A card with cut recordings gave one more copy of each with every IMPORT ALL.</summary>
+    [Fact]
+    public async Task A_cut_log_is_imported_one_time_and_its_row_can_import_it_again()
+    {
+        _cut.Add(FileA);
+        var vm = await Pane(FileA, FileB);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, FileB], _downloads.Order());
+        var (title, text) = _messages.Shown[^1];
+        Assert.Equal("Nothing to Import", title);
+        Assert.StartsWith("1 file is already imported.\n\n1 file is only partially imported", text, StringComparison.Ordinal);
+        Assert.Contains("Keep the original file. To try again, use the Import button on the row.\n  • " + FileA, text, StringComparison.Ordinal);
+        Assert.False(vm.DeviceFiles.Single(f => f.FileName == FileA).IsImported);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
+        Assert.Equal(3, _downloads.Count);
+    }
+
+    /// <summary>
+    /// Two folders can hold a log of one name, time and size. The folder of the import can be off the list, such as after a
+    /// change of the card.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_cut_log_does_not_hide_the_log_of_the_same_name_in_another_folder(bool bothAreListed)
+    {
+        const string First = "P001/" + FileA, Second = "P002/" + FileA;
+        _cut.UnionWith([First, Second]);
+        var vm = await Pane(First);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        SdCardFile[] listed = [Listing(First)[0], Listing(Second)[0]];
+        _device!.SdCardFiles = [.. listed.Where(file => bothAreListed || file.RelativePath == Second)];
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([First, Second], _downloads);
+    }
+
+    /// <summary>An import by an earlier version does not say from which folder it is, so the log is imported again.</summary>
+    [Fact]
+    public async Task A_cut_log_of_an_import_with_no_path_is_imported_again()
+    {
+        _cut.Add(FileA);
+        Store(new LoggingSession
+        {
+            Name = "SD Import - " + Path.GetFileNameWithoutExtension(FileA), SessionStart = StartA,
+            SourceDeviceSerial = Serial, SourceLogBytes = LogBytes - 6,
+        });
+        var vm = await Pane(FileA);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA], _downloads);
+    }
+
+    /// <summary>Parts of one recording have one start, and can have one size. The name tells them apart.</summary>
+    [Fact]
+    public async Task A_cut_log_does_not_hide_a_later_part_of_its_recording()
+    {
+        var part = Path.ChangeExtension(FileA, null) + "-1.csv";
+        _cut.Add(FileA);
+        var vm = await Pane(FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles(
+            [new SdCardFileInfo(FileA, StartA, LogBytes - 6), new SdCardFileInfo(part, null, LogBytes - 6)]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, part], _downloads);
+    }
+
     /// <summary>
     /// #1638: the board goes on in <c>-1</c> after a write error. IMPORT ALL imported each such part again every time.
     /// The rows come from the listing as Core gives it: with no time for a part.
@@ -419,14 +497,14 @@ public sealed class ImportedLogMarkTests : IDisposable
         return vm;
     }
 
-    /// <summary>What the board lists: the sizes that <see cref="Log"/> has when it is whole.</summary>
+    /// <summary>What the board lists: the sizes that its files have.</summary>
     private List<SdCardFile> Listing(params string[] paths) => [.. paths.Select((path, i) => new SdCardFile
     {
         FileName = Path.GetFileName(path),
         RelativePath = path,
         // Core reads it from the name.
         CreatedDate = path == NoTime ? DateTime.MinValue : StartA.AddHours(i),
-        SizeInBytes = _listsSizes ? Log(damaged: false, _longer.Contains(path)).Length : null,
+        SizeInBytes = _listsSizes ? Log(damaged: false, _longer.Contains(path)).Length - (_cut.Contains(path) ? 6 : 0) : null,
     })];
 
     /// <summary>The size of a whole log.</summary>

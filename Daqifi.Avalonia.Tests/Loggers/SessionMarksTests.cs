@@ -331,7 +331,7 @@ public sealed class SessionMarksTests : IDisposable
         DatabaseMigrator.ApplyMigrations(contexts, old);
         using var after = contexts.CreateDbContext();
         after.Database.ExecuteSqlRaw("INSERT INTO Sessions (ID, SessionStart, Name, Status) VALUES (2, '2026-01-01 00:00:00', 'Older build', 0);");
-        Assert.All(after.Sessions.ToList(), session => Assert.Null(session.Marks));
+        Assert.All(after.Sessions.ToList(), session => Assert.Equal((null, null), (session.Marks, session.PartialSourceLogPath)));
     }
 
     private void Feed(params uint[] periodsFromStart)

@@ -561,6 +561,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.MissingSeconds == loaded.MissingSeconds
         && listed.Marks == loaded.Marks
         && listed.SourceLogPath == loaded.SourceLogPath
+        && listed.PartialSourceLogPath == loaded.PartialSourceLogPath
         && listed.SourceLogBytes == loaded.SourceLogBytes
         && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
         && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes

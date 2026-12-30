@@ -80,6 +80,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                     .IsRequired()
                     .HasColumnType("TEXT");
 
+                b.Property<string>("PartialSourceLogPath")
+                    .HasColumnType("TEXT");
+
                 b.Property<long?>("PreviousFirstSampleId")
                     .HasColumnType("INTEGER");
 

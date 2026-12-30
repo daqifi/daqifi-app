@@ -542,7 +542,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             if (sessionPersisted)
             {
                 replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
-                if (leftOutData) { session.SourceLogPath = null; } // as in the row
+                if (leftOutData) { (session.PartialSourceLogPath, session.SourceLogPath) = (session.SourceLogPath, null); } // as in the row
             }
 
             if (writer.RawCounts)

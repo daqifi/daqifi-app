@@ -174,12 +174,23 @@ internal static class SdCardImportReport
     /// </summary>
     internal static SdCardOutcome DescribeImportAll(ImportAllOutcome outcome)
     {
-        if (outcome is { TotalCount: 0, AlreadyImportedCount: > 0 and var all })
+        if (outcome is { TotalCount: 0, AlreadyPartlyImported.Count: 0, AlreadyImportedCount: > 0 and var all })
         {
             return new SdCardOutcome(
                 "Nothing to Import",
                 $"{(all == 1 ? "The file is" : $"All {all} files are")} already imported. To import a file again, use the Import button on its row.",
                 IsFailure: false);
+        }
+
+        if (outcome is { TotalCount: 0, AlreadyPartlyImported.Count: > 0 })
+        {
+            var complete = outcome.AlreadyImportedCount switch
+            {
+                0 => string.Empty,
+                1 => "1 file is already imported.\n\n",
+                var count => $"{count} files are already imported.\n\n",
+            };
+            return new SdCardOutcome("Nothing to Import", complete + AlreadyPartlyImported(outcome), IsFailure: false);
         }
 
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
@@ -208,6 +219,8 @@ internal static class SdCardImportReport
         };
         List<string> paragraphs =
             [$"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.{alreadyImported}", .. WhyItStopped(outcome)];
+
+        if (outcome.AlreadyPartlyImported.Count > 0) { paragraphs.Add(AlreadyPartlyImported(outcome)); }
 
         if (outcome.PartialFiles.Count > 0)
         {
@@ -239,6 +252,19 @@ internal static class SdCardImportReport
         }
 
         return string.Join("\n\n", paragraphs);
+    }
+
+    /// <summary>
+    /// The files that were left out and are not in the app completely. It must not read as "already imported":
+    /// the user can then erase the only copy of the rest.
+    /// </summary>
+    private static string AlreadyPartlyImported(ImportAllOutcome outcome)
+    {
+        var files = outcome.AlreadyPartlyImported;
+        return (files.Count == 1
+                   ? "1 file is only partially imported, because some of its readings cannot be used. Keep the original file. "
+                   : $"{files.Count} files are only partially imported, because some of their readings cannot be used. Keep these original files. ")
+               + "To try again, use the Import button on the row." + Listed(files, files.Count);
     }
 
     private static IEnumerable<string> WhyItStopped(ImportAllOutcome outcome)

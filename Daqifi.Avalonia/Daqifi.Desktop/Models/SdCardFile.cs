@@ -95,6 +95,12 @@ public partial class SdCardFile : ObservableObject
     private bool _isImported;
 
     /// <summary>
+    /// The app has all of this log that an import can use, but not all of the log, such as the last record that was
+    /// cut. It gets no mark, because the user keeps such a log. IMPORT ALL does not import it a second time.
+    /// </summary>
+    internal bool IsImportedWithDataLeftOut { get; set; }
+
+    /// <summary>
     /// Gets a user-facing format label based on the file extension.
     /// </summary>
     public string FormatDisplay => SdCardLogFormatInfo.DisplayNameFor(FileName);
