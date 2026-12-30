@@ -956,7 +956,7 @@
                                                             <TextBlock Text="{Binding StatsRowUnit}"
                                                                        IsVisible="{Binding StatsRowUnit, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                                        FontSize="9"
-                                                                       Margin="0,0,6,0"
+                                                                       Margin="6,0,6,0"
                                                                        Foreground="{DynamicResource TextTertiary}"
                                                                        VerticalAlignment="Center"/>
                                                             <TextBlock Text="{Binding VisibleStats.MinText}" Classes="statValue" Width="NaN"/>
