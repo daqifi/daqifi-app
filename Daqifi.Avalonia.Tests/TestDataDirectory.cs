@@ -67,8 +67,8 @@ internal static class TestDataDirectory
     }
 
     /// <summary>
-    /// The format of new recordings depends on the version of the app: compact in a beta. Many tests read the table
-    /// <c>Samples</c> or put a trigger on it, so they need rows, whatever the version is. A test of the compact format
+    /// The app stores new recordings in the compact format. Many tests read the table <c>Samples</c> or put a trigger
+    /// on it, so they need rows. A test of the compact format
     /// asks for it itself. A settings file that the caller supplied stays as it is, and so does a path that is no
     /// folder: a test starts a child process with one.
     /// </summary>

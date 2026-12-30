@@ -90,7 +90,6 @@ public class DaqifiSettings
     /// real <c>~/Library/Application Support/DAQiFi</c>.
     /// </summary>
     private readonly string _settingsXmlPath;
-    private readonly string? _appVersion;
 
     /// <summary>
     /// Set when a damaged file has been moved aside and not yet reported to anyone. Read once, by
@@ -531,15 +530,14 @@ public class DaqifiSettings
     /// <summary>
     /// Whether new recordings and imports are stored in the compact format (<c>SampleChunkStore</c>): what
     /// <c>&lt;CompactRecordings&gt;</c> in the settings file says, <c>true</c> or <c>false</c>. A file that does not say
-    /// it means yes in a beta and no in a stable release, until the checks in <c>docs/recording-engine/GO-NO-GO.md</c>
-    /// are done. No part of the app offers the choice. A recording stays readable with either value.
+    /// it means yes. No part of the app offers the choice. A recording stays readable with either value.
     /// </summary>
-    internal bool CompactRecordings => _compactRecordings ?? UpdateChannel.IsPrerelease(_appVersion);
+    internal bool CompactRecordings => _compactRecordings ?? true;
 
     /// <summary>
     /// Whether the app also moves the recordings that are there to the compact format, in the background
     /// (<c>OldRecordings</c>). False until someone writes <c>&lt;ConvertOldRecordings&gt;true&lt;/ConvertOldRecordings&gt;</c>
-    /// into the settings file, and <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> too. The default of a beta
+    /// into the settings file, and <c>&lt;CompactRecordings&gt;true&lt;/CompactRecordings&gt;</c> too. The default
     /// does not count: an earlier version left a file with only the first of the two after someone turned the format off.
     /// </summary>
     internal bool ConvertOldRecordings => _convertOldRecordings && _compactRecordings == true;
@@ -561,15 +559,9 @@ public class DaqifiSettings
     /// Visible to <c>Daqifi.Avalonia.Tests</c> only, via InternalsVisibleTo in
     /// Daqifi.Avalonia.csproj.
     /// </summary>
-    internal DaqifiSettings(string settingsXmlPath) : this(settingsXmlPath, AppVersion.Semantic)
-    {
-    }
-
-    /// <summary>The same, for a test that names the version of the app.</summary>
-    internal DaqifiSettings(string settingsXmlPath, string? appVersion)
+    internal DaqifiSettings(string settingsXmlPath)
     {
         _settingsXmlPath = settingsXmlPath;
-        _appVersion = appVersion;
         LoadDAQiFiSettings();
     }
 
