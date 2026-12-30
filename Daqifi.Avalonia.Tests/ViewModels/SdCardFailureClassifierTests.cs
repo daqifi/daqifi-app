@@ -161,9 +161,18 @@ public class SdCardFailureClassifierTests
             .Where(text => text.Contains("format", StringComparison.OrdinalIgnoreCase));
 
         Assert.Equal([SdCardFailureClassifier.CARD_FAULT_GUIDANCE, SdCardFailureClassifier.PARTIAL_LIST_NOTICE], texts);
-        Assert.Contains("Import the recordings below first.", SdCardFailureClassifier.PARTIAL_LIST_NOTICE, StringComparison.Ordinal);
-        Assert.Contains("erases everything on the card", SdCardFailureClassifier.PARTIAL_LIST_NOTICE, StringComparison.Ordinal);
         Assert.Contains("erases all recordings on the card, so first copy them", SdCardFailureClassifier.CARD_FAULT_GUIDANCE, StringComparison.Ordinal);
+    }
+
+    /// <summary>The list can lack recordings, so an import of its rows is not enough before a format.</summary>
+    [Fact]
+    public void The_notice_of_a_partial_list_puts_a_checked_copy_of_the_card_before_a_format()
+    {
+        string[] steps = ["Do not record on it.", "copy the whole card", "check that all your recordings are in the copy", "Only then format", "erases everything on the card"];
+        var places = steps.Select(step => SdCardFailureClassifier.PARTIAL_LIST_NOTICE.IndexOf(step, StringComparison.Ordinal)).ToArray();
+
+        Assert.DoesNotContain(-1, places);
+        Assert.Equal(places.Order(), places);
     }
 
     /// <summary>

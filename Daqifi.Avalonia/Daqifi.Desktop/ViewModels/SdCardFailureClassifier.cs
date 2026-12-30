@@ -261,12 +261,14 @@ public static class SdCardFailureClassifier
 
     /// <summary>
     /// The notice above a list from a device that had to skip a part of its card, as it does for a
-    /// damaged folder entry. The recordings come first, because a format erases them.
+    /// damaged folder entry. An import of the listed files does not save the missing ones, so the copy of
+    /// the whole card comes first, and a format only after a check of that copy.
     /// </summary>
     internal const string PARTIAL_LIST_NOTICE =
         "This list is not complete. The device could not read a part of the SD card, so the card may be " +
-        "damaged. Import the recordings below first. Then format the card as FAT32 in a computer. " +
-        "Formatting erases everything on the card, also recordings that are missing here.";
+        "damaged. Do not record on it. Put it in the card reader of a computer, copy the whole card, and check " +
+        "that all your recordings are in the copy. Only then format the card as FAT32. Formatting erases " +
+        "everything on the card, also recordings that are missing here.";
 
     /// <summary>Guidance when the user disconnected the device while a file downloaded (#890).</summary>
     internal const string DISCONNECTED_DURING_IMPORT_GUIDANCE =

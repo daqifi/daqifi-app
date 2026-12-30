@@ -1718,9 +1718,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // Core reports no error when the device gave none, also if the log is still on the card.
         if (!ReferenceEquals(SelectedDevice, device) || !CanAccessSdCard || !await ListFilesAsync(device)) return null;
 
-        return IsListed(device, file)
-            ? DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error.")
-            : Deleted(file);
+        return IsOnCard(device, file) switch
+        {
+            true => DeleteFailed($"Could not delete {file.DisplayName}. It is still on the SD card. The device reported no error."),
+            false => Deleted(file),
+            null => DeleteFailed(
+                $"The app could not confirm that {file.DisplayName} was deleted. The device could not read a part of the SD card."),
+        };
     }
 
     private static SdCardOutcome Deleted(SdCardFile file) =>
@@ -1755,9 +1759,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             await MarkImportedAsync(device);
         }
 
-        // A device that skips a part of the card does not show that the log is gone.
-        return IsListed(device, file) ? true : device.IsSdCardListPartial ? null : false;
+        return IsOnCard(device, file);
     }
+
+    /// <summary>
+    /// What the last listing of <paramref name="device"/> says about <paramref name="file"/>. Null when
+    /// the file is missing from a list of only a part of the card: it can still be on the card.
+    /// </summary>
+    private static bool? IsOnCard(IStreamingDevice device, SdCardFile file) =>
+        IsListed(device, file) ? true : device.IsSdCardListPartial ? null : false;
 
     /// <summary>
     /// Whether the last listing of <paramref name="device"/> holds the path of <paramref name="file"/>.
