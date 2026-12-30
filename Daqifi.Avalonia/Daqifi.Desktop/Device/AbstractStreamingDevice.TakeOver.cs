@@ -147,7 +147,7 @@ public sealed class BoardNotTakenException : Exception
 
     /// <summary>The board did not say if it streams or records.</summary>
     /// <remarks>
-    /// Over WiFi, a board can stay out of reach for 9 to 20 s after a program that streamed over USB was killed
+    /// Over WiFi, a board can stay off the network for about 19 s after a program that streamed over USB was killed
     /// (firmware 3.10.0, 5 of 30 connects). A new connection does not get in either until that is over.
     /// </remarks>
     internal static BoardNotTakenException NoAnswer(ConnectionType connection) =>
