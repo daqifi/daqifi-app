@@ -177,4 +177,23 @@ public sealed class ConfirmOverlayViewModelTests
         Assert.False(await ranInline);
         Assert.True(await answer);
     }
+
+    /// <summary>
+    /// An answer can come while <c>ShowAsync</c> still runs, as soon as the overlay is open. It counts
+    /// like a later one. Before, <c>ShowAsync</c> threw a <see cref="NullReferenceException"/>.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_answer_as_soon_as_the_overlay_opens_counts(bool yes)
+    {
+        var overlay = new ConfirmOverlayViewModel();
+        overlay.PropertyChanged += (_, _) =>
+        {
+            if (overlay.IsOpen) { (yes ? overlay.AffirmativeCommand : overlay.NegativeCommand).Execute(null); }
+        };
+
+        Assert.Equal(yes, await overlay.ShowAsync("Delete session?", "m"));
+        Assert.False(overlay.IsOpen);
+    }
 }
