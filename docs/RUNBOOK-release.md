@@ -69,9 +69,10 @@ gh api repos/daqifi/daqifi-app/actions/oidc/customization/sub
 
 ## Set up the app stores
 
-One time, by a person who has the accounts. While a store has none of its secrets, its job writes a
-notice and succeeds, and nothing goes to that store. If only some are there, the job fails and says
-which ones are missing.
+One time, by a person who has the accounts. While a store has none of its secrets, its job succeeds,
+nothing goes to that store, and the summary of the run shows a warning that it was skipped. So look
+at the summary and not only at the green mark. If only some are there, the job fails and says which
+ones are missing.
 
 **1. The environment.** Settings → Environments → New environment, with the name `stores`. Under
 "Deployment branches and tags", select only the branch `main` and the tag pattern `v*`, as for
