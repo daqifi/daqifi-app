@@ -205,6 +205,7 @@ The test project starts no Avalonia application. Thus:
   its internal constructor and a `TestDatabase`. If the code under test reads the instance, call
   `Daqifi.Desktop.App.InitializeMobile()` first.
 - A test that uses `ConnectionManager.Instance` must be in `ConnectionManagerSingletonCollection`.
+  That collection also starts the app host.
 - `TestDataDirectory` sets `DAQIFI_DATA_DIR` for the full test process.
 - `CoreBackedBenchDevice` is a device on a real Core device with no hardware. `CapturingTransport`
   shows the commands that went to the board.

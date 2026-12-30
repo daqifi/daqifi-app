@@ -21,6 +21,8 @@ public sealed class AppHostCollectionTests
         var runAlone = typeof(AppHostCollection).Assembly.GetTypes()
             .Where(type => type.GetCustomAttribute<CollectionDefinitionAttribute>() is { DisableParallelization: true })
             .Select(type => $"[Collection({type.Name}.Name)]")
+            // Such a collection can also start the host itself, in its fixture.
+            .Append("DisableParallelization = true")
             .ToList();
         var callers = Directory
             .EnumerateFiles(Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia.Tests"), "*.cs", SearchOption.AllDirectories)
