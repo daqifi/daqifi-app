@@ -30,9 +30,21 @@ namespace Daqifi.Avalonia.Tests;
 /// <c>MobileShellDiscoveryAfterConnectTests</c> both replace <c>NetworkDiscoveryScope.Current</c>, and
 /// xUnit can serialise two classes only by putting them in one collection.
 /// </para>
+///
+/// <para>
+/// The app host starts before the first class. When <c>ConnectionManager.Instance</c> releases a
+/// device, it reads <c>LoggingManager.Instance</c>, which needs the host. Without this, a class
+/// passed or failed by whether another class had started the host before it.
+/// </para>
 /// </summary>
 [CollectionDefinition(Name, DisableParallelization = true)]
-public sealed class ConnectionManagerSingletonCollection
+public sealed class ConnectionManagerSingletonCollection : ICollectionFixture<ConnectionManagerSingletonCollection.AppHost>
 {
     public const string Name = "ConnectionManager singleton";
+
+    /// <summary>Starts the app host, once in a process.</summary>
+    internal sealed class AppHost
+    {
+        public AppHost() => Daqifi.Desktop.App.InitializeMobile();
+    }
 }

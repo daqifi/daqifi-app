@@ -23,8 +23,8 @@ namespace Daqifi.Avalonia.Tests.Views;
 /// Issue #597: the phone could stream but not record, while APP LOGS said that streamed sessions
 /// appear there. The shell now has a Record switch for the next stream, and REC on the plot starts
 /// and ends a recording during a stream (#1144). These tests drive the shell's real stream commands against the app's device wrapper
-/// over a real Core device; only the recorder is replaced, because the real one needs
-/// <c>LoggingManager.Instance</c>, which the test project cannot construct (no app host).
+/// over a real Core device; only the recorder is replaced, because the real one writes to the
+/// database of <c>LoggingManager.Instance</c>.
 /// </summary>
 /// <remarks>
 /// In the <c>ConnectionManager</c> singleton collection because the shell's adopt step registers
@@ -612,7 +612,7 @@ public sealed class MobileShellRecordTests : IDisposable
 
     /// <summary>
     /// The same review, for a failed delete. <c>DeleteSession</c> itself is out of reach here (it
-    /// reads <c>LoggingManager.Instance.Active</c>, which this project cannot construct), so the
+    /// works on the app's own <c>LoggingManager.Instance</c>, not on this list), so the
     /// test plays its part: it holds the list busy while the delete runs, writes the line its
     /// catch writes, then releases the list.
     /// </summary>
