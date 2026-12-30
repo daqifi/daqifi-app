@@ -200,7 +200,7 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         Assert.Equal([], first.Changes.Concat(second.Changes));
     }
 
-    /// <summary>The text must not ask for a restart: that would end the stream of another program.</summary>
+    /// <summary>A restart or a USB connect would end the stream of another program, so the text asks for them only when nobody uses the board.</summary>
     [Fact]
     public async Task A_board_that_does_not_say_who_uses_it_gives_the_short_text()
     {
@@ -209,8 +209,10 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { board.Device });
 
-        Assert.EndsWith("The board did not answer. Try again.", viewModel.Value.WiFiConnectError);
-        Assert.DoesNotContain("switch", viewModel.Value.WiFiConnectError);
+        Assert.EndsWith(
+            "The board did not answer. Wait 30 s and connect again. If nobody uses it or records with it, connect over " +
+            "USB or switch it off and on.",
+            viewModel.Value.WiFiConnectError);
     }
 
     [Fact]
@@ -408,9 +410,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
         Assert.False(closeRequested);
         // A taken slot and a mute board (PR #1263 board check) both do this: both steps, in order.
         Assert.Equal(
-            "Could not connect to 'Busy board'. The device accepts one connection at a time. Close any " +
-            "other app that uses the device. If none does, switch the device off and then on, wait 30 s, " +
-            "and connect again.",
+            "Could not connect to 'Busy board'. The device accepts one connection at a time. Close other " +
+            "apps that use it, wait 1 minute, and connect again. If nobody uses it or records with it, connect " +
+            "over USB or switch it off and on.",
             viewModel.Value.WiFiConnectError);
     }
 
@@ -477,9 +479,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     [InlineData("silent", "The device accepted the connection but did not answer. " +
                           "Switch the device off and then on, wait 30 s, and connect again.")]
     // The real mute board on fw 3.9.1 can also accept and close at once (PR #1263 board check).
-    [InlineData("closes", "The device accepts one connection at a time. Close any other app that " +
-                          "uses the device. If none does, switch the device off and then on, wait 30 s, " +
-                          "and connect again.")]
+    [InlineData("closes", "The device accepts one connection at a time. Close other apps that " +
+                          "use it, wait 1 minute, and connect again. If nobody uses it or records with it, " +
+                          "connect over USB or switch it off and on.")]
     // It replied over this network, so the network is not the thing to look at.
     [InlineData("answers", "The device answered but did not send a status that the app can read. " +
                            "Connect again. If this occurs again, switch the device off and then on, " +

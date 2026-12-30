@@ -71,6 +71,23 @@ public sealed class RecordingPlanTests : IDisposable
         Assert.Equal(seconds is not null, plan.IsSet);
     }
 
+    /// <summary>
+    /// With a German system the box refused "1.5", and a recording then had no limit. The number keyboard of a phone
+    /// can have the point only.
+    /// </summary>
+    [Theory]
+    [InlineData("1,5")]
+    [InlineData("1.5")]
+    public void The_length_can_have_the_decimal_mark_of_the_country_or_a_point(string amount)
+    {
+        CultureInfo.CurrentCulture = new CultureInfo("de-DE");
+        var plan = new RecordingPlan { Amount = amount, Unit = RecordingPlan.Units[2] };
+        plan.Apply();
+
+        Assert.False(plan.HasError);
+        Assert.Equal(TimeSpan.FromMinutes(90), plan.Length);
+    }
+
     [Fact]
     public void A_recording_from_idle_stops_after_its_length_and_the_stream_with_it()
     {

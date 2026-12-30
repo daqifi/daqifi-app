@@ -974,6 +974,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;
 
+    /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamplesOf"/>
+    public bool HasUnsavedSamplesOf(int sessionId) => _sampleWriter.HasUnsavedSamplesOf(sessionId);
+
     /// <summary>
     /// Suspends the background consumer thread so no new database connections are opened.
     /// Must be followed by <see cref="ResumeConsumer"/>.

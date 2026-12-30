@@ -563,10 +563,12 @@ public sealed class SessionSampleWriter : IDisposable
             Interlocked.Decrement(ref _expediteRetry);
         }
 
-        bool IsSaved() => sessionId is { } id
-            ? !_unsavedBySession.TryGetValue(id, out var unsaved) || Volatile.Read(ref unsaved.Value) == 0
-            : IsDrained();
+        bool IsSaved() => sessionId is { } id ? !HasUnsavedSamplesOf(id) : IsDrained();
     }
+
+    /// <summary>True while samples of the session <paramref name="sessionId"/> are not in the database yet.</summary>
+    public bool HasUnsavedSamplesOf(int sessionId) =>
+        _unsavedBySession.TryGetValue(sessionId, out var unsaved) && Volatile.Read(ref unsaved.Value) != 0;
 
     /// <summary>
     /// True only when there is genuinely nothing left to persist: the buffer is empty, the consumer

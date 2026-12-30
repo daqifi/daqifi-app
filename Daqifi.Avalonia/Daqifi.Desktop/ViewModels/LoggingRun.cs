@@ -525,6 +525,10 @@ internal sealed partial class LoggingRun(
             OnPropertyChanged(nameof(IsRecording));
             host.ReportLoggingProblem("Cannot Start Logging", RecordingWaitsForDeleteAllMessage);
         }
+        else
+        {
+            LoggingManager.Instance.SessionStore = sessionStore;
+        }
 
         return claim;
     }

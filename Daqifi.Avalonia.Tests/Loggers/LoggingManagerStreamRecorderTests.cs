@@ -93,6 +93,7 @@ public sealed class LoggingManagerStreamRecorderTests : IDisposable
         Assert.Null(recorder.Start([_channel]));
         Assert.True(_manager.Active);
         Assert.False(gate.IsImportRunning, "The open recording must not keep the store claimed.");
+        Assert.Same(gate, _manager.SessionStore); // for the late save of a sample count (#1676)
         await recorder.StopAsync().WaitAsync(TimeSpan.FromSeconds(20));
     }
 
