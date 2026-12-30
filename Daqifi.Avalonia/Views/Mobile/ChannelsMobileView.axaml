@@ -232,6 +232,7 @@
                   MinWidth="44"
                   VerticalAlignment="Center"
                   AutomationProperties.AutomationId="ChannelSettingsButton"
+                  AutomationProperties.Name="{Binding SettingsName}"
                   Command="{Binding $parent[ItemsControl].((vm:ChannelsPaneViewModel)DataContext).OpenSettingsCommand}"
                   CommandParameter="{Binding}" />
         </Grid>

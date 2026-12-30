@@ -18,6 +18,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 {
     private int _seen;
 
+    /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
+    private string _lastUnit = string.Empty;
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private AlarmDefinition _definition = definition;
@@ -118,7 +121,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         State = AlarmState.Quiet;
     }
 
-    private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? string.Empty);
+    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) => _lastUnit = oldValue?.Unit ?? _lastUnit;
+
+    private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? _lastUnit);
 }
 
 /// <summary>
