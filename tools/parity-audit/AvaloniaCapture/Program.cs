@@ -542,8 +542,10 @@ internal static partial class AvaloniaCapture
             // The longest connect error: a board that accepted and did not answer (#1262).
             "Could not connect to 192.168.123.234:9760. The device accepted the connection but did " +
             "not answer. Switch the device off and then on, wait 30 s, and connect again.",
-            "Could not connect to 192.168.123.234:9760. Close other apps that use the device, wait 30 s, " +
-            "and connect again. Switch it off and on only if nobody uses it or records with it.",
+            "Could not connect to 192.168.123.234:9760. Close other apps that use it, wait 30 s, " +
+            "and connect again. If nobody uses it or records with it, connect over USB or switch it off and on.",
+            "Could not connect to 192.168.123.234:9760. The board did not answer. Wait 30 s and connect " +
+            "again. If nobody uses it or records with it, connect over USB or switch it off and on.",
         ];
         foreach (var (width, height) in new[] { (384, 800), (360, 592) })
         {
@@ -560,7 +562,7 @@ internal static partial class AvaloniaCapture
             if (!still) { _failed = true; }
             Console.WriteLine($"[{(still ? "OK" : "FAIL")}]{(still ? "  " : "")} ip-row-holds-still " +
                               $"{width}x{height}: IP box top per status (idle, scanning, no device, " +
-                              $"connect error, no answer, closed at once) = {report}");
+                              $"connect error, no answer, closed at once, stays silent) = {report}");
         }
         vm.Status = idle;
         Resize(host, 384, 800);

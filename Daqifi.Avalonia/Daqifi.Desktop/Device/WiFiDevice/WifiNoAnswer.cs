@@ -41,8 +41,8 @@ public static class WifiNoAnswer
     /// A restart ends the recording of another app, which can hold the connection for hours.
     /// </summary>
     public const string ClosedRecovery =
-        "Close other apps that use the device, wait 30 s, and connect again. Switch it off and on only " +
-        "if nobody uses it or records with it.";
+        "Close other apps that use it, wait 30 s, and connect again. If nobody uses it or records with it, " +
+        "connect over USB or switch it off and on.";
 
     /// <summary>
     /// The steps for a board that answered but did not complete the setup (<see cref="AnsweredProblem"/>).

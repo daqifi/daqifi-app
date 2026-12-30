@@ -125,7 +125,7 @@ public sealed class TakeOverAtConnectTests
 
     /// <summary>Over WiFi the board can be out of reach for up to 20 s, so an immediate try fails too.</summary>
     [Theory]
-    [InlineData(ConnectionType.Wifi, "The board did not answer. Wait 30 s, then connect again.")]
+    [InlineData(ConnectionType.Wifi, "The board did not answer. Wait 30 s and connect again. If nobody uses it or records with it, connect over USB or switch it off and on.")]
     [InlineData(ConnectionType.Usb, "The board did not answer. Try again.")]
     public async Task Without_an_answer_the_connect_fails_and_nothing_is_stopped(ConnectionType connection, string text)
     {

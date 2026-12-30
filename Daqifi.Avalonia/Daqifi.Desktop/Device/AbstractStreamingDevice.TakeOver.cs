@@ -147,12 +147,15 @@ public sealed class BoardNotTakenException : Exception
 
     /// <summary>The board did not say if it streams or records.</summary>
     /// <remarks>
-    /// Over WiFi, a board can stay off the network for about 19 s after a program that streamed over USB was killed
-    /// (firmware 3.10.0, 5 of 30 connects). A new connection does not get in either until that is over.
+    /// Over WiFi, a board can be off the network for about 19 s after a program that streamed over USB was killed
+    /// (firmware 3.10.0, 5 of 30 connects). While nobody reads that stream, a later connect can bring the silence
+    /// back, so the wait alone often fails. A connect over USB stops the stream. It would also stop the stream of
+    /// a program that still runs, as a restart would, so the text names both only for a board that nobody uses.
     /// </remarks>
     internal static BoardNotTakenException NoAnswer(ConnectionType connection) =>
         new(connection == ConnectionType.Wifi
-            ? "The board did not answer. Wait 30 s, then connect again."
+            ? "The board did not answer. Wait 30 s and connect again. If nobody uses it or records with it, " +
+              "connect over USB or switch it off and on."
             : "The board did not answer. Try again.", OtherProgramUse.Possible);
 
     /// <summary>The link went down while the user had the question.</summary>

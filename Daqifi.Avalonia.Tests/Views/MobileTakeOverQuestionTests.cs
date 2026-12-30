@@ -146,7 +146,7 @@ public sealed class MobileTakeOverQuestionTests : IDisposable
         await _shell.ManualConnectCommand.ExecuteAsync(null).WaitAsync(HangGuard);
 
         Assert.Equal(
-            $"Could not connect to 127.0.0.1:{board.Port}. The board did not answer. Wait 30 s, then connect again.", _shell.Status);
+            $"Could not connect to 127.0.0.1:{board.Port}. The board did not answer. Wait 30 s and connect again. If nobody uses it or records with it, connect over USB or switch it off and on.", _shell.Status);
     }
 
     /// <summary>The connect by USB of the phone, with the scripted board in the place of the Android connector.</summary>
