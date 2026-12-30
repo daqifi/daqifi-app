@@ -7,8 +7,12 @@ import sqlite3
 import sys
 
 
+# The one row that a compact recording has in Samples, for versions that can't read its chunks.
+MARKER = "Update DAQiFi to see this recording"
+
+
 def sessions(db):
-    """Each recording: name, start, samples, and a hash of its stored rows or chunks."""
+    """Each recording: name, start, samples, chunks, and a hash of its rows, chunks and channels."""
     tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
     found = {}
     for sid, name, start in db.execute("SELECT ID, Name, SessionStart FROM Sessions ORDER BY ID"):
@@ -17,14 +21,13 @@ def sessions(db):
         for row in db.execute("SELECT ChannelName, TimestampTicks, Value FROM Samples "
                               "WHERE LoggingSessionID=? ORDER BY ID", (sid,)):
             digest.update(repr(row).encode())
-            rows += 1
+            rows += row[0] != MARKER
         chunks = 0
         if "SampleChunks" in tables:
-            columns = [r[1] for r in db.execute("PRAGMA table_info(SampleChunks)")]
-            key = next(c for c in columns if "Session" in c)
-            for row in db.execute(f"SELECT * FROM SampleChunks WHERE {key}=? ORDER BY 1, 2, 3", (sid,)):
-                digest.update(repr(row).encode())
-                chunks += 1
+            for table in ("ChunkedChannels", "SampleChunks"):
+                for row in db.execute(f"SELECT * FROM {table} WHERE LoggingSessionID=? ORDER BY ID", (sid,)):
+                    digest.update(repr(row).encode())
+                    chunks += table == "SampleChunks"
         found[str(sid)] = [name, str(start), rows, chunks, digest.hexdigest()]
     return found
 
@@ -60,8 +63,8 @@ def main():
         for sid, row in before.items():
             if now.get(sid) != row:
                 sys.exit(f"recording {sid} changed in the update: {row} is now {now.get(sid)}")
-        if len(now) <= len(before):
-            sys.exit("the recording made after the update is missing")
+        if not any(row[2] or row[3] for sid, row in now.items() if sid not in before):
+            sys.exit("the recording made after the update is missing or empty")
         print("old recordings unchanged, the new one is there")
 
 
