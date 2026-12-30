@@ -6,6 +6,7 @@ using Daqifi.Core.Firmware;
 using ScpiMessageProducer = Daqifi.Core.Communication.Producers.ScpiMessageProducer;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 using Daqifi.Desktop.Device.Firmware;
+using Daqifi.Desktop.Device.WiFiDevice;
 
 namespace Daqifi.Desktop.Device.SerialDevice;
 
@@ -55,6 +56,13 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
     /// exists once the device has already re-enumerated into bootloader mode).
     /// </summary>
     public string? LocationKey { get; set; }
+
+    /// <summary>
+    /// The serial number that the search read from the board on this port, or null when it read none or
+    /// the user typed the port. A connect takes only that board: another one that was plugged into the port
+    /// since then keeps its stream and its settings (#1190).
+    /// </summary>
+    internal ulong? DiscoveredSerial { get; set; }
 
     public override ConnectionType ConnectionType => ConnectionType.Usb;
 
@@ -120,6 +128,7 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
             SerialNumber = serialNumber ?? string.Empty,
             FirmwareVersion = firmwareVersion ?? string.Empty,
         };
+        DiscoveredSerial = WifiIdentity.Serial(serialNumber);
     }
 
     #endregion
@@ -150,7 +159,10 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
         // probe of this app has closed the port (daqifi-core#1219, app #1331).
         CoreDevice = new CoreStreamingDevice(
             string.IsNullOrWhiteSpace(Name) ? "DAQiFi Serial Device" : Name,
-            _transport);
+            _transport)
+        {
+            ExpectedSerialNumber = DiscoveredSerial,
+        };
         CoreDevice.Connect();
         return CoreDevice;
     }
@@ -180,6 +192,9 @@ public class SerialStreamingDevice : AbstractStreamingDevice, IWifiChipInfoProvi
                 // are the same user conditions as above (#1240). An unclassified failure stays an
                 // Error.
                 AppLogger.Warning(ex, $"Cannot connect on {PortName}: {OpenFailureReason(openFailure.Reason)}");
+                break;
+            case DeviceIdentityMismatchException:
+                AppLogger.Warning(ex, $"The device on {PortName} is not the one that the search found");
                 break;
             case TimeoutException:
                 // Core's InitializeAsync throws ChannelPopulationTimeoutException (a

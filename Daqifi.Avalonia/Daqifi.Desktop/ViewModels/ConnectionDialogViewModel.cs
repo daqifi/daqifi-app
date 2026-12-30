@@ -1154,6 +1154,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         SerialPortInUseException inUse => inUse.Message,
         BoardNotTakenException notTaken => notTaken.Message,
+        Daqifi.Core.Device.DeviceIdentityMismatchException =>
+            "A different device is on this port now. Wait until the search finds it, and then click Connect.",
         SerialPortConnectException { Reason: SerialPortConnectFailure.AccessDenied } denied
             when busyPorts.Any(port => port.PortName == denied.PortName && port.Reason == BusySerialPortReason.AccessDenied)
             => SerialPortPermission.Describe(denied.PortName),
@@ -1528,6 +1530,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             ? deviceInfo.Name
             : portName;
         serialDevice.DeviceSerialNo = deviceInfo.SerialNumber;
+        serialDevice.DiscoveredSerial = WifiIdentity.Serial(deviceInfo.SerialNumber);
         serialDevice.DeviceVersion = deviceInfo.FirmwareVersion;
         serialDevice.DeviceType = deviceInfo.Type;
         // A report with no name means the owner cleared it, so the row drops it too.
