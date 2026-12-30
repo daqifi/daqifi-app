@@ -24,10 +24,10 @@ internal sealed class CapturingTransport : IStreamTransport
     /// <summary>
     /// A transport that records, and answers <c>SYSTem:StreamData?</c> with <c>0</c>, as a board that
     /// does not stream: each live start asks this first. Core's question on a new connection gets the
-    /// same answer. It answers that it is on, except as <see cref="StandbyAnswers"/> says. With <paramref name="answersErrorQueue"/>, it also answers
-    /// each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>, and says who it is: Core empties the error
-    /// queue before some commands (an SD log start, for one), it sends <c>*IDN?</c> before it asks for
-    /// the stream, and it fails the command when no answer comes.
+    /// same answer. It answers that it is on, except as <see cref="StandbyAnswers"/> says, and it says who it
+    /// is: Core sends <c>*IDN?</c> before a question whose answer is a number. With <paramref name="answersErrorQueue"/>,
+    /// it also answers each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>: Core empties the error queue before
+    /// some commands (an SD log start, for one), and it fails the command when no answer comes.
     /// With <paramref name="entersWifiBridge"/> as well, it goes quiet as a board does in the WiFi
     /// bridge: from a <c>LAN:APPLY</c> sent after <c>LAN:FWUpdate</c>, until the transparent-mode
     /// exit. Core 2.1.0 confirms the bridge by that silence (daqifi-core#879).
@@ -44,6 +44,9 @@ internal sealed class CapturingTransport : IStreamTransport
 
     /// <inheritdoc cref="CapturingStream.RefusedStarts"/>
     public int RefusedStarts { set => _stream.RefusedStarts = value; }
+
+    /// <inheritdoc cref="CapturingStream.RefusesNames"/>
+    public bool RefusesNames { set => _stream.RefusesNames = value; }
 
     /// <inheritdoc cref="CapturingStream.DeviceLog"/>
     public string? DeviceLog { set => _stream.DeviceLog = value; }
@@ -187,6 +190,9 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     /// <summary>How many more starts the board refuses, with <c>-200</c> in its error queue.</summary>
     public int RefusedStarts { private get; set; }
 
+    /// <summary>Whether the board refuses a new name, with <c>-200</c> in its error queue.</summary>
+    public bool RefusesNames { private get; set; }
+
     /// <summary>What the board answers to <c>SYSTem:LOG?</c>, one entry on a line. Null: no answer.</summary>
     public string? DeviceLog { private get; set; }
 
@@ -277,7 +283,8 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
                 _ = _lanApplySent.CancelAsync();
             }
 
-            if (written.IndexOf("SYSTem:StartStreamData"u8) >= 0 && RefusedStarts-- > 0)
+            if ((written.IndexOf("SYSTem:StartStreamData"u8) >= 0 && RefusedStarts-- > 0)
+                || (RefusesNames && written.IndexOf("SYSTem:DEVice:NAME \""u8) >= 0))
             {
                 _hasError = true;
             }
@@ -323,7 +330,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
             {
                 Answer(Encoding.ASCII.GetBytes(ScriptedReplyTransport.ConnectAnswer(null) + "\r\n"));
             }
-            else if (answersErrorQueue && !_inBridge && written.IndexOf(IdentityQuery) >= 0)
+            else if (!_inBridge && written.IndexOf(IdentityQuery) >= 0)
             {
                 Answer("DAQiFi,Nq1,7B,01-02\r\n"u8);
             }

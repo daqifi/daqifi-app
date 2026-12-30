@@ -64,6 +64,18 @@ public sealed class AbstractStreamingDeviceFriendlyNameTests : IDisposable
         Assert.Empty(NameCommands);
     }
 
+    /// <summary>The app showed a name that the device had refused, until the next connect.</summary>
+    [Fact]
+    public async Task A_name_that_the_device_refuses_is_not_saved_and_not_shown()
+    {
+        _device.RefusesNames = true;
+
+        await Assert.ThrowsAsync<DeviceCommandFailedException>(() => _device.SetFriendlyNameAsync("Bench Nq1"));
+
+        Assert.Equal(["SYSTem:DEVice:NAME \"Bench Nq1\""], NameCommands);
+        Assert.Equal(string.Empty, _device.FriendlyName);
+    }
+
     /// <summary>The name was lost without a word, and the drawer said that it was saved.</summary>
     [Fact]
     public async Task A_disconnected_device_keeps_its_name_and_says_so()
