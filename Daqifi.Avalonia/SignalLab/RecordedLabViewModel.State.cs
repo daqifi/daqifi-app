@@ -20,7 +20,9 @@ public sealed partial class RecordedLabViewModel
         var state = own ?? (_isNew ? _store.Newest : null);
         _isNew = false;
         if (state is null) { return; }
-        Tool = state.Tool;
+        Tool = state.IsTest ? RecordedTool.Test : state.Tool;
+        // Also for a new recording: the user runs one test on many of them.
+        Test.Restore(state.TestId);
         Spectrum.Restore(state);
         Capture.Restore(state, withLevel: own is not null);
         if (own is null) { return; }
@@ -40,7 +42,7 @@ public sealed partial class RecordedLabViewModel
         if (recording.Id is not { } id) { return; }
         _unsaved = new RecordedLabState
         {
-            Recording = id, Tool = Tool, Signal = signal.Identity,
+            Recording = id, Tool = IsTest ? RecordedTool.Limits : Tool, IsTest = IsTest, TestId = Test.Selected?.Id, Signal = signal.Identity,
             Window = Spectrum.Window.Value, Length = Spectrum.Length.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
             IsOverTime = Spectrum.IsOverTime,
             TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,

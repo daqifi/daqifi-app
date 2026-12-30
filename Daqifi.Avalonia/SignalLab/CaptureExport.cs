@@ -1,13 +1,7 @@
 using System.Text;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Platform.Storage;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;
-using Daqifi.Desktop.Helpers;
-using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 
 namespace Daqifi.SignalLab;
@@ -20,7 +14,7 @@ internal static class CaptureExport
     {
         try
         {
-            return FileSharer.Current is { } sharer ? await ShareAsync(named, sharer) : await SaveAsync(named);
+            return await LabExport.RunAsync("Export capture as CSV", FileNameOf(named), LabFileKind.Csv, () => Csv(named));
         }
         catch (OperationCanceledException)
         {
@@ -45,35 +39,8 @@ internal static class CaptureExport
         return memory.ToArray();
     }
 
-    /// <summary>One folder for each share, because the app that gets the file can read it later.</summary>
-    internal static async Task<string?> ShareAsync(NamedCapture named, IFileSharer sharer)
-    {
-        var path = await Task.Run(() =>
-        {
-            FileSharer.DeleteExpiredShares(sharer.ShareDirectory, DateTime.UtcNow);
-            var folder = Path.Combine(sharer.ShareDirectory, Guid.NewGuid().ToString("N"));
-            Directory.CreateDirectory(folder);
-            var file = Path.Combine(folder, FileNameOf(named));
-            File.WriteAllBytes(file, Csv(named));
-            return file;
-        });
-        await sharer.ShareAsync(path, "text/csv", anchor: null);
-        return null;
-    }
-
-    private static async Task<string?> SaveAsync(NamedCapture named)
-    {
-        if (Application.Current?.ApplicationLifetime is not IClassicDesktopStyleApplicationLifetime { MainWindow: { } main }) { return null; }
-        var file = await main.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
-        {
-            Title = "Export capture as CSV",
-            SuggestedFileName = FileNameOf(named),
-            DefaultExtension = ExportFileNamer.CsvExtension,
-            FileTypeChoices = [new FilePickerFileType("CSV file") { Patterns = ["*.csv"] }.IgnoringCase()],
-        });
-        if (file?.TryGetLocalPath() is not { } path) { return null; }
-        return await Task.Run(() => GraphImageSaver.SaveTo(path, stream => stream.Write(Csv(named))));
-    }
+    internal static Task<string?> ShareAsync(NamedCapture named, IFileSharer sharer) =>
+        LabExport.ShareAsync(FileNameOf(named), LabFileKind.Csv, () => Csv(named), sharer);
 
     private static string FileNameOf(NamedCapture named) =>
         SuggestedFileNames.WithSingleExtension(ExportFileNamer.SafeName(named.FileName, 0), ExportFileNamer.CsvExtension);

@@ -602,6 +602,7 @@
           "OxyPlot.Core": "[2.2.1, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )",
           "Sentry": "[7.1.1, )",
+          "SkiaSharp": "[3.119.4, )",
           "System.IO.Ports": "[11.0.1, )",
           "Xaml.Behaviors.Interactions": "[12.2.0, )",
           "Xaml.Behaviors.Interactions.Custom": "[12.2.0, )",

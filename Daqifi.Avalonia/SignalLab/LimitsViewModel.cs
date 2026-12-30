@@ -157,7 +157,7 @@ public sealed partial class LimitsViewModel(Func<SignalKey, AlarmDefinition?> al
     }
 
     /// <summary>The number in a box. A text that is no number changes nothing.</summary>
-    private static double? Read(string? text, double? last)
+    internal static double? Read(string? text, double? last)
     {
         if (string.IsNullOrWhiteSpace(text)) { return null; }
         return LabFormat.TryRead(text, out var value) ? value : last;

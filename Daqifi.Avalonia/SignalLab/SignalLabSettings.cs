@@ -45,4 +45,5 @@ public sealed class SignalLabSettingsStore(string path)
 [JsonSourceGenerationOptions(WriteIndented = true, UseStringEnumConverter = true)]
 [JsonSerializable(typeof(SignalLabSettings))]
 [JsonSerializable(typeof(RecordedLabStates))]
+[JsonSerializable(typeof(LimitSetFile))]
 internal sealed partial class SignalLabJson : JsonSerializerContext;

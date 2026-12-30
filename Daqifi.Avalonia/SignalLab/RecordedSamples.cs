@@ -13,6 +13,9 @@ public interface IRecording
     /// <summary>What makes the recording different from all others, or null when it has nothing.</summary>
     Guid? Id { get; }
 
+    /// <summary>What a report says of the recording, or null when nothing is known.</summary>
+    RecordingFacts? Facts => null;
+
     /// <summary>
     /// Reads at most <paramref name="most"/> samples from <paramref name="fromTicks"/> to <paramref name="toTicks"/>.
     /// Not on the UI thread. Null when the recording is not there any more.
@@ -32,6 +35,10 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
     internal const int BlockSize = 1 << 16;
 
     public Guid? Id => session.RecordingId;
+
+    public RecordingFacts Facts => new(
+        session.Name, session.SessionStart, session.Status == SessionStatus.Complete,
+        session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds) : string.Empty);
 
     /// <inheritdoc />
     public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)

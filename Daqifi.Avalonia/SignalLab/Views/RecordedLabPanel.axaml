@@ -108,6 +108,15 @@
                                     <TextBlock Classes="toolName" Text="LIMITS"/>
                                 </StackPanel>
                             </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabTool"
+                                         IsChecked="{Binding IsTest, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="RecordedLabTest" AutomationProperties.Name="Test"
+                                         ToolTip.Tip="Check the whole recording against your limits, and save a report">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-clipboard-check-outline" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="TEST"/>
+                                </StackPanel>
+                            </RadioButton>
                         </StackPanel>
                     </Border>
 
@@ -259,6 +268,8 @@
                                       IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}"/>
                 <labviews:LimitsView DataContext="{Binding Limits}"
                                      IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsLimits, FallbackValue=False}"/>
+                <labviews:TestView DataContext="{Binding Test}"
+                                   IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsTest, FallbackValue=False}"/>
                 <ProgressBar IsIndeterminate="{Binding IsBusy}" IsVisible="{Binding IsBusy}" Height="2" MinHeight="2" MinWidth="0"
                              VerticalAlignment="Top" Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0"/>
             </Panel>
