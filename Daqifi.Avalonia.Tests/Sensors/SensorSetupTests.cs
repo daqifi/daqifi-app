@@ -128,8 +128,10 @@ public class SensorSetupTests
     public void Two_known_points_make_a_line_and_the_channel_shows_the_unit()
     {
         var setup = Setup("Two known points", out var channel);
-        Assert.Equal("Fill in: First voltage.", setup.Problem);
+        Assert.Null(setup.Problem);   // nothing typed, so nothing is wrong yet
         Assert.False(setup.ApplyCommand.CanExecute(null));
+        setup.Fields[1].Text = "0";
+        Assert.Equal("Fill in: First voltage.", setup.Problem);
 
         Fill(setup, "0.5", "0", "4.5", "10");
         setup.Unit = " bar ";

@@ -321,6 +321,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public void StartRun()
     {
         Engine.StartRun();
+        Alarms.StartRun();
         foreach (var tool in Tools) { tool.StartRun(); }
     }
 

@@ -202,6 +202,29 @@ public sealed class AlarmTests : IDisposable
         Assert.Equal([alarm], _alarms.Notices);
     }
 
+    /// <summary>"102 times" was of four runs. The old notice stays until the new run raises the alarm.</summary>
+    [Fact]
+    public void Notice_CountsFromZeroWithEachRun()
+    {
+        var alarm = Add(0, "3");
+        Send(0, [1, 9, 1, 4, 1, 4, 1]);
+        Eventually(() => alarm.State.Count == 3);
+        _alarms.EndRun();
+
+        _engine.StartRun();
+        _alarms.StartRun();
+        Assert.True(alarm.IsShown);
+        Assert.StartsWith("Highest 9.000 V", alarm.Detail);
+        Assert.EndsWith("3 times", alarm.Detail);
+
+        Send(0, [1, 4, 1]);
+        Eventually(() => alarm.State.Count == 4 && !alarm.IsActive);
+        Assert.StartsWith("Highest 4.000 V", alarm.Detail);
+        Assert.DoesNotContain("times", alarm.Detail);
+        Send(0, [4, 1]);
+        Eventually(() => alarm.Detail.EndsWith("2 times", StringComparison.Ordinal));
+    }
+
     [Fact]
     public void Alarms_AreKeptInTheSettings()
     {

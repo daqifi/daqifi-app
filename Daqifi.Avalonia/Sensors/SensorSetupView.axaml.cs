@@ -17,6 +17,19 @@ public partial class SensorSetupView : UserControl
         _timer.Stop();
     }
 
+    /// <summary>
+    /// The setup opens below the settings of the channel, which can be below the part of the panel that shows. So the
+    /// panel scrolls to it, after the layout has made room for it.
+    /// </summary>
+    protected override void OnDataContextChanged(EventArgs e)
+    {
+        base.OnDataContextChanged(e);
+        if (DataContext is SensorSetupViewModel)
+        {
+            Dispatcher.UIThread.Post(() => this.BringIntoView(), DispatcherPriority.Background);
+        }
+    }
+
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);

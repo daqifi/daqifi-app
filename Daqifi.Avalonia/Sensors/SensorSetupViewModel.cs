@@ -34,6 +34,7 @@ public sealed partial class SensorFieldViewModel : ObservableObject
     partial void OnTextChanged(string value)
     {
         Noise = 0;
+        _setup.HasTyped = true;
         _setup.Refresh();
     }
 
@@ -102,6 +103,9 @@ public sealed partial class SensorSetupViewModel : ObservableObject
     [NotifyCanExecuteChangedFor(nameof(ApplyCommand))]
     private string _expression = string.Empty;
 
+    /// <summary>The user wrote in a box of this sensor. Before that, an empty box is not a mistake.</summary>
+    internal bool HasTyped { get; set; }
+
     /// <summary>What the user must still do, or null.</summary>
     [ObservableProperty]
     private string? _problem;
@@ -122,6 +126,7 @@ public sealed partial class SensorSetupViewModel : ObservableObject
 
     private void Start()
     {
+        HasTyped = false;
         // The boxes first: a new unit reads them.
         Fields = [.. Kind.Fields.Where(field => _hasInputLoad || !field.IsInputLoad).Select(field => new SensorFieldViewModel(field, this))];
         Unit = Kind.Unit;
@@ -131,33 +136,34 @@ public sealed partial class SensorSetupViewModel : ObservableObject
     /// <summary>Makes the expression from the boxes.</summary>
     internal void Refresh()
     {
-        Problem = null;
+        string? problem = null;
         // The first one only: with four empty boxes, four messages would say one thing.
         foreach (var field in Fields)
         {
             if (field.Value is not { } value)
             {
-                Problem = field.Text.Trim().Length == 0 ? $"Fill in: {field.Field.Label}." : $"{field.Field.Label}: this is not a number.";
+                problem = field.Text.Trim().Length == 0 ? $"Fill in: {field.Field.Label}." : $"{field.Field.Label}: this is not a number.";
                 break;
             }
             if (field.Field.IsPositive && value <= 0)
             {
-                Problem = $"{field.Field.Label}: must be more than 0.";
+                problem = $"{field.Field.Label}: must be more than 0.";
                 break;
             }
         }
 
-        if (Problem is null)
+        if (problem is null)
         {
             var numbers = Fields.ToDictionary(field => field.Field.Key, field => field.Value!.Value);
-            Problem = Kind.Check(numbers);
-            Expression = Problem is null ? Kind.Expression(numbers) : string.Empty;
+            problem = Kind.Check(numbers);
+            Expression = problem is null ? Kind.Expression(numbers) : string.Empty;
         }
         else
         {
             Expression = string.Empty;
         }
 
+        Problem = HasTyped ? problem : null;
         Warning = Expression.Length > 0 ? WarningOfClosePoints() : null;
         RefreshNow();
     }

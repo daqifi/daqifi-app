@@ -76,9 +76,8 @@ internal static partial class HeadlessBench
             var shot = Capture(host, "demo-3-phone-no-device");
             Step(1, "DEMO", "phone-offered", OnScreen(stream.FindControl<Button>("TryDemoButton")!, host), "the button is on the screen", shot);
             Click(host, stream.FindControl<Button>("TryDemoButton")!);
-            var isConnected = PumpUntil(() => shell.IsConnected, TimeSpan.FromSeconds(20));
-            shell.StreamToggleCommand.Execute(null);
-            var isLive = isConnected && PumpUntil(() => shell.IsStreaming && shell.TotalSamples > 0, TimeSpan.FromSeconds(20));
+            // One click, as on the desktop: the stream starts by itself, and nothing records.
+            var isLive = PumpUntil(() => shell is { IsStreaming: true, IsRecording: false } && shell.TotalSamples > 0, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(4));
             Step(1, "DEMO", "phone-live", isLive, $"connected: {shell.Status}", Capture(host, "demo-4-phone-live"));
             shell.StreamToggleCommand.Execute(null);

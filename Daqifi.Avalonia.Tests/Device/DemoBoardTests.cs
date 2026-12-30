@@ -62,6 +62,20 @@ public sealed class DemoBoardTests
         finally { device.Disconnect(); }
     }
 
+    /// <summary>One tap, as on the desktop. It must not record, also with the Record switch on.</summary>
+    [Fact]
+    public async Task OnThePhone_TheDemoStartsByItself()
+    {
+        using var shell = new MobileShellViewModel { PostToUiThread = action => action(), RecordStream = true };
+
+        await shell.TryDemoCommand.ExecuteAsync(null);
+
+        await Eventually.True(() => shell.IsStreaming);
+        Assert.False(shell.IsRecording);
+        shell.StreamToggleCommand.Execute(null);
+        Assert.False(shell.IsStreaming);
+    }
+
     [Fact]
     public void TheAppNeverOffersFirmwareForIt() =>
         Assert.False(FirmwareUpdateCoordinator.IsNyquist(DemoBoard.CreateDevice()));

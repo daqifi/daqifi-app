@@ -1185,10 +1185,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             "Tap Connect to reconnect.");
     }
 
-    /// <summary>Connects the <see cref="DemoBoard"/>, for a person with no board. Then Start works as with a real one.</summary>
+    /// <summary>
+    /// Connects the <see cref="DemoBoard"/>, for a person with no board, and starts the stream, as on the desktop.
+    /// It records nothing until the user taps REC.
+    /// </summary>
     [RelayCommand(CanExecute = nameof(CanConnect))]
-    private Task TryDemo() => RunConnectAsync(() =>
-        ConnectCoreAsync(DemoBoard.Name, DemoBoard.Name, DemoBoard.CreateDevice, "Tap Try the demo to start it again."));
+    private Task TryDemo() => RunConnectAsync(async () =>
+    {
+        await ConnectCoreAsync(DemoBoard.Name, DemoBoard.Name, DemoBoard.CreateDevice, "Tap Try the demo to start it again.");
+        if (_connected is DemoDevice && !IsStreaming && !IsLogToDeviceMode) { RestartStreamAsPreview(); }
+    });
 
     // USB (OTG) connect. The button shows only on a platform that registered a USB-host
     // connector (Android). See docs/usb-on-android.md.

@@ -18,6 +18,12 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 {
     private int _seen;
 
+    /// <summary>The count when the run of the notice started. Each run counts from zero.</summary>
+    private int _countAtRunStart;
+
+    /// <summary>The count when the last run started. It takes effect with the first alarm of that run.</summary>
+    private int? _countAtNewRun;
+
     /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
     private string _lastUnit = string.Empty;
 
@@ -80,7 +86,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
             if (State.RaisedAt is not { } raised) { return string.Empty; }
             var extreme = $"{(Definition.Kind == AlarmKind.Above ? "Highest" : "Lowest")} {Written(State.Extreme)}";
             var time = State.EndedAt is { } ended && ended.ToString("T") != raised.ToString("T") ? $"{raised:T} to {ended:T}" : IsActive ? $"since {raised:T}" : $"{raised:T}";
-            var times = State.Count - _seen;
+            var times = State.Count - Math.Max(_seen, _countAtRunStart);
             return $"{extreme}  ·  {time}{(times > 1 ? $"  ·  {times.ToString("N0", CultureInfo.CurrentCulture)} times" : "")}";
         }
     }
@@ -102,8 +108,23 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         state = state with { Count = CountBefore + state.Count };
         if (state == State) { return false; }
         var isRaised = state.Count > State.Count;
+        if (isRaised && _countAtNewRun is { } count)
+        {
+            (_countAtRunStart, _countAtNewRun) = (count, null);
+        }
+
         State = state;
         return isRaised;
+    }
+
+    /// <summary>
+    /// The stream starts. A notice of the last run stays as it is until this run raises the alarm. Then it is about
+    /// this run alone: "102 times" over four runs says nothing about the present one.
+    /// </summary>
+    internal void StartRun()
+    {
+        _countAtNewRun = State.Count;
+        Task?.ForgetExtreme();
     }
 
     internal void Close()
@@ -117,7 +138,8 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     internal void Forget()
     {
-        _seen = 0;
+        _seen = _countAtRunStart = 0;
+        _countAtNewRun = null;
         State = AlarmState.Quiet;
     }
 
@@ -262,6 +284,13 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         engine.EndRun();
         Refresh();
+    }
+
+    /// <summary>The stream starts, after the engine is done with the samples of the last one.</summary>
+    public void StartRun()
+    {
+        Refresh();
+        foreach (var alarm in Alarms) { alarm.StartRun(); }
     }
 
     /// <summary>Takes what the worker thread found.</summary>
