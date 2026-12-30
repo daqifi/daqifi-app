@@ -15,6 +15,7 @@
             <!-- The view applies both when it closes. The 1 of 100 seconds would stop the recording that runs. -->
             <TextBox Text="{Binding Amount, Mode=TwoWay}"
                      PlaceholderText="No limit"
+                     TextInputOptions.ContentType="Number"
                      AutomationProperties.AutomationId="RecordingLengthBox"
                      AutomationProperties.Name="Length of a recording"
                      FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"/>
