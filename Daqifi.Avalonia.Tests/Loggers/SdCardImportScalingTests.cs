@@ -153,6 +153,10 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.All(ListOf(result.Session.ID), channel => Assert.False(channel.Scaled));
         Assert.Contains(SdCardImportGuidance.CalibrationUnknownRawCounts, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.Contains(SdCardImportGuidance.RecordedScalingNotUsed, result.OutcomeGuidance, StringComparison.Ordinal);
+
+        // All readings are in the app, so a note about their unit does not make the import partial.
+        Assert.Equal("Import Complete", SdCardImportReport.DescribeImport(FileName, result).Title);
+        Assert.Equal("Import Complete", ImportAllOf(result).Title);
     }
 
     /// <summary>
@@ -177,6 +181,7 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(rawFirst, context.Sessions.Single(s => s.ID == result.Session.ID).AnalogValuesAreRawCounts);
         Assert.Contains(SdCardImportGuidance.OtherUnitLeftOut, result.OutcomeGuidance, StringComparison.Ordinal);
         Assert.True(result.GuidanceNamesFile);
+        AssertUserIsToldToKeepTheFile(result, "20 readings in another unit");
 
         async IAsyncEnumerable<SdCardLogEntry> Mixed()
         {
@@ -260,6 +265,33 @@ public sealed class SdCardImportScalingTests : IDisposable
         Assert.Equal(TimePoints, ValuesOf(result, "AI1").Count);
         Assert.Equal(TimePoints - valid.Count, result.ReadingsNotScaled);
         Assert.Equal(SdCardImportGuidance.ReadingsNotScaledLeftOut, result.OutcomeGuidance);
+        var lost = TimePoints - valid.Count;
+        AssertUserIsToldToKeepTheFile(result, $"{lost} {(lost == 1 ? "reading" : "readings")} that could not be scaled");
+    }
+
+    /// <summary>
+    /// The import left readings out, so the file has the only copy of them. No title may say "Import Complete":
+    /// a user who reads only that can erase the card (review of PR #1726).
+    /// </summary>
+    private static void AssertUserIsToldToKeepTheFile(SdCardImportResult result, string leftOut)
+    {
+        var one = SdCardImportReport.DescribeImport(FileName, result);
+        Assert.Equal("Partial Import", one.Title);
+        Assert.EndsWith("Keep the original file.", one.Message, StringComparison.Ordinal);
+        Assert.Equal("Partial Export", SdCardImportReport.DescribeCsvExport(FileName, "a.csv", written: true, result).Title);
+
+        var all = ImportAllOf(result);
+        Assert.Equal("Partial Import", all.Title);
+        Assert.Contains(
+            $"Some readings were left out. Keep these original files.\n  • {FileName} — {leftOut}", all.Message, StringComparison.Ordinal);
+    }
+
+    private static SdCardOutcome ImportAllOf(SdCardImportResult result)
+    {
+        var batch = new ImportAllOutcome { TotalCount = 1, ImportedCount = 1 };
+        batch.RecordIncompleteData(FileName, result);
+        batch.RecordNotice(result.OutcomeGuidance, FileName);
+        return SdCardImportReport.DescribeImportAll(batch);
     }
 
     /// <summary>With no result for any reading there is nothing to store, and neither text says "no samples".</summary>

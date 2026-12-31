@@ -534,6 +534,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             // Record the sample count on the session so the list view can show it without falling
             // back to the lazy backfill on the next reload — we already have the exact count
             // locally — and, in the same write, retire the Importing marker.
+            // The same rule as SdCardImportResult.HasIncompleteData.
             var leftOutData = truncated || skipped > 0 || writer.NotScaled > 0 || writer.OtherUnit > 0;
             sessionPersisted = _sessions.Finish(
                 session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
@@ -579,6 +580,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ChannelCount = writer.ChannelCount,
             ReadingsDropped = writer.NaNDropped,
             ReadingsNotScaled = writer.NotScaled,
+            ReadingsInOtherUnit = writer.OtherUnit,
             SessionPersisted = sessionPersisted,
             ReplacedSessions = replaced,
             OutcomeGuidance = outcomeGuidance,
@@ -967,6 +969,12 @@ public sealed class SdCardImportResult
     public long ReadingsNotScaled { get; init; }
 
     /// <summary>
+    /// How many readings the import left out because they do not have the unit of the first one: the log has
+    /// raw counts and volts, and no calibration (#1345).
+    /// </summary>
+    public long ReadingsInOtherUnit { get; init; }
+
+    /// <summary>
     /// <see cref="OutcomeGuidance"/> says that values of this log are not scaled or are left out for
     /// their scale or unit (#1345), so an Import All must name the log beside it.
     /// </summary>
@@ -978,7 +986,12 @@ public sealed class SdCardImportResult
     /// <summary>Unreadable rows reported by Core, excluding a truncated final record.</summary>
     public int RowsSkipped { get; init; }
 
-    internal bool HasIncompleteData => TruncatedFinalRow || RowsSkipped > 0;
+    /// <summary>
+    /// The log has data that the session has not, so the user must keep the file. A NaN (<see cref="ReadingsDropped"/>)
+    /// has no value to lose, and a note about names or raw counts is not about lost data.
+    /// </summary>
+    internal bool HasIncompleteData =>
+        TruncatedFinalRow || RowsSkipped > 0 || ReadingsNotScaled > 0 || ReadingsInOtherUnit > 0;
 
     /// <summary>
     /// Whether <see cref="Session"/> is a finished row in the database. Downstream addition.

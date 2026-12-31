@@ -36,10 +36,12 @@ public sealed class SdCardImportReportTests : IDisposable
         { "everything", "Partial Import", $"Partially imported a.bin — 1,234 samples from 3 channels.\n\nadvice{Partial}{NoTime}" },
         { "1 row skipped", "Partial Import",
             "Partially imported a.bin — 1,234 samples from 3 channels.\n\n1 row could not be read and was left out. Keep the original file." },
+        { "some not scaled", "Partial Import",
+            "Partially imported a.bin — 1,234 samples from 3 channels.\n\nadvice\n\nKeep the original file." },
         { "empty", "Nothing to Import", "a.bin: advice" },
         { "all incomplete", "Incomplete Recording", $"a.bin: advice{Partial}" },
         { "all not a number", "Nothing to Import", "a.bin: advice" },
-        { "all not scaled", "Nothing to Import", "a.bin: advice" },
+        { "all not scaled", "Incomplete Recording", "a.bin: advice\n\nKeep the original file." },
         { "not finished", "Import Not Finished", "a.bin: advice" },
     };
 
@@ -226,6 +228,7 @@ public sealed class SdCardImportReportTests : IDisposable
         "all incomplete" => Import(samples: 0, guidance: "advice", cut: true, rowsSkipped: 1200),
         "all not a number" => Import(samples: 0, guidance: "advice", dropped: 5),
         "all not scaled" => Import(samples: 0, guidance: "advice", dropped: 5, notScaled: 5),
+        "some not scaled" => Import(samples: 1234, channels: 3, guidance: "advice", notScaled: 5),
         "not finished" => Import(samples: 24, channels: 3, guidance: "advice", persisted: false),
         _ => throw new ArgumentOutOfRangeException(nameof(log), log, null),
     };

@@ -120,7 +120,7 @@ internal static class SdCardImportReport
             $"Could not export {fileName}. Its samples were read, but this {(onPhone ? "phone" : "computer")} could not finish processing them, so no CSV was written. " +
             $"Make sure that the {(onPhone ? "phone has free storage" : "computer has free disk")} space, then try again.",
             IsFailure: true),
-        { HasIncompleteData: true } => new SdCardOutcome(
+        { TruncatedFinalRow: true } or { RowsSkipped: > 0 } => new SdCardOutcome(
             "Incomplete Recording",
             $"{fileName} has no usable readings. No CSV was written.{IncompleteData(result)}",
             IsFailure: false),
@@ -240,7 +240,7 @@ internal static class SdCardImportReport
         if (outcome.PartialFiles.Count > 0)
         {
             paragraphs.Add("Some readings were left out. Keep these original files." + Listed(
-                outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Truncated, file.Skipped)}"),
+                outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Result)}"),
                 outcome.PartialFiles.Count,
                 ". See the app log for all affected files."));
         }
@@ -305,11 +305,18 @@ internal static class SdCardImportReport
         }
     }
 
-    private static string LeftOut(bool truncated, int skipped) => string.Join(", ", new[]
+    private static string LeftOut(SdCardImportResult result)
     {
-        truncated ? "incomplete final record" : null,
-        skipped > 0 ? $"{skipped:N0} unreadable {(skipped == 1 ? "row" : "rows")}" : null,
-    }.OfType<string>());
+        return string.Join(", ", new[]
+        {
+            result.TruncatedFinalRow ? "incomplete final record" : null,
+            result.RowsSkipped > 0 ? $"{result.RowsSkipped:N0} unreadable {(result.RowsSkipped == 1 ? "row" : "rows")}" : null,
+            result.ReadingsNotScaled > 0 ? $"{Readings(result.ReadingsNotScaled)} that could not be scaled" : null,
+            result.ReadingsInOtherUnit > 0 ? $"{Readings(result.ReadingsInOtherUnit)} in another unit" : null,
+        }.OfType<string>());
+
+        static string Readings(long count) => $"{count:N0} {(count == 1 ? "reading" : "readings")}";
+    }
 
     /// <summary>The first few of <paramref name="lines"/>, one on each line, and how many more there are.</summary>
     private static string Listed(IEnumerable<string> lines, int count, string afterMore = "") =>
