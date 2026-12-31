@@ -164,7 +164,7 @@ public partial class SdCardSessionImporter
                     });
                 }
 
-                if (batch.Count >= BatchSize)
+                if (batch.Count >= NextBatchSize(written))
                 {
                     Flush();
                 }

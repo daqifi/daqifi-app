@@ -213,7 +213,7 @@ internal sealed class SdCardSampleWriter(
     /// <summary>Commits the samples that wait, when they are a full batch.</summary>
     internal void CommitFullBatch()
     {
-        if (_batch.Count >= SdCardSessionImporter.BatchSize)
+        if (_batch.Count >= SdCardSessionImporter.NextBatchSize(Written))
         {
             Commit();
         }
