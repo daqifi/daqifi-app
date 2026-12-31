@@ -104,11 +104,17 @@ internal sealed class ComparedRecording
         IReadOnlyDictionary<(string DeviceSerialNo, string Name), RecordedChannel> recordedOpen)
     {
         var sameName = Partners(wanted, channels, channel => channel.ChannelName, other => other.ChannelName);
-        // A name that both recordings have wins: these channels are not there for the inputs.
+        // With all channels, or an input that two boards have would look like the only one.
         var sameInput = Partners(
-            [.. wanted.Where(channel => !sameName.ContainsKey(channel))], [.. channels.Except(sameName.Values)],
+            wanted, channels,
             channel => recordedOpen.GetValueOrDefault(channel.Key)?.Input,
             other => recorded.GetValueOrDefault((other.DeviceSerialNo, other.ChannelName))?.Input);
+        // A name that both recordings have wins: these channels are not there for the inputs.
+        var named = sameName.Values.ToHashSet();
+        foreach (var (channel, other) in sameInput.ToList())
+        {
+            if (sameName.ContainsKey(channel) || named.Contains(other)) { sameInput.Remove(channel); }
+        }
 
         var sources = new Dictionary<(string, string), (string, string)>();
         var otherUnits = new List<string>();
