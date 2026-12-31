@@ -116,6 +116,7 @@ public partial class LoggedSessionsMobileView : UserControl
         if (DataContext is LoggedSessionsMobileViewModel vm)
         {
             vm.SaveFileResolver = SaveFileAsync;
+            vm.SaveWorkbookResolver = SaveWorkbookAsync;
             vm.SaveFolderResolver = SaveFolderAsync;
             vm.ShareAnchorResolver = () => _lastTap is { } tap ? new Rect(tap, new Size(1, 1)) : null;
         }
@@ -127,25 +128,32 @@ public partial class LoggedSessionsMobileView : UserControl
     // is a content:// URI with no path, and the old path-only resolvers returned null for it,
     // which the VM read as a cancel — so export wrote nothing and said nothing (#587). The VM
     // writes through the item's own stream (StorageExportWriter).
-    private async Task<IStorageFile?> SaveFileAsync(string suggestedName)
+    private Task<IStorageFile?> SaveFileAsync(string suggestedName) =>
+        SaveFileAsync(suggestedName, "Export logged data", "CSV", ExportFileNamer.CsvExtension, "text/csv");
+
+    private Task<IStorageFile?> SaveWorkbookAsync(string suggestedName) =>
+        SaveFileAsync(suggestedName, "Save spreadsheet", "Excel workbook", ExportFileNamer.WorkbookExtension,
+            LoggedSessionsMobileViewModel.WorkbookMimeType);
+
+    private async Task<IStorageFile?> SaveFileAsync(string suggestedName, string title, string typeName, string extension, string mimeType)
     {
         var top = TopLevel.GetTopLevel(this);
         if (top is null) { return null; }
 
         return await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
         {
-            Title = "Export logged data",
+            Title = title,
             // No extension in suggestedName: the picker appends DefaultExtension to it.
             SuggestedFileName = suggestedName,
-            DefaultExtension = ExportFileNamer.CsvExtension,
+            DefaultExtension = extension,
             FileTypeChoices = new[]
             {
                 // MimeTypes is what the Android picker filters and creates by; Patterns is
                 // what the desktop and iOS pickers use.
-                new FilePickerFileType("CSV")
+                new FilePickerFileType(typeName)
                 {
-                    Patterns = new[] { "*." + ExportFileNamer.CsvExtension },
-                    MimeTypes = new[] { "text/csv" },
+                    Patterns = new[] { "*." + extension },
+                    MimeTypes = new[] { mimeType },
                 },
             },
         });

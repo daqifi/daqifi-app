@@ -54,7 +54,8 @@ installs, the firewall rule for IT administrators, and USB access on Linux.
 2. On **Live Graph**, click **CONNECT A DEVICE**. On the **USB** tab, click your Nyquist, then **Connect**.
 3. Click **START WITH AI0** to see analog input 0 live. For other inputs, click **CHOOSE CHANNELS**.
 4. Turn on **REC** at the top right to record, and turn it off to stop.
-5. Open **Logged Data** to look at the recording. **Export session** saves it.
+5. Open **Logged Data** to look at the recording. **Open in spreadsheet** shows it in Excel, and
+   **Export session** saves it.
 
 **On a phone or tablet**
 

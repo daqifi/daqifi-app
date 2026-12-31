@@ -66,6 +66,7 @@ internal static partial class HeadlessBench
         var okBytes = File.Exists(okPath) ? new FileInfo(okPath).Length : 0;
 
         RunExportKeysCheck(main, session.ID, writable);
+        RunOpenInSpreadsheetCheck(main, session.ID, writable);
         RunDialogKeysCheck(main);
         RunTakeOverCheck(main);
 
@@ -177,6 +178,40 @@ internal static partial class HeadlessBench
             if (!closed) { dialog.Close(); }
         }
         Step(1, "EXPORT-FAIL", "keys", ok, string.Join("; ", evidence), shot);
+    }
+
+    /// <summary>
+    /// EXPORT-FAIL <c>spreadsheet</c>: the real dialog that "Open in spreadsheet" shows. It exports with no click and
+    /// closes when a program took the workbook. With no such program it stays and says where the file is.
+    /// </summary>
+    private static void RunOpenInSpreadsheetCheck(Window main, int sessionId, string folder)
+    {
+        var ok = true;
+        var evidence = new List<string>();
+        string? shot = null;
+        foreach (var hasProgram in new[] { true, false })
+        {
+            var path = Path.Combine(folder, $"book-{hasProgram}.xlsx");
+            string? opened = null;
+            var vm = new ExportDialogViewModel(sessionId, openInSpreadsheet: true)
+            {
+                ExportFilePath = path, OpenFile = file => { opened = file; return Task.FromResult(hasProgram); },
+            };
+            var dialog = new ExportDialog { DataContext = vm };
+            var closed = false;
+            dialog.Closed += (_, _) => closed = true;
+            dialog.Show(main);
+            PumpUntil(() => closed || (opened != null && vm.IsExportComplete), TimeSpan.FromSeconds(30));
+            Pump();
+
+            ok &= closed == hasProgram && opened == path && File.Exists(path);
+            evidence.Add($"a program for it={hasProgram}: opened={opened == path}, the dialog closed={closed}");
+            if (closed) { continue; }
+
+            shot = Capture(dialog, "t1-spreadsheet-no-program");
+            dialog.Close();
+        }
+        Step(1, "EXPORT-FAIL", "spreadsheet", ok, string.Join("; ", evidence), shot);
     }
 
     /// <summary>Drives one export to <paramref name="destination"/> through the export dialog's own

@@ -255,6 +255,9 @@ internal sealed class ExportFileNamer
     /// <summary>The extension of an export as a web page.</summary>
     internal const string PageExtension = "html";
 
+    /// <summary>The extension of an export as an Excel workbook.</summary>
+    internal const string WorkbookExtension = "xlsx";
+
     private static readonly string[] PageExtensions = ["." + PageExtension, ".htm"];
 
     /// <summary>
@@ -291,6 +294,9 @@ internal sealed class ExportFileNamer
 
     /// <summary>As <see cref="CompleteCsvPath"/>, for an export as a web page.</summary>
     internal static string CompletePagePath(string text) => CompletePath(text, PageExtensions, PageExtension);
+
+    /// <summary>As <see cref="CompleteCsvPath"/>, for an export as an Excel workbook.</summary>
+    internal static string CompleteWorkbookPath(string text) => CompletePath(text, ["." + WorkbookExtension], WorkbookExtension);
 
     private static string CompletePath(string text, string[] extensions, string extension)
     {

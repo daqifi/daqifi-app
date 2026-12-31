@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.DialogService;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -241,6 +242,25 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
 
     [RelayCommand]
     private Task ExportLoggingSession(LoggingSession? session) => _list.ExportSessionAsync(session);
+
+    /// <summary>
+    /// Opens the session in Excel, or in the program that this computer has for a workbook. A second click opens the
+    /// same file again. The export dialog shows the progress, and stays only when there is something to say.
+    /// </summary>
+    [RelayCommand]
+    private async Task OpenInSpreadsheet(LoggingSession? session)
+    {
+        if (session == null) { return; }
+
+        SelectedLoggingSession = session;
+        if (_openedWorkbooks.Find(session) is { } file && await ExternalLaunch.OpenFileAsync(file)) { return; }
+
+        var export = new ExportDialogViewModel(session.ID, openInSpreadsheet: true);
+        await _dialogService.ShowDialogAsync<ExportDialog>(_host, export);
+        if (export.OpenedWorkbook is { } opened) { _openedWorkbooks.Remember(session, opened); }
+    }
+
+    private readonly OpenedWorkbooks _openedWorkbooks = new();
 
     [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
     private Task ExportAllLoggingSession() => _list.ExportAllSessionsAsync();

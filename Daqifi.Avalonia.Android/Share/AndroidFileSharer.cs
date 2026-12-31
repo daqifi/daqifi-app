@@ -43,10 +43,35 @@ internal sealed class AndroidFileSharer(Context context) : IFileSharer
     public string ShareDirectory =>
         Path.Combine(_context.CacheDir?.AbsolutePath ?? Path.GetTempPath(), "share");
 
+    public bool CanOpen => true;
+
+    /// <summary>
+    /// Opens the file with <c>ACTION_VIEW</c>: in the only app for the type, in the one that the user set for it, or
+    /// Android asks which one.
+    /// </summary>
+    public bool Open(string path, string mimeType)
+    {
+        var view = new Intent(Intent.ActionView);
+        view.SetDataAndType(UriOf(path), mimeType);
+        view.AddFlags(ActivityFlags.GrantReadUriPermission | ActivityFlags.NewTask);
+        try
+        {
+            _context.StartActivity(view);
+            return true;
+        }
+        catch (ActivityNotFoundException)
+        {
+            return false;
+        }
+    }
+
+    private global::Android.Net.Uri UriOf(string path) =>
+        FileProvider.GetUriForFile(_context, Authority, new Java.IO.File(path))
+        ?? throw new IOException($"no content URI for {path}");
+
     public Task ShareAsync(string path, string mimeType, Rect? anchor)
     {
-        var uri = FileProvider.GetUriForFile(_context, Authority, new Java.IO.File(path))
-                  ?? throw new IOException($"no content URI for {path}");
+        var uri = UriOf(path);
 
         var spec = AndroidShareIntentSpec.For(path, mimeType);
         var send = new Intent(spec.Action);
