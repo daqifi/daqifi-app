@@ -65,7 +65,7 @@
                                     <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
                                                Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="{Binding Row}" FontSize="{DynamicResource FontSizeMicro}"
-                                               Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                               Foreground="{DynamicResource TextTertiary}" TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"/>
                                 </StackPanel>
                             </Grid>
                         </Button>
