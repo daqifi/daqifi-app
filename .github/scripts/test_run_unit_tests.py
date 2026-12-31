@@ -45,6 +45,7 @@ TESTS = {
     "Daqifi.Avalonia.Tests.Views.MobileTests.A": "Views",
     "Daqifi.Avalonia.Tests.ViewModels.ExportTests.A": "ViewModels",
     "Daqifi.Avalonia.Tests.Loggers.PlotTests.A": "Loggers",
+    "Daqifi.Avalonia.Tests.Loggers.RecordTests.A": "Loggers R, S",
     "Daqifi.Avalonia.Tests.SignalLab.LabTests.A": "the rest",
     "Daqifi.Avalonia.Tests.DeviceNameTests.A": "the rest",
     "Daqifi.Avalonia.Tests.AppHostCollectionTests.A": "the rest",

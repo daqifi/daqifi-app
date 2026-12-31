@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = "Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj"
-# The start of the test names of each group, after "Daqifi.Avalonia.Tests.". The names of the Device tests are
+# The start of the test names of each group, after "Daqifi.Avalonia.Tests.". The Device and the Loggers tests are
 # split by their first letter, so that each part takes about as long as the other groups.
 GROUPS = {
     "Device S": ["Device.S"],
@@ -36,6 +36,7 @@ GROUPS = {
     "Device": ["Device."],
     "Views": ["Views."],
     "ViewModels": ["ViewModels."],
+    "Loggers R, S": ["Loggers.R", "Loggers.S"],
     "Loggers": ["Loggers."],
 }
 TRX = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
