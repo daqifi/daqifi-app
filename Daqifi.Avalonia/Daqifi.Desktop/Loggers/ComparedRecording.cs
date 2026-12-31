@@ -136,19 +136,21 @@ internal sealed class ComparedRecording
         return (sources, otherUnits);
     }
 
-    /// <summary>For each board of the open recording that is not in the other one: the only board with its label there.</summary>
+    /// <summary>For each board of the open recording that is not in the other one: the only board with its label there.
+    /// A board that is in both belongs to itself, also when its label has changed.</summary>
     private static Dictionary<string, string> SameLabel(
         IReadOnlyList<ComparedChannel> wanted, IReadOnlyList<SessionChannelInfo> channels,
         Dictionary<string, string> openLabels, Dictionary<string, string> labels)
     {
         var boards = channels.Select(channel => channel.DeviceSerialNo).ToHashSet();
+        var openBoards = wanted.Select(channel => channel.DeviceSerialNo).Concat(openLabels.Keys).ToHashSet();
         var missing = wanted.Select(channel => channel.DeviceSerialNo).Distinct().Where(board => !boards.Contains(board));
         var partners = new Dictionary<string, string>();
         foreach (var board in missing)
         {
             if (openLabels.GetValueOrDefault(board) is not { } label || openLabels.Values.Count(other => other == label) > 1) { continue; }
             var same = boards.Where(other => labels.GetValueOrDefault(other) == label).ToList();
-            if (same.Count == 1) { partners[board] = same[0]; }
+            if (same.Count == 1 && !openBoards.Contains(same[0])) { partners[board] = same[0]; }
         }
 
         return partners;
