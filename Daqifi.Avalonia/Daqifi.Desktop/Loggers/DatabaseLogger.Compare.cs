@@ -252,9 +252,9 @@ public partial class DatabaseLogger
         return (Math.Round(place.Shift / 1000, digits) + 0.0).ToString("0.######", CultureInfo.CurrentCulture);
     }
 
-    /// <summary>The points on the plot, without the breaks at the gaps. The list belongs to the caller.</summary>
+    /// <summary>The points on the plot, with the breaks at the gaps. The list belongs to the caller.</summary>
     private static List<DataPoint> OpenPointsOf(LoggedSeriesLegendItem item) =>
-        item.ActualSeries.ItemsSource is IReadOnlyList<DataPoint> points ? [.. points.Where(point => point.IsDefined())] : [];
+        item.ActualSeries.ItemsSource is IReadOnlyList<DataPoint> points ? [.. points] : [];
 
     private void PlaceComparedAgain()
     {

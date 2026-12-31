@@ -273,20 +273,20 @@ public sealed class CompareSessionsTests : IDisposable
     [Fact]
     public async Task Line_up_puts_the_same_event_on_top_and_says_when_there_is_none()
     {
-        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S1", "AI1", 1));
-        var other = Session(2, "Other", Start, ("S1", "AI0", 5));
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S1", "DIO0", 0));
+        var other = Session(2, "Other", Start, ("S1", "AI0", 5), ("S1", "DIO0", 0));
         _logger.DisplayLoggingSession(open);
         await _logger.CompareCommand.ExecuteAsync(other);
         Show(0, 2000);
         _logger.ComparisonShiftText = "0.7";
 
         await _logger.LineUpCommand.ExecuteAsync(null);
-        Assert.Equal("0", _logger.ComparisonShiftText); // two ramps
+        Assert.Equal("0", _logger.ComparisonShiftText);
         Assert.Empty(_logger.ComparisonNote);
 
-        // The one line that both have is hidden, so nothing says where the event is.
+        // Without the pulse there are two ramps, which fit everywhere.
         _logger.ComparisonShiftText = "0.7";
-        Item("AI0").IsVisible = false;
+        Item("DIO0").IsVisible = false;
         await _logger.LineUpCommand.ExecuteAsync(null);
         Assert.Equal("0.7", _logger.ComparisonShiftText);
         Assert.Contains("No shift found", _logger.ComparisonNote, StringComparison.Ordinal);
