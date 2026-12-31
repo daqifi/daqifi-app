@@ -554,211 +554,17 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         // in the folder (one Path.Exists per session), so that no existing file is replaced.
         var targets = ResolveExportTargets();
 
-        // Each session starts in "Preparing…", and its own first report ends it (#1248): Export All
-        // can reach a long session after a short one. The worker says when a session starts, and
-        // the exporter reports for one session at a time. Both come through a Progress<int> made
-        // here, on the UI thread, so the dialog gets them there in the order they were sent. Even
-        // so, a late report of an earlier session must not show over the next one, so it is
-        // ignored. The rules do not depend on the order, and the lock is there, because a test has
-        // no UI thread: there the reports run on the thread pool, in any order.
-        var progressLock = new object();
-        var shownSession = -1;
-        var reportedSessions = new HashSet<int>();
-        IProgress<int> sessionStarted = new Progress<int>(index =>
-        {
-            lock (progressLock)
-            {
-                shownSession = Math.Max(shownSession, index);
-                IsPreparingExport = !reportedSessions.Contains(shownSession);
-            }
-        });
-        var sessionProgress = Enumerable.Range(0, targets.Count).Select(index => new Progress<int>(progressValue =>
-        {
-            lock (progressLock)
-            {
-                reportedSessions.Add(index);
-                if (index < shownSession) { return; }
-
-                shownSession = index;
-                IsPreparingExport = false;
-                ExportProgress = progressValue;
-            }
-        })).ToList();
+        // Made here, on the UI thread, because its reports come to the thread that made it.
+        var progress = new RunProgress(this, targets.Count);
 
         var cancelled = false;
-        var failed = false;
 
-        // How many of the resolved targets actually produced a file. Compared against targets.Count
-        // below rather than assumed: the export used to report "Export complete" on the strength of
-        // not having thrown, which is not the same question (issue #312).
-        var exported = 0;
-
-        // How many of them were already gone from the database by the time Export was pressed — the
-        // OTHER reason a run comes up short, kept apart from "had no rows" so the message can say
-        // which one happened.
-        var missing = 0;
-
-        // Non-null once we can tell the user *why* the export failed (a locked or unwritable
-        // destination). Everything else falls back to the generic message.
-        string? failureReason = null;
-
-        // The sessions whose file could not be written, in order. One failure no longer ends the run:
-        // see the loop below.
-        var failures = new List<ExportFailure>();
+        // What to tell the user when the export did not write every file; null when it did.
+        string? problem = null;
         try
         {
-            await Task.Run(async () =>
-            {
-                // Resolve the sessions that still exist first. Only their destinations are
-                // pre-flighted below, so a stale id whose row has since been deleted — which the
-                // export would skip anyway — can never block the whole run.
-                var live = new List<(LoggingSession Session, string Filepath)>(targets.Count);
-                foreach (var target in targets)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var loggingSession = await GetLoggingSessionFromId(target.SessionId);
-                    if (loggingSession == null)
-                    {
-                        // Counted, not just logged: this is one of the two reasons a run can come up
-                        // short, and the result message has to name the one that actually happened.
-                        // "The rest had no logged data" is simply untrue of a session that was
-                        // deleted while the dialog was open, and sends the user looking through data
-                        // that was never the problem.
-                        missing++;
-                        AppLogger.Instance.Warning(
-                            $"Skipping export for session {target.SessionId}: it was not found in the database.");
-                        continue;
-                    }
-
-                    if (DescribeUnfinishedSave(loggingSession, target.Filepath) is { } message)
-                    {
-                        // The file would hold a part of the session under an "Export complete".
-                        failures.Add(new ExportFailure(target.Filepath, new InvalidOperationException(message), message));
-                        AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: {message}");
-                        continue;
-                    }
-
-                    live.Add((loggingSession, target.Filepath));
-                }
-
-                // Pre-flight: check every destination before writing anything, so a multi-session
-                // export can't leave half its files on disk before failing, and the user gets an
-                // actionable message naming the file that blocked it (issue #747). Inherently racy,
-                // and it probes only files that already exist, so the write loop's own catch still
-                // handles a destination that goes bad after the check, or a new file that cannot be
-                // written (a full disk, a path too long).
-                foreach (var (_, filepath) in live)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var reason = DescribeUnwritableDestination(filepath, out var probeError);
-                    if (reason == null && IsUnconfirmedReplace(filepath))
-                    {
-                        failureReason = AlreadyExistsMessage(filepath);
-                        AppLogger.Instance.Information($"Export stopped: {failureReason}");
-                        return;
-                    }
-
-                    if (reason == null) { continue; }
-
-                    failureReason = reason;
-                    // DescribeUnwritableDestination only returns a reason when it caught an exception,
-                    // so probeError is non-null on this path.
-                    AppLogger.Instance.Warning(probeError!, $"Export aborted: {reason}");
-                    return;
-                }
-
-                for (var i = 0; i < live.Count; i++)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    var (session, filepath) = live[i];
-                    sessionStarted.Report(i);
-                    var progress = sessionProgress[i];
-
-                    try
-                    {
-                        var wroteFile = ExportAsPage
-                            ? await ExportPageAsync(session, filepath, progress, cancellationToken)
-                            : ExportAsWorkbook
-                            ? await ExportWorkbookAsync(session, filepath, progress, cancellationToken, i, live.Count)
-                            : ExportAllSelected
-                            ? ExportAllSamples(session, filepath, progress, cancellationToken, i, live.Count)
-                            : ExportAverageSelected
-                              && ExportAverageSamples(session, filepath, progress, cancellationToken, i, live.Count);
-
-                        if (wroteFile) { exported++; }
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        // Go on to the next session, and report every failure at the end (#683). The
-                        // loop used to end here, so one session that could not be written (a full
-                        // disk, a name too long for the file system) kept every session after it out
-                        // of the folder, and the message did not say which files were there. Each
-                        // session's file is staged and moved into place only on success, so the
-                        // failed one left nothing, and the next one is as safe to try as the first.
-                        // A cancel is not a failure: it still ends the run, from the catch below.
-                        // A file that appeared at the destination after the checks above, which the
-                        // final move refused to replace. Said plainly, and not an error to report.
-                        var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-                        var pageMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath);
-                        failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : pageMessage));
-                        if (pageMessage != null)
-                        {
-                            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {pageMessage}");
-                        }
-                        else if (appeared)
-                        {
-                            AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
-                        }
-                        else
-                        {
-                            LogSessionFailure(session.ID, filepath, ex);
-                        }
-                    }
-                }
-            }, cancellationToken);
-
-            if (failureReason != null)
-            {
-                failed = true;
-                AppLogger.Instance.AddBreadcrumb("export", "Data export blocked by destination file",
-                    Common.Loggers.BreadcrumbLevel.Warning);
-            }
-            else if (failures.Count > 0)
-            {
-                failed = true;
-                failureReason = DescribeFailures(exported, targets.Count, failures);
-                // Warning whatever the cause: each failure was already logged at its own level as it
-                // happened, so an Error among them has its own Sentry event.
-                AppLogger.Instance.AddBreadcrumb("export",
-                    $"Data export could not write {failures.Count} of {targets.Count} file(s)",
-                    Common.Loggers.BreadcrumbLevel.Warning);
-            }
-            else if (exported == 0 || exported < targets.Count)
-            {
-                // The run finished without throwing and still did not produce every file it set out
-                // to: a session whose rows are gone, or one that was deleted between the dialog
-                // opening and Export being pressed. Not an exception anywhere — which is precisely
-                // why "did not throw" was the wrong question to answer "Export complete" with.
-                //
-                // `exported == 0` is not redundant with the comparison beside it: it is what catches
-                // ZERO targets, where `0 < 0` is false and the success branch would otherwise run
-                // over an export that was never even attempted. Only LoggingSessionListViewModel's
-                // own count check keeps the dialog from opening on an empty selection today, and a
-                // guard in another class is not what should decide whether this one tells the truth.
-                failed = true;
-                failureReason = DescribeShortfall(exported, targets.Count, missing);
-                AppLogger.Instance.Warning($"Export finished short: {failureReason}");
-                AppLogger.Instance.AddBreadcrumb("export", "Data export wrote fewer files than requested",
-                    Common.Loggers.BreadcrumbLevel.Warning);
-            }
-            else
-            {
-                // Reaching here means the loop ran to completion without a cancellation being
-                // observed at a checkpoint — a Cancel click that lands after the work is done no
-                // longer suppresses the result state. Cancellation is signalled only by the
-                // OperationCanceledException path below.
-                AppLogger.Instance.AddBreadcrumb("export", "Data export completed");
-            }
+            var run = await Task.Run(() => RunExportAsync(targets, progress, cancellationToken), cancellationToken);
+            problem = DescribeProblem(run);
         }
         catch (OperationCanceledException)
         {
@@ -769,10 +575,10 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         catch (Exception ex)
         {
             // Only what happens outside a session's own write reaches here — reading the session list
-            // from the database, say — since the loop above catches each write's failure itself. A
+            // from the database, say — since the run catches each write's failure itself. A
             // destination fault is therefore not expected here, and none is given a destination
             // message: the database file being denied is not the export folder being denied.
-            failed = true;
+            problem = "Export failed. Please try again.";
             AppLogger.Instance.Error(ex, "Problem Exporting Data");
             AppLogger.Instance.AddBreadcrumb("export", "Data export failed", Common.Loggers.BreadcrumbLevel.Error);
         }
@@ -788,11 +594,9 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             // flips true in between).
             if (!cancelled)
             {
-                if (!failed) { RememberChoices(); }
-                ExportSucceeded = !failed;
-                ExportResultMessage = failed
-                    ? failureReason ?? "Export failed. Please try again."
-                    : PageResultMessage() ?? "Export complete";
+                if (problem == null) { RememberChoices(); }
+                ExportSucceeded = problem == null;
+                ExportResultMessage = problem ?? PageResultMessage() ?? "Export complete";
                 IsExportComplete = true;
             }
 
@@ -803,6 +607,189 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         {
             await OpenWorkbook();
         }
+    }
+
+    /// <summary>
+    /// Writes every target it can, off the UI thread. One session that cannot be written does not end
+    /// the run; a destination that is blocked before the first write does.
+    /// </summary>
+    private async Task<ExportRun> RunExportAsync(List<ExportTarget> targets, RunProgress progress, CancellationToken cancellationToken)
+    {
+        var run = new ExportRun(targets.Count);
+
+        // Resolve the sessions that still exist first. Only their destinations are
+        // pre-flighted below, so a stale id whose row has since been deleted — which the
+        // export would skip anyway — can never block the whole run.
+        var live = await FindSessionsAsync(targets, run, cancellationToken);
+
+        // Pre-flight: check every destination before writing anything, so a multi-session
+        // export can't leave half its files on disk before failing, and the user gets an
+        // actionable message naming the file that blocked it (issue #747). Inherently racy,
+        // and it probes only files that already exist, so the write loop's own catch still
+        // handles a destination that goes bad after the check, or a new file that cannot be
+        // written (a full disk, a path too long).
+        foreach (var (_, filepath) in live)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            run.Blocked = CheckDestination(filepath);
+            if (run.Blocked != null) { return run; }
+        }
+
+        for (var i = 0; i < live.Count; i++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (session, filepath) = live[i];
+            progress.Start(i);
+
+            try
+            {
+                if (await WriteSessionAsync(session, filepath, progress.Of(i), cancellationToken, i, live.Count)) { run.Exported++; }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // Go on to the next session, and report every failure at the end (#683). The
+                // loop used to end here, so one session that could not be written (a full
+                // disk, a name too long for the file system) kept every session after it out
+                // of the folder, and the message did not say which files were there. Each
+                // session's file is staged and moved into place only on success, so the
+                // failed one left nothing, and the next one is as safe to try as the first.
+                // A cancel is not a failure: it still ends the run, in the command's own catch.
+                run.Failures.Add(FailureOf(session, filepath, ex));
+            }
+        }
+
+        return run;
+    }
+
+    /// <summary>The targets whose session can be written now. The others are counted in <paramref name="run"/>.</summary>
+    private async Task<List<(LoggingSession Session, string Filepath)>> FindSessionsAsync(
+        List<ExportTarget> targets, ExportRun run, CancellationToken cancellationToken)
+    {
+        var live = new List<(LoggingSession Session, string Filepath)>(targets.Count);
+        foreach (var target in targets)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var loggingSession = await GetLoggingSessionFromId(target.SessionId);
+            if (loggingSession == null)
+            {
+                run.Missing++;
+                AppLogger.Instance.Warning(
+                    $"Skipping export for session {target.SessionId}: it was not found in the database.");
+            }
+            else if (DescribeUnfinishedSave(loggingSession, target.Filepath) is { } message)
+            {
+                // The file would hold a part of the session under an "Export complete".
+                run.Failures.Add(new ExportFailure(target.Filepath, new InvalidOperationException(message), message));
+                AppLogger.Instance.Warning($"Skipping export for session {target.SessionId}: {message}");
+            }
+            else
+            {
+                live.Add((loggingSession, target.Filepath));
+            }
+        }
+
+        return live;
+    }
+
+    /// <summary>Why the export must not start to write <paramref name="filepath"/>, also logged, or null when it can.</summary>
+    private string? CheckDestination(string filepath)
+    {
+        if (DescribeUnwritableDestination(filepath, out var probeError) is { } reason)
+        {
+            // DescribeUnwritableDestination only returns a reason when it caught an exception,
+            // so probeError is non-null on this path.
+            AppLogger.Instance.Warning(probeError!, $"Export aborted: {reason}");
+            return reason;
+        }
+
+        if (!IsUnconfirmedReplace(filepath)) { return null; }
+
+        var message = AlreadyExistsMessage(filepath);
+        AppLogger.Instance.Information($"Export stopped: {message}");
+        return message;
+    }
+
+    /// <summary>Writes one session as the type of file the user chose.</summary>
+    /// <returns>Whether the file was written: false when the session has no samples.</returns>
+    private async Task<bool> WriteSessionAsync(LoggingSession session, string filepath, IProgress<int> progress,
+        CancellationToken cancellationToken, int sessionIndex, int totalSessions)
+    {
+        if (ExportAsPage) { return await ExportPageAsync(session, filepath, progress, cancellationToken); }
+        if (ExportAsWorkbook) { return await ExportWorkbookAsync(session, filepath, progress, cancellationToken, sessionIndex, totalSessions); }
+        if (ExportAllSelected) { return ExportAllSamples(session, filepath, progress, cancellationToken, sessionIndex, totalSessions); }
+
+        return ExportAverageSelected
+               && ExportAverageSamples(session, filepath, progress, cancellationToken, sessionIndex, totalSessions);
+    }
+
+    /// <summary>Logs why one session was not written, and says what the user is told about it.</summary>
+    private ExportFailure FailureOf(LoggingSession session, string filepath, Exception ex)
+    {
+        // A file that appeared at the destination after the checks before the first write, which the
+        // final move refused to replace. Said plainly, and not an error to report.
+        var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
+        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath);
+        if (formatMessage != null)
+        {
+            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {formatMessage}");
+        }
+        else if (appeared)
+        {
+            AppLogger.Instance.Warning(ex, $"Export of session {session.ID} did not replace '{filepath}', which appeared during the export.");
+        }
+        else
+        {
+            LogSessionFailure(session.ID, filepath, ex);
+        }
+
+        return new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : formatMessage);
+    }
+
+    /// <summary>
+    /// What to tell the user about a run that ended by itself, or null when it wrote every file it set
+    /// out to. "Did not throw" is not that question: the export once answered it with "Export complete"
+    /// after writing nothing (issue #312).
+    /// </summary>
+    private static string? DescribeProblem(ExportRun run)
+    {
+        if (run.Blocked != null)
+        {
+            AppLogger.Instance.AddBreadcrumb("export", "Data export blocked by destination file",
+                Common.Loggers.BreadcrumbLevel.Warning);
+            return run.Blocked;
+        }
+
+        if (run.Failures.Count > 0)
+        {
+            // Warning whatever the cause: each failure was already logged at its own level as it
+            // happened, so an Error among them has its own Sentry event.
+            AppLogger.Instance.AddBreadcrumb("export",
+                $"Data export could not write {run.Failures.Count} of {run.Requested} file(s)",
+                Common.Loggers.BreadcrumbLevel.Warning);
+            return DescribeFailures(run.Exported, run.Requested, run.Failures);
+        }
+
+        // A session whose rows are gone, or one that was deleted between the dialog opening and
+        // Export being pressed.
+        //
+        // `Exported == 0` is not redundant with the comparison beside it: it is what catches
+        // ZERO targets, where `0 < 0` is false and the export would otherwise count as complete
+        // although it was never even attempted. Only LoggingSessionListViewModel's own count check
+        // keeps the dialog from opening on an empty selection today, and a guard in another class
+        // is not what should decide whether this one tells the truth.
+        if (run.Exported == 0 || run.Exported < run.Requested)
+        {
+            var shortfall = DescribeShortfall(run.Exported, run.Requested, run.Missing);
+            AppLogger.Instance.Warning($"Export finished short: {shortfall}");
+            AppLogger.Instance.AddBreadcrumb("export", "Data export wrote fewer files than requested",
+                Common.Loggers.BreadcrumbLevel.Warning);
+            return shortfall;
+        }
+
+        // A Cancel click that lands after the work is done does not suppress the result: only the
+        // OperationCanceledException that a checkpoint throws is a cancel.
+        AppLogger.Instance.AddBreadcrumb("export", "Data export completed");
+        return null;
     }
 
     /// <summary>
@@ -988,6 +975,87 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// One session mapped to the file it will be written to.
     /// </summary>
     private sealed record ExportTarget(int SessionId, string Filepath);
+
+    /// <summary>What one run of the export did.</summary>
+    /// <param name="requested">How many sessions the user selected.</param>
+    private sealed class ExportRun(int requested)
+    {
+        public int Requested { get; } = requested;
+
+        /// <summary>How many sessions produced a file.</summary>
+        public int Exported { get; set; }
+
+        /// <summary>
+        /// How many sessions were already gone from the database when Export was pressed. Kept apart
+        /// from "had no rows", so that the message can say which one happened: "the rest had no logged
+        /// data" is untrue of a session that was deleted while the dialog was open.
+        /// </summary>
+        public int Missing { get; set; }
+
+        /// <summary>Why nothing was written: a destination that is locked, unwritable or not to be replaced.</summary>
+        public string? Blocked { get; set; }
+
+        /// <summary>The sessions whose file could not be written, in order.</summary>
+        public List<ExportFailure> Failures { get; } = [];
+    }
+
+    /// <summary>
+    /// Shows the progress of the session that is being written. Each session starts in "Preparing…",
+    /// and its own first report ends it (#1248): Export All can reach a long session after a short one.
+    /// </summary>
+    /// <remarks>
+    /// The worker says when a session starts, and the exporter reports for one session at a time. Both
+    /// come through a <see cref="Progress{T}"/>, so make this on the UI thread: the dialog then gets
+    /// them there in the order they were sent. Even so, a late report of an earlier session must not
+    /// show over the next one, so it is ignored. The rules do not depend on the order, and the lock is
+    /// there, because a test has no UI thread: there the reports run on the thread pool, in any order.
+    /// </remarks>
+    private sealed class RunProgress
+    {
+        private readonly ExportDialogViewModel _dialog;
+        private readonly Lock _gate = new();
+        private readonly HashSet<int> _reported = [];
+        private readonly IProgress<int> _started;
+        private readonly List<Progress<int>> _sessions;
+        private int _shown = -1;
+
+        public RunProgress(ExportDialogViewModel dialog, int sessions)
+        {
+            _dialog = dialog;
+            _started = new Progress<int>(OnStarted);
+            _sessions = Enumerable.Range(0, sessions)
+                .Select(index => new Progress<int>(percent => OnReport(index, percent)))
+                .ToList();
+        }
+
+        /// <summary>Says that the session at <paramref name="index"/> is next.</summary>
+        public void Start(int index) => _started.Report(index);
+
+        /// <summary>Where the session at <paramref name="index"/> reports its percentage.</summary>
+        public IProgress<int> Of(int index) => _sessions[index];
+
+        private void OnStarted(int index)
+        {
+            lock (_gate)
+            {
+                _shown = Math.Max(_shown, index);
+                _dialog.IsPreparingExport = !_reported.Contains(_shown);
+            }
+        }
+
+        private void OnReport(int index, int percent)
+        {
+            lock (_gate)
+            {
+                _reported.Add(index);
+                if (index < _shown) { return; }
+
+                _shown = index;
+                _dialog.IsPreparingExport = false;
+                _dialog.ExportProgress = percent;
+            }
+        }
+    }
 
     /// <summary>
     /// Resolves the destination file for every selected session up front, so the export can be
