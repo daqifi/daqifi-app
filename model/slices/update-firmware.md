@@ -23,10 +23,10 @@ The rules here say what the person decides and reads.
 - INV-UPD-4 — An update, a recording and work on the SD card do not run together on one board. The one that comes second is refused with the reason. Other boards go on.
 - INV-UPD-5 — Each end of an update says what is on the board now, and names one next step. A failure of the WiFi module does not hide that the main firmware is installed.
 - INV-UPD-6 — After a success, the app names the version that the board reported after its restart. If the board did not report one, the app says that the version is unknown.
-- INV-UPD-7 — After an update, the app says which settings were erased: WiFi, calibration, name. If it cannot know, it says that they can be erased.
+- INV-UPD-7 — After an update, the app says which settings were erased: WiFi, calibration, name. If it cannot know, it says that they can be erased. A calibration that it restored is named as restored.
 - INV-UPD-8 — A quit asks while an update runs. After a yes, the app ends the update in order before it closes, up to a limit of time.
 
-Bringing the erased settings back is a rule of its own, and it is not in this document.
+The calibration is saved before the update and restored after it: [save-calibration](save-calibration.md). The app does not bring back the other settings.
 
 ## Each way that it can happen
 
@@ -50,7 +50,7 @@ Check a change against each entry.
 | The new firmware is installed | The board does not come back | Say that the firmware is installed, and to unplug and plug in the board. |
 | The main firmware is installed | The WiFi step fails | Say both. |
 | The computer has no tool for the WiFi module | The module is out of date | Update the main firmware. Say that the WiFi module needs a Windows computer. |
-| The update erased the WiFi settings and the calibration | It ends | Name both, and offer to open the WiFi settings. |
+| The update erased the WiFi settings and the calibration | It ends | Name both, say if the calibration is restored, and offer to open the WiFi settings. |
 
 ## The computer and the phone
 
