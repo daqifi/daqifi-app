@@ -309,6 +309,14 @@
                     <Button Content="Export" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportSessionCommand}"
                             CommandParameter="{Binding}" MinHeight="36" />
+                    <Button Theme="{StaticResource PillButton}"
+                            AutomationProperties.Name="Open in spreadsheet"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenInSpreadsheetCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44"
+                            IsVisible="{Binding $parent[ItemsControl].DataContext.CanShare}"
+                            ToolTip.Tip="Open in a spreadsheet">
+                      <i:Icon Value="mdi-table-large" FontSize="16" />
+                    </Button>
                     <!-- Share (#1019): the CSV to the system share sheet. An icon, like Delete, so the
                          row keeps its width on a narrow phone. Hidden where the head registers no
                          share sheet (desktop). -->

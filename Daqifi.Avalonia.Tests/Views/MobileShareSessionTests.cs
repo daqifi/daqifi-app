@@ -5,6 +5,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -68,6 +69,37 @@ public sealed class MobileShareSessionTests : IDisposable
 
         Assert.False(appLogs.IsBusy);
         Assert.Equal(string.Empty, appLogs.StatusMessage);
+    }
+
+    [Fact]
+    public async Task OpenInSpreadsheet_WritesAWorkbookAndOpensIt()
+    {
+        var session = Seed(1, "Bench run: 16ch", timestamps: 25);
+        var appLogs = await OpenAsync();
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
+
+        Assert.Empty(_sharer.Shares);
+        var opened = Assert.Single(_sharer.Opened);
+        Assert.Equal("Bench run_ 16ch.xlsx", Path.GetFileName(opened.Path));
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", opened.MimeType);
+        Assert.Equal(1 + 25, Exporter.WorkbookExporterTests.Read(opened.Path)["Data"].Count);
+        Assert.Equal(string.Empty, appLogs.StatusMessage);
+    }
+
+    /// <summary>The phone has no choice of an average, so it takes the one that fits, and says so.</summary>
+    [Fact]
+    public async Task OpenInSpreadsheet_OfALongRecording_AveragesItAndSaysSo()
+    {
+        var session = Seed(1, "Long", timestamps: 100);
+        var appLogs = await OpenAsync();
+        appLogs.NewWorkbookExporter = () => new WorkbookExporter(_contexts) { MaxCells = 90 };
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
+
+        var rows = Exporter.WorkbookExporterTests.Read(Assert.Single(_sharer.Opened).Path)["Data"];
+        Assert.InRange(rows.Count, 2, 1 + 30);
+        Assert.Contains("the average of", appLogs.StatusMessage);
     }
 
     /// <summary>
@@ -238,6 +270,7 @@ public sealed class MobileShareSessionTests : IDisposable
         {
             Sharer = withSharer ? _sharer : null,
             NewExporter = NewExporter,
+            NewWorkbookExporter = () => new WorkbookExporter(_contexts),
         };
         // The constructor starts the first load; a share while it holds IsBusy is dropped.
         await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
@@ -284,6 +317,14 @@ public sealed class MobileShareSessionTests : IDisposable
         {
             if (Failure is not null) { throw Failure; }
             Shares.Add((path, mimeType, anchor));
+            return Task.CompletedTask;
+        }
+
+        public List<(string Path, string MimeType)> Opened { get; } = [];
+
+        public Task OpenAsync(string path, string mimeType, Rect? anchor)
+        {
+            Opened.Add((path, mimeType));
             return Task.CompletedTask;
         }
     }

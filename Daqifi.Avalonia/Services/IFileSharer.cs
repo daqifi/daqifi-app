@@ -34,6 +34,12 @@ public interface IFileSharer
     /// or null. An iPad shows the sheet as a popover, which must point at something; with no
     /// anchor it shows in the centre of the screen.</param>
     Task ShareAsync(string path, string mimeType, Rect? anchor);
+
+    /// <summary>
+    /// Opens <paramref name="path"/> in an app for its type, where the platform can do that without the share sheet.
+    /// iOS cannot: there the share sheet is the way to open a file in another app.
+    /// </summary>
+    Task OpenAsync(string path, string mimeType, Rect? anchor) => ShareAsync(path, mimeType, anchor);
 }
 
 /// <summary>

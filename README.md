@@ -60,8 +60,8 @@ On a computer:
    nothing. To use other inputs, click **CHOOSE CHANNELS** instead, turn them on, then go back
    to **Live Graph** and click **START**.
 5. To record, turn on the **REC** switch at the top right. Turn it off to end the recording.
-6. Open **Logged Data**. Your recording is in the list. Click its **Export session** icon to
-   save it as a CSV file.
+6. Open **Logged Data**. Your recording is in the list. Click its **Open in spreadsheet** icon
+   to see the samples in Excel, or its **Export session** icon to save it as a file.
 
 On a phone or tablet:
 

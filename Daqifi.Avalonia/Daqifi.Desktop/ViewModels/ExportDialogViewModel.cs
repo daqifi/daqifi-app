@@ -202,12 +202,17 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// </summary>
     internal TimeZoneInfo LocalZone { get; init; } = TimeZoneInfo.Local;
 
-    public ExportDialogViewModel(int sessionId)
+    /// <param name="sessionId">The one session to export.</param>
+    /// <param name="openInSpreadsheet">
+    /// True to export a workbook with all samples when the dialog opens, and then to open it (<see cref="OpenWhenDone"/>).
+    /// </param>
+    public ExportDialogViewModel(int sessionId, bool openInSpreadsheet = false)
     {
         _loggingContext = App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>();
         _sessionsIds = [sessionId];
         BrowseCommand = BrowseExportPathCommand;
         ApplyRememberedChoices(ExportChoicesStore.Default, DocumentsFolder());
+        if (openInSpreadsheet) { PrepareToOpen(); }
     }
 
     public ExportDialogViewModel(IEnumerable<LoggingSession> sessions)
@@ -466,6 +471,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     internal FilePickerSaveOptions ExportFilePickerOptions(string destination)
     {
         if (ExportAsPage) { return PagePickerOptions(destination); }
+        if (ExportAsWorkbook) { return WorkbookPickerOptions(destination); }
 
         var sessionId = _sessionsIds[0];
         return new FilePickerSaveOptions
@@ -672,6 +678,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                     {
                         var wroteFile = ExportAsPage
                             ? await ExportPageAsync(session, filepath, progress, cancellationToken)
+                            : ExportAsWorkbook
+                            ? await ExportWorkbookAsync(session, filepath, progress, cancellationToken)
                             : ExportAllSelected
                             ? ExportAllSamples(session, filepath, progress, cancellationToken, i, live.Count)
                             : ExportAverageSelected
@@ -691,11 +699,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // A file that appeared at the destination after the checks above, which the
                         // final move refused to replace. Said plainly, and not an error to report.
                         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-                        var pageMessage = DescribePageFailure(ex);
+                        var pageMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex);
                         failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : pageMessage));
                         if (pageMessage != null)
                         {
-                            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported as a web page: {pageMessage}");
+                            AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {pageMessage}");
                         }
                         else if (appeared)
                         {
@@ -790,6 +798,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
 
             IsExporting = false;
         }
+
+        if (OpenWhenDone && IsExportComplete && ExportSucceeded && ExportAsWorkbook)
+        {
+            await OpenWorkbook();
+        }
     }
 
     /// <summary>
@@ -802,6 +815,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         IsExportComplete = false;
         ExportProgress = 0;
         ExportResultMessage = null;
+        OfferWorkbookAverage();
         if (ExportAsPage && _pageContents == null) { PageContentsTask = ReadPageContentsAsync(); }
     }
 
@@ -1070,9 +1084,11 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
                 // SessionSaveState reads it.
                 SampleCount = s.SampleCount,
-                // Only the web page shows these two.
+                // The web page and the workbook show these.
                 Name = s.Name,
                 Status = s.Status,
+                GapCount = s.GapCount,
+                MissingSeconds = s.MissingSeconds,
             }).FirstOrDefaultAsync();
         return loggingSession;
     }
@@ -1103,6 +1119,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         ExportAverageSelected = false;
         ExportRelativeTime = false;
         ExportAsPage = false;
+        ExportAsWorkbook = false;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion

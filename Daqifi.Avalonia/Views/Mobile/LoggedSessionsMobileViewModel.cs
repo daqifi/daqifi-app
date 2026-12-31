@@ -16,6 +16,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
@@ -73,6 +74,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Makes the exporter for one export or share. Settable for the tests, which give it
     /// their own database instead of the app's.</summary>
     internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
+
+    /// <summary>As <see cref="NewExporter"/>, for a workbook.</summary>
+    internal Func<WorkbookExporter> NewWorkbookExporter { get; set; } =
+        static () => new WorkbookExporter(Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>());
 
     /// <summary>Keeps the computer or the phone awake during an export or a share. Settable for the tests.</summary>
     internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
@@ -721,6 +726,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [RelayCommand]
     private Task ShareSession(LoggingSession? session) => ShareSessionAsync(session);
 
+    /// <summary>Opens the session as a workbook in Excel, Google Sheets or another app of the phone.</summary>
+    [RelayCommand]
+    private Task OpenInSpreadsheet(LoggingSession? session) => ShareSessionAsync(session, asWorkbook: true);
+
     /// <summary>Shares the session the viewer shows, from the viewer's header.</summary>
     [RelayCommand]
     private Task ShareViewedSession() =>
@@ -728,10 +737,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     /// <summary>
     /// Writes the session's CSV into the share folder, with the same exporter and options as Export,
-    /// and opens the system share sheet with it. Failures are logged and shown on the status line,
+    /// and opens the system share sheet with it. With <paramref name="asWorkbook"/> it is an Excel workbook, and the
+    /// phone opens it in an app for spreadsheets. Failures are logged and shown on the status line,
     /// never thrown.
     /// </summary>
-    private async Task ShareSessionAsync(LoggingSession? session)
+    private async Task ShareSessionAsync(LoggingSession? session, bool asWorkbook = false)
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
 
@@ -745,20 +755,30 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var anchor = ShareAnchorResolver?.Invoke();
         IsSharing = true;
         IsBusy = true;
-        BusyMessage = PreparingToShare;
+        var preparing = asWorkbook ? "Preparing the spreadsheet…" : PreparingToShare;
+        BusyMessage = preparing;
         var cancellationToken = AllowCancel();
         try
         {
             StatusMessage = string.Empty;
             ViewerNotice = string.Empty;
             string? path;
+            var average = 1;
             try
             {
                 using var awake = KeepAwake.Hold(); // Not during the share sheet.
-                var exporter = NewExporter();
-                var progress = BusyProgress(PreparingToShare, cancellationToken);
+                var progress = BusyProgress(preparing, cancellationToken);
                 var directory = sharer.ShareDirectory;
-                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken));
+                if (asWorkbook)
+                {
+                    var exporter = NewWorkbookExporter();
+                    (path, average) = await Task.Run(() => WriteWorkbookToShareAsync(exporter, directory, session, progress, _appLogger, cancellationToken));
+                }
+                else
+                {
+                    var exporter = NewExporter();
+                    path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken));
+                }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
@@ -783,18 +803,33 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             CanCancelBusy = false;
             if (path is null)
             {
-                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
+                ReportShareFailure(asWorkbook
+                    ? "Couldn't make the spreadsheet. Try again, or use Export."
+                    : "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
                 return;
             }
 
             try
             {
-                await sharer.ShareAsync(path, "text/csv", anchor);
+                if (asWorkbook)
+                {
+                    await sharer.OpenAsync(path, WorkbookMimeType, anchor);
+                    if (average > 1)
+                    {
+                        StatusMessage = $"This recording is too long for a spreadsheet, so each row is the average of {average} samples. Export has all of them.";
+                    }
+                }
+                else
+                {
+                    await sharer.ShareAsync(path, "text/csv", anchor);
+                }
             }
             catch (Exception ex)
             {
                 _appLogger.Error(ex, "Mobile: could not open the share sheet");
-                ReportShareFailure("Couldn't open the share sheet. Try again, or use Export.");
+                ReportShareFailure(asWorkbook
+                    ? "Couldn't open the spreadsheet. Try again, or use Export."
+                    : "Couldn't open the share sheet. Try again, or use Export.");
             }
         }
         finally
@@ -829,15 +864,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
         LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
     {
-        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
-        {
-            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
-        }
-
-        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory,
-            ExportFileNamer.SafeName(session.Name, session.ID) + "." + ExportFileNamer.CsvExtension);
+        var path = NewSharePath(shareRoot, session, ExportFileNamer.CsvExtension, logger);
+        var directory = Path.GetDirectoryName(path)!;
         var written = false;
         try
         {
@@ -850,6 +878,51 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (!written) { DeleteShareFolder(directory); }
         }
     }
+
+    /// <summary>
+    /// As <see cref="WriteShareFile"/>, for a workbook. The phone has no choice of an average, so a recording that is
+    /// too long for a workbook gets the smallest average that fits, and the caller says so.
+    /// </summary>
+    private static async Task<(string? Path, int Average)> WriteWorkbookToShareAsync(WorkbookExporter exporter, string shareRoot,
+        LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
+    {
+        var path = NewSharePath(shareRoot, session, ExportFileNamer.WorkbookExtension, logger);
+        var written = false;
+        var average = 1;
+        try
+        {
+            try
+            {
+                written = await exporter.ExportAsync(session, path, averageWindow: null, replaceExisting: true, progress, cancellationToken);
+            }
+            catch (WorkbookTooLongException tooLong)
+            {
+                average = tooLong.AverageWindow;
+                written = await exporter.ExportAsync(session, path, average, replaceExisting: true, progress, cancellationToken);
+            }
+
+            return (written ? path : null, average);
+        }
+        finally
+        {
+            if (!written) { DeleteShareFolder(Path.GetDirectoryName(path)!); }
+        }
+    }
+
+    /// <summary>A path in a new folder of its own, after the shares that have expired are deleted.</summary>
+    private static string NewSharePath(string shareRoot, LoggingSession session, string extension, IAppLogger logger)
+    {
+        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
+        {
+            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
+        }
+
+        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        return Path.Combine(directory, ExportFileNamer.SafeName(session.Name, session.ID) + "." + extension);
+    }
+
+    private const string WorkbookMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private static void DeleteShareFolder(string directory)
     {
