@@ -46,6 +46,9 @@ Check a change against each entry.
 | IMPORT ALL has three logs | The person cancels at the second | Keep the first. Leave nothing of the second. |
 | The channel AI5 had the name "Pump" at the start of the log, and has the name "Fan" now | The person imports it | The session has "Pump". |
 | Another computer started the log, so its names are not known | The person imports it | Use the plain channel names. Say that names and scales are not known. |
+| The board split one recording into three logs | The person imports them | Make three sessions, and name the part of each later one. Say that some seconds between two parts can be missing. |
+| The app has an incomplete import of the log | A new import is complete | Remove the incomplete one, and say so. |
+| The app has all of some logs on the card, and a part of another | The person starts IMPORT ALL again | Leave them out. Say how many are complete, and name the one that is only a part, with "keep the original file". |
 | The log has no date in its name | The person imports it | Say that the start time is the time of the import. |
 | The disk of the computer gets full at log 3 of 40 | IMPORT ALL runs | Stop. Say why, and that 38 logs are not in the app. |
 | An import runs | The person quits the app | Ask. After a yes, the part that stays has its mark at the next start. |
@@ -61,6 +64,6 @@ Check a change against each entry.
 
 ## Open Questions
 
-- [ ] What is the title for a log with no readings, and for an IMPORT ALL that imported nothing? Recommended: "Nothing to import" and "Nothing imported". Today a test pins "Import Complete".
-- [ ] Must a session with left-out rows keep a mark (INV-IMP-4)? Recommended: yes. Today the person reads it one time.
+- [x] What is the title for a log with no readings, and for an IMPORT ALL that imported nothing? Built in [#1726](https://github.com/daqifi/daqifi-app/pull/1726) and before: "Nothing to Import" and "No Files Imported". "Import Complete" means that the app has all of each file.
+- [ ] Must a session with left-out rows keep a mark (INV-IMP-4)? Recommended: yes. Today the person reads it one time, and the log on the card does not get the mark "IMPORTED".
 - [ ] Must a quit ask while an import runs (INV-IMP-7)? Recommended: yes, as for a recording.
