@@ -304,9 +304,12 @@ public sealed class SdCardImportScalingTests : IDisposable
 
         Assert.False(result.SessionPersisted);
         Assert.StartsWith("The scale expression of the recording gave no valid result for any reading", result.OutcomeGuidance);
+        var export = SdCardImportReport.DescribeCsvExport(FileName, "out.csv", written: false, result);
+        Assert.Equal("No CSV Written", export.Title);
         Assert.Equal(
-            $"The scale expression of the recording gave no valid result for any reading in {FileName}, so no CSV was written.",
-            SdCardImportReport.DescribeCsvExport(FileName, "out.csv", written: false, result).Message);
+            $"The scale expression of the recording gave no valid result for any reading in {FileName}, so no CSV was written." +
+            "\n\nKeep the original file.",
+            export.Message);
     }
 
     /// <summary>

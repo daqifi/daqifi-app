@@ -125,13 +125,14 @@ internal static class SdCardImportReport
             $"{fileName} has no usable readings. No CSV was written.{IncompleteData(result)}",
             IsFailure: false),
         { ReadingsNotScaled: > 0 } =>
-            NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}"),
-        { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)"),
-        _ => NoCsv($"{fileName} holds no samples"),
+            NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}", result),
+        { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)", result),
+        _ => NoCsv($"{fileName} holds no samples", result),
     };
 
-    private static SdCardOutcome NoCsv(string why) =>
-        new("Export Complete", $"{why}, so no CSV was written.", IsFailure: false);
+    /// <summary>Not "Export Complete": a user who reads only the title would look for a CSV, or erase the only copy.</summary>
+    private static SdCardOutcome NoCsv(string why, SdCardImportResult? result) =>
+        new("No CSV Written", $"{why}, so no CSV was written.{(result is null ? "" : IncompleteData(result))}", IsFailure: false);
 
     /// <summary>
     /// How much data there is, so that the user can tell a full log from one with a few samples (#521),

@@ -48,6 +48,7 @@ internal static partial class AvaloniaCapture
                                  "Import Stopped", "Import Cancelled", "Import Complete", "Partial Import",
                                  "Incomplete Recordings", "Import Failed", "Nothing to Import", "Import Not Finished",
                                  "No Files Imported",
+                                 "No CSV Written",
                              })
                     {
                         logs.ImportOutcomeTitle = title;

@@ -62,12 +62,12 @@ public sealed class SdCardImportReportTests : IDisposable
         { "channels not known", "Export Complete", "Exported a.bin to a.csv — 1,234 samples." },
         { "guidance", "Export Complete", "Exported a.bin to a.csv — 1,234 samples from 3 channels.\n\nadvice" },
         { "everything", "Partial Export", $"Exported a.bin to a.csv — 1,234 samples from 3 channels.\n\nadvice{Partial}{NoTime}" },
-        { "not run", "Export Complete", "a.bin holds no samples, so no CSV was written." },
-        { "empty", "Export Complete", "a.bin holds no samples, so no CSV was written." },
+        { "not run", "No CSV Written", "a.bin holds no samples, so no CSV was written." },
+        { "empty", "No CSV Written", "a.bin holds no samples, so no CSV was written." },
         { "all incomplete", "Incomplete Recording", $"a.bin has no usable readings. No CSV was written.{Partial}" },
-        { "all not a number", "Export Complete", "Every reading in a.bin was NaN (it had no numeric value), so no CSV was written." },
-        { "all not scaled", "Export Complete",
-            "The scale expression of the recording gave no valid result for any reading in a.bin, so no CSV was written." },
+        { "all not a number", "No CSV Written", "Every reading in a.bin was NaN (it had no numeric value), so no CSV was written." },
+        { "all not scaled", "No CSV Written",
+            "The scale expression of the recording gave no valid result for any reading in a.bin, so no CSV was written.\n\nKeep the original file." },
     };
 
     [Theory]
