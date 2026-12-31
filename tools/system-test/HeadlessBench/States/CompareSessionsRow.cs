@@ -128,6 +128,7 @@ internal static partial class HeadlessBench
         PumpUntil(() => opening.IsCompleted, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(500));
         var inViewer = ReadNames();
+        var focusInViewer = NameOfFocus();
         Tap("ViewerCompareButton");
         var choices = host.GetVisualDescendants().OfType<Button>()
             .Where(b => b.IsEffectivelyVisible && ReferenceEquals(b.Command, viewer.CompareWithCommand)).ToList();
@@ -135,6 +136,7 @@ internal static partial class HeadlessBench
             $"it offers {choices.Count} session", Capture(host, "compare-5-phone-pick"));
         if (choices.Count == 0) { host.Close(); return; }
 
+        var focusInPicker = NameOfFocus();
         // Only the page on top, not the one behind it.
         var inPicker = ReadNames();
         Step(1, "COMPARE", "phone-screen-reader",
@@ -142,6 +144,8 @@ internal static partial class HeadlessBench
             $"it reads {inViewer.Count} names in the viewer and {inPicker.Count} in the choice", null);
 
         TapOn(choices[0]);
+        Step(1, "COMPARE", "phone-focus", (focusInViewer, focusInPicker, NameOfFocus()) == ("Close", "Cancel", "Compare with another session"),
+            $"it goes to {focusInViewer}, then to {focusInPicker}, and back to {NameOfFocus()}", null);
         var item = viewer.ViewerChannels.First(i => i.ChannelName == "AI0");
         var shown = PumpUntil(() => item.Change is not null, TimeSpan.FromSeconds(10));
         PumpFor(TimeSpan.FromMilliseconds(500));
@@ -183,6 +187,9 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         Step(1, "COMPARE", "phone-ended", viewer.SessionPlotModel!.Series.Count == 3 && item.Change is null, "the close button takes it away", null);
         host.Close();
+
+        string? NameOfFocus() => host.FocusManager?.GetFocusedElement() is Control focused
+            ? ControlAutomationPeer.CreatePeerForElement(focused).GetName() : null;
 
         List<string> ReadNames()
         {

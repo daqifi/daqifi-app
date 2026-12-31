@@ -461,7 +461,7 @@
                     MinWidth="44" ToolTip.Tip="Share session">
               <i:Icon Value="mdi-share-variant" FontSize="16" />
             </Button>
-            <Button Classes="viewerClose" Content="Close" Theme="{StaticResource PillButton}"
+            <Button Classes="viewerClose" views:CoverGrid.TakesFocus="True" Content="Close" Theme="{StaticResource PillButton}"
                     Command="{Binding CloseViewerCommand}" />
           </StackPanel>
         </Grid>
@@ -639,7 +639,7 @@
           <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
             <TextBlock Text="Compare with" FontWeight="Bold" VerticalAlignment="Center"
                        FontSize="{DynamicResource FontSizeTitle}" Foreground="{DynamicResource TextPrimary}" />
-            <Button Grid.Column="1" Content="Cancel" Theme="{StaticResource PillButton}" MinHeight="44"
+            <Button Grid.Column="1" views:CoverGrid.TakesFocus="True" Content="Cancel" Theme="{StaticResource PillButton}" MinHeight="44"
                     Command="{Binding CancelPickComparisonCommand}" />
           </Grid>
           <ScrollViewer>
