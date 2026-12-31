@@ -731,9 +731,13 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         return vm;
     }
 
-    /// <summary>The body of the one "Import Complete" dialog the batch ended with.</summary>
-    private string ImportAllSummary() =>
-        Assert.Single(_dialogs.Shown, d => d.Caption == "Import Complete").Text;
+    /// <summary>The body of the one dialog that a batch ended with. Each batch here skips a file.</summary>
+    private string ImportAllSummary()
+    {
+        var dialog = Assert.Single(_dialogs.Shown, d => d.Caption is "Import Complete" or "Partial Import" or "No Files Imported");
+        Assert.Equal(dialog.Text.StartsWith("Imported 0 of", StringComparison.Ordinal) ? "No Files Imported" : "Partial Import", dialog.Caption);
+        return dialog.Text;
+    }
 
     /// <summary>
     /// The body of the one dialog of a batch that stopped (#1346): "Import Stopped" as a warning, and

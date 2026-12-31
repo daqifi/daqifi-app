@@ -120,18 +120,19 @@ internal static class SdCardImportReport
             $"Could not export {fileName}. Its samples were read, but this {(onPhone ? "phone" : "computer")} could not finish processing them, so no CSV was written. " +
             $"Make sure that the {(onPhone ? "phone has free storage" : "computer has free disk")} space, then try again.",
             IsFailure: true),
-        { HasIncompleteData: true } => new SdCardOutcome(
+        { TruncatedFinalRow: true } or { RowsSkipped: > 0 } => new SdCardOutcome(
             "Incomplete Recording",
             $"{fileName} has no usable readings. No CSV was written.{IncompleteData(result)}",
             IsFailure: false),
         { ReadingsNotScaled: > 0 } =>
-            NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}"),
-        { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)"),
-        _ => NoCsv($"{fileName} holds no samples"),
+            NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}", result),
+        { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)", result),
+        _ => NoCsv($"{fileName} holds no samples", result),
     };
 
-    private static SdCardOutcome NoCsv(string why) =>
-        new("Export Complete", $"{why}, so no CSV was written.", IsFailure: false);
+    /// <summary>Not "Export Complete": a user who reads only the title would look for a CSV, or erase the only copy.</summary>
+    private static SdCardOutcome NoCsv(string why, SdCardImportResult? result) =>
+        new("No CSV Written", $"{why}, so no CSV was written.{(result is null ? "" : IncompleteData(result))}", IsFailure: false);
 
     /// <summary>
     /// How much data there is, so that the user can tell a full log from one with a few samples (#521),
@@ -196,10 +197,25 @@ internal static class SdCardImportReport
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
         var title = outcome.Cancelled ? "Import Cancelled"
             : stopped ? "Import Stopped"
-            : outcome.PartialFiles.Count == 0 ? "Import Complete"
-            : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
+            : TitleOfAllFilesTried(outcome);
         return new SdCardOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
             IsWarning: stopped, IsCancelled: outcome.Cancelled);
+    }
+
+    /// <summary>
+    /// "Import Complete" only when the app has all of each file. With one file skipped, or with a file that was
+    /// imported only in part, now or earlier, the card still has the only copy of something.
+    /// </summary>
+    private static string TitleOfAllFilesTried(ImportAllOutcome outcome)
+    {
+        if (outcome.ImportedCount == 0 && outcome.KeptParts.Count == 0)
+        {
+            if (outcome.PartialFiles.Count > 0) { return "Incomplete Recordings"; }
+            if (outcome.SkippedFiles.Count > 0) { return "No Files Imported"; }
+        }
+
+        var hasAll = outcome is { PartialFiles.Count: 0, SkippedFiles.Count: 0, KeptParts.Count: 0, AlreadyPartlyImported.Count: 0 };
+        return hasAll ? "Import Complete" : "Partial Import";
     }
 
     /// <summary>
@@ -225,7 +241,7 @@ internal static class SdCardImportReport
         if (outcome.PartialFiles.Count > 0)
         {
             paragraphs.Add("Some readings were left out. Keep these original files." + Listed(
-                outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Truncated, file.Skipped)}"),
+                outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Result)}"),
                 outcome.PartialFiles.Count,
                 ". See the app log for all affected files."));
         }
@@ -290,11 +306,18 @@ internal static class SdCardImportReport
         }
     }
 
-    private static string LeftOut(bool truncated, int skipped) => string.Join(", ", new[]
+    private static string LeftOut(SdCardImportResult result)
     {
-        truncated ? "incomplete final record" : null,
-        skipped > 0 ? $"{skipped:N0} unreadable {(skipped == 1 ? "row" : "rows")}" : null,
-    }.OfType<string>());
+        return string.Join(", ", new[]
+        {
+            result.TruncatedFinalRow ? "incomplete final record" : null,
+            result.RowsSkipped > 0 ? $"{result.RowsSkipped:N0} unreadable {(result.RowsSkipped == 1 ? "row" : "rows")}" : null,
+            result.ReadingsNotScaled > 0 ? $"{Readings(result.ReadingsNotScaled)} that could not be scaled" : null,
+            result.ReadingsInOtherUnit > 0 ? $"{Readings(result.ReadingsInOtherUnit)} in another unit" : null,
+        }.OfType<string>());
+
+        static string Readings(long count) => $"{count:N0} {(count == 1 ? "reading" : "readings")}";
+    }
 
     /// <summary>The first few of <paramref name="lines"/>, one on each line, and how many more there are.</summary>
     private static string Listed(IEnumerable<string> lines, int count, string afterMore = "") =>

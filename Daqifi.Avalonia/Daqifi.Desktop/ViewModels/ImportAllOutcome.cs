@@ -11,7 +11,7 @@ internal sealed class ImportAllOutcome
     private readonly List<string> _skippedFiles = [];
     private readonly List<string> _skipGuidance = [];
     private readonly List<(string Notice, List<string> Files)> _notices = [];
-    private readonly List<(string Name, bool Truncated, int Skipped)> _partialFiles = [];
+    private readonly List<(string Name, SdCardImportResult Result)> _partialFiles = [];
 
     /// <summary>How many files the batch started with, without <see cref="AlreadyImportedCount"/> and <see cref="AlreadyPartlyImported"/>.</summary>
     public int TotalCount { get; init; }
@@ -32,7 +32,7 @@ internal sealed class ImportAllOutcome
     public int TimestampWarningCount { get; set; }
 
     /// <summary>The files with readings left out. One with no usable reading is also a skipped file.</summary>
-    public IReadOnlyList<(string Name, bool Truncated, int Skipped)> PartialFiles => _partialFiles;
+    public IReadOnlyList<(string Name, SdCardImportResult Result)> PartialFiles => _partialFiles;
 
     /// <summary>
     /// Files that failed for a reason that may be specific to them, in list order. The batch
@@ -72,7 +72,7 @@ internal sealed class ImportAllOutcome
     {
         if (result.HasIncompleteData)
         {
-            _partialFiles.Add((fileName, result.TruncatedFinalRow, result.RowsSkipped));
+            _partialFiles.Add((fileName, result));
         }
     }
 

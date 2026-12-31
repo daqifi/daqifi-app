@@ -36,10 +36,12 @@ public sealed class SdCardImportReportTests : IDisposable
         { "everything", "Partial Import", $"Partially imported a.bin — 1,234 samples from 3 channels.\n\nadvice{Partial}{NoTime}" },
         { "1 row skipped", "Partial Import",
             "Partially imported a.bin — 1,234 samples from 3 channels.\n\n1 row could not be read and was left out. Keep the original file." },
+        { "some not scaled", "Partial Import",
+            "Partially imported a.bin — 1,234 samples from 3 channels.\n\nadvice\n\nKeep the original file." },
         { "empty", "Nothing to Import", "a.bin: advice" },
         { "all incomplete", "Incomplete Recording", $"a.bin: advice{Partial}" },
         { "all not a number", "Nothing to Import", "a.bin: advice" },
-        { "all not scaled", "Nothing to Import", "a.bin: advice" },
+        { "all not scaled", "Incomplete Recording", "a.bin: advice\n\nKeep the original file." },
         { "not finished", "Import Not Finished", "a.bin: advice" },
     };
 
@@ -60,12 +62,12 @@ public sealed class SdCardImportReportTests : IDisposable
         { "channels not known", "Export Complete", "Exported a.bin to a.csv — 1,234 samples." },
         { "guidance", "Export Complete", "Exported a.bin to a.csv — 1,234 samples from 3 channels.\n\nadvice" },
         { "everything", "Partial Export", $"Exported a.bin to a.csv — 1,234 samples from 3 channels.\n\nadvice{Partial}{NoTime}" },
-        { "not run", "Export Complete", "a.bin holds no samples, so no CSV was written." },
-        { "empty", "Export Complete", "a.bin holds no samples, so no CSV was written." },
+        { "not run", "No CSV Written", "a.bin holds no samples, so no CSV was written." },
+        { "empty", "No CSV Written", "a.bin holds no samples, so no CSV was written." },
         { "all incomplete", "Incomplete Recording", $"a.bin has no usable readings. No CSV was written.{Partial}" },
-        { "all not a number", "Export Complete", "Every reading in a.bin was NaN (it had no numeric value), so no CSV was written." },
-        { "all not scaled", "Export Complete",
-            "The scale expression of the recording gave no valid result for any reading in a.bin, so no CSV was written." },
+        { "all not a number", "No CSV Written", "Every reading in a.bin was NaN (it had no numeric value), so no CSV was written." },
+        { "all not scaled", "No CSV Written",
+            "The scale expression of the recording gave no valid result for any reading in a.bin, so no CSV was written.\n\nKeep the original file." },
     };
 
     [Theory]
@@ -129,7 +131,7 @@ public sealed class SdCardImportReportTests : IDisposable
         { "failed", 2, "Import Stopped", $"Imported 2 of 9 files.\n\nImport stopped at c.bin: advice{TheRest}" },
         { "partial", 0, "Incomplete Recordings", "Imported 0 of 9 files." + PartialFiles },
         { "partial", 2, "Partial Import", "Imported 2 of 9 files." + PartialFiles },
-        { "notes", 2, "Import Complete",
+        { "notes", 2, "Partial Import",
             "Imported 2 of 9 files.\n\nSkipped 7 file(s). You can retry any of them on their own from the file list." +
             "\n  • s1\n  • s2\n  • s3\n  • s4\n  • s5\n  • ...and 2 more\n\nskip A\n\nskip B" +
             "\n\nnote for all\n\nnote with files\n  • n1\n  • n2\n  • n3\n  • n4\n  • n5\n  • ...and 1 more" +
@@ -141,6 +143,30 @@ public sealed class SdCardImportReportTests : IDisposable
         "\n\nSome readings were left out. Keep these original files." +
         "\n  • p1 — incomplete final record\n  • p2 — 1 unreadable row\n  • p3 — incomplete final record, 1,200 unreadable rows" +
         "\n  • p4 — 2 unreadable rows\n  • p5 — 2 unreadable rows\n  • ...and 1 more. See the app log for all affected files.";
+
+    /// <summary>
+    /// IMPORT ALL said "Import Complete" with a file skipped and another one imported only in part. A user who
+    /// reads only the title then erases the card.
+    /// </summary>
+    [Theory]
+    [InlineData(2, false, false, false, "Import Complete")]
+    [InlineData(1, true, false, false, "Partial Import")]
+    [InlineData(2, false, true, false, "Partial Import")]
+    [InlineData(1, true, false, true, "Partial Import")]
+    [InlineData(0, true, false, true, "Partial Import")]
+    [InlineData(0, true, false, false, "No Files Imported")]
+    public void The_title_is_complete_only_when_the_app_has_all_of_each_file(
+        int imported, bool skipped, bool earlierPartial, bool keptPart, string title)
+    {
+        var batch = new ImportAllOutcome
+        {
+            TotalCount = 2, ImportedCount = imported, AlreadyPartlyImported = earlierPartial ? ["cut.bin"] : [],
+        };
+        if (skipped) { batch.RecordSkip("a.bin", "advice"); }
+        if (keptPart) { batch.KeptParts.Add(("a.bin", "10 samples")); }
+
+        Assert.Equal(title, SdCardImportReport.DescribeImportAll(batch).Title);
+    }
 
     [Theory]
     [MemberData(nameof(Batches))]
@@ -202,6 +228,7 @@ public sealed class SdCardImportReportTests : IDisposable
         "all incomplete" => Import(samples: 0, guidance: "advice", cut: true, rowsSkipped: 1200),
         "all not a number" => Import(samples: 0, guidance: "advice", dropped: 5),
         "all not scaled" => Import(samples: 0, guidance: "advice", dropped: 5, notScaled: 5),
+        "some not scaled" => Import(samples: 1234, channels: 3, guidance: "advice", notScaled: 5),
         "not finished" => Import(samples: 24, channels: 3, guidance: "advice", persisted: false),
         _ => throw new ArgumentOutOfRangeException(nameof(log), log, null),
     };
