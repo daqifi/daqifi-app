@@ -66,15 +66,12 @@
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <!-- The rates of several devices are longer than the name. Beside it they left "Sessi…". -->
-    <Style Selector="mobile|LoggedSessionsMobileView:not(.wide) Border.viewerRate.several">
+    <Style Selector="Border.viewerRate.several">
       <Setter Property="Grid.Row" Value="1"/>
       <Setter Property="Grid.Column" Value="0"/>
       <Setter Property="Grid.ColumnSpan" Value="2"/>
       <Setter Property="HorizontalAlignment" Value="Left"/>
       <Setter Property="Margin" Value="0,6,0,0"/>
-    </Style>
-    <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate.several">
-      <Setter Property="MaxWidth" Value="120"/>
     </Style>
     <!-- Portrait: the name and the rate have a line of their own, above the buttons. -->
     <Style Selector="Grid.viewerName">
@@ -128,6 +125,10 @@
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate">
       <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <!-- Two lines beside the buttons, which are 44 high. -->
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate.several">
+      <Setter Property="Margin" Value="0,2,8,0"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerName">
       <Setter Property="Grid.ColumnSpan" Value="1"/>
