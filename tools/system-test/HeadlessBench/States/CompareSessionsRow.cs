@@ -71,7 +71,10 @@ internal static partial class HeadlessBench
         var rows = main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "StatsScroll");
         main.MouseWheel(rows.TranslatePoint(new Point(40, 9), main)!.Value, new Vector(0, -1));
         PumpFor(TimeSpan.FromMilliseconds(300));
-        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18, $"the statistics are at {rows.Offset.Y} px after one notch", null);
+        var first = rows.GetVisualDescendants().OfType<TextBlock>()
+            .FirstOrDefault(t => t.IsEffectivelyVisible && t.TranslatePoint(new Point(0, t.Bounds.Height / 2), rows) is { Y: > 0 and < 18 })?.Text;
+        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18 && first == "Change of AI0",
+            $"the statistics are at {rows.Offset.Y} px after one notch, and the first row is \"{first}\"", null);
 
         var box = (TextBox)ByAutomationId(main, "ComparisonShiftBox")!;
         box.Focus();
