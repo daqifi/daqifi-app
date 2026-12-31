@@ -228,11 +228,13 @@ try {
     WaitTitle $From 90
     Start-Sleep 5
     Press 'Settings'
+    # A stable version must reach the users who do not get betas.
+    $want = if ($To -like '*-*') { 'On' } else { 'Off' }
     $beta = WaitFor 'Receive beta updates' 30
     $p = $null
-    if ($beta.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p) -and "$($p.Current.ToggleState)" -eq 'Off') {
+    if ($beta.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p) -and "$($p.Current.ToggleState)" -ne $want) {
       $p.Toggle()
-      Say 'turned on Receive beta updates'
+      Say "turned Receive beta updates $want"
     }
     if (-not (Find 'Download update')) { Start-Sleep 30; if (Find 'Check now') { Press 'Check now' } }
     [void](WaitFor 'Download update' 90)

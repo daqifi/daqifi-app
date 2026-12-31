@@ -153,7 +153,7 @@ This is the one architectural consequence of this document, and it is cheap only
 |---|---|---|---|---|
 | **Windows** | Direct download — Velopack **MSI** (whole-PC default, "just me" option) | **Ship first** | #343, #344 | **Ships.** Signed `win-x64` MSI since v4.0.1. The `win-arm64` MSI is built (#881) but not released yet (#875). |
 | | Portable `.zip` alongside it | **Proposed**, not agreed | #480 | Not built (`--noPortable`) |
-| | WinGet | **Ship second** — cheapest reach we have | A signed MSI | Submitted as microsoft/winget-pkgs#496171. Validation passed. It waits for a moderator (#481). |
+| | WinGet | **Ship second** — cheapest reach we have | A signed MSI | 4.0.1 is in winget-pkgs (microsoft/winget-pkgs#496171). Later stable releases go there when `WINGET_TOKEN` is set (#481). |
 | | Microsoft Store (MSI/EXE) | **Worth it** | Authenticode cert (#342) | **Live.** 4.0.2, with the x64 and arm64 MSIs from `downloads.daqifi.com`, submitted 2026-12-10 and live on 2026-12-11 (#483, `store/microsoft-store-listing.md`). |
 | | Microsoft Store (MSIX) | **Investigate** — free signing, manifest firewall rules | A feasibility spike | **Closed.** #484 is superseded: #342 removed the signing reason. |
 | **macOS** | Direct download (Velopack zip of `DAQiFi.app`), signed + notarized; a `.pkg` needs a Developer ID Installer certificate | **Ship first** | #109, #350 | **Ships.** v4.0.2 has the signed and notarized `osx-arm64` and `osx-x64` zips. No update between two tagged macOS releases is tested yet (#350). |

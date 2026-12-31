@@ -24,7 +24,7 @@ on:
         type: choice
         options: [draft, github]
       offer:
-        description: betas turns on Receive beta updates; nothing checks that no update is offered with it off
+        description: betas turns on Receive beta updates for a beta, and off for a stable version; nothing checks that no update is offered with it off
         type: choice
         options: [betas, nothing]
 
