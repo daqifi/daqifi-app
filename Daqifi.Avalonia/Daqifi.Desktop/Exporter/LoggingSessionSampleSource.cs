@@ -372,6 +372,20 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         RecordedUtcOffset() ?? (FirstTimestampTicks() is { } ticks ? localZone.GetUtcOffset(new DateTime(ticks)) : null);
 
     /// <summary>
+    /// The number of different times of a session in chunks, without a read of its samples, or null for another one. It is
+    /// a little too high when two devices or two chunks have the same time.
+    /// </summary>
+    internal long? CountTimesAtMost(CancellationToken cancellationToken)
+    {
+        if (_inMemorySamples != null) { return null; }
+
+        using var context = _contextFactory.CreateDbContext();
+        context.Database.OpenConnection();
+        using var chunked = ChunkedSession.TryOpen(context.Database.GetDbConnection(), _session.ID);
+        return chunked?.CountTimesAtMost(cancellationToken);
+    }
+
+    /// <summary>
     /// The first time of the session that is a valid clock reading, or null when it has none. The
     /// session's time index, or the times of its chunks, give it without a scan.
     /// </summary>
