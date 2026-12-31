@@ -192,8 +192,7 @@ internal static partial class HeadlessBench
             Pump();
             if (editor is not null) { CaptureVisual(editor, "lab-3-math-error"); }
             lab.Math.EditFormula = "AI0 - AI1";
-            lab.Math.SaveCommand.Execute(null);
-            box.CloseEditor();
+            LookAtMathButtons(main, lab.Math, box);
             PumpFor(TimeSpan.FromSeconds(3));
 
             lab.SelectedSignal = lab.Signals[^1];
@@ -501,6 +500,44 @@ internal static partial class HeadlessBench
         button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         button.Command?.Execute(button.CommandParameter);
         Pump();
+    }
+
+    /// <summary>
+    /// Saves a formula, changes it, deletes the channel and saves it again, each with the pointer on the real buttons.
+    /// Closing the editor first took the command away from the button, and the pencil opened an empty editor.
+    /// </summary>
+    private static void LookAtMathButtons(Window main, MathChannelsViewModel math, MathChannelsView view)
+    {
+        var where = new List<string> { ClickShown(main, "MathSave") };
+        var isSaved = !view.IsEditorOpen && math.Channels is [{ Formula: "AI0 - AI1" }];
+
+        where.Add(ClickShown(main, "Change M1"));
+        var formula = ByAutomationId(main, "MathFormula") as TextBox;
+        var isFilled = formula?.Text == "AI0 - AI1";
+        if (formula is not null) { formula.Text = "AI0 + AI1"; }
+        where.Add(ClickShown(main, "MathSave"));
+        var isChanged = !view.IsEditorOpen && math.Channels is [{ Formula: "AI0 + AI1" }];
+
+        where.Add(ClickShown(main, "Change M1"));
+        where.Add(ClickShown(main, "MathDelete"));
+        var isAsking = view.IsEditorOpen && math is { IsAskingDelete: true, Channels.Count: 1 };
+        where.Add(ClickShown(main, "MathDelete"));
+        var isDeleted = !view.IsEditorOpen && math.Channels.Count == 0;
+
+        where.Add(ClickShown(main, "AddMathChannel"));
+        math.EditFormula = "AI0 - AI1";
+        where.Add(ClickShown(main, "MathSave"));
+        Step(1, "LAB-LOOK", "math-buttons", isSaved && isFilled && isChanged && isAsking && isDeleted && math.Channels.Count == 1,
+            $"saved {isSaved}, editor filled {isFilled}, changed {isChanged}, asked {isAsking}, deleted {isDeleted}; {string.Join("; ", where)}", null, 0);
+    }
+
+    /// <summary>Clicks the button with this automation id or name.</summary>
+    private static string ClickShown(Window main, string idOrName)
+    {
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var button = main.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible
+            && (AutomationProperties.GetAutomationId(b) == idOrName || AutomationProperties.GetName(b) == idOrName));
+        return button is null ? $"{idOrName} not shown" : $"{idOrName} {Click(main, button)}";
     }
 
     private static Visual? EditorOf(MathChannelsView view) => view.IsEditorOpen ? view.EditorContent : null;
