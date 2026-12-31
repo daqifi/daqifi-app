@@ -313,6 +313,55 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(3, _shell.Series.Count);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void When_one_device_refuses_the_stop_for_a_change_it_stays_in_the_stream_and_Stop_ends_it(bool rate)
+    {
+        Start();
+        var runningRate = _shell.SampleRate;
+        _pump.Device.DetachCore();
+
+        if (rate) { _shell.SampleRate = 50; }
+        else { _shell.RestartPreview(() => Assert.Fail("The channels changed during a stream.")); }
+
+        Assert.False(_kiln.Device.IsStreaming);
+        Assert.True(_pump.Device.IsStreaming);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal(_pump.Device.DataChannels.Count(c => c.IsActive), _shell.Series.Count);
+        Assert.Equal(runningRate, _shell.SampleRate);
+        Assert.Contains("because the stream of Pump did not stop.", _shell.Status, StringComparison.Ordinal);
+        Assert.EndsWith(" Kiln stopped.", _shell.Status, StringComparison.Ordinal);
+
+        // Still watched: its samples count, and the silent Kiln is not taken for a lost device.
+        Poll(WatchdogPolls, sends: _pump);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal(2, _shell.Boards.Count);
+
+        _pump.Device.AttachCore(_pump.Core);
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_pump.Device.IsStreaming);
+
+        Start();
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.True(_pump.Device.IsStreaming);
+    }
+
+    [Fact]
+    public void A_device_that_refused_the_stop_and_then_sends_nothing_is_let_go()
+    {
+        Start();
+        _pump.Device.DetachCore();
+        _shell.SampleRate = 50;
+
+        Poll(WatchdogPolls);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.Equal("Kiln", Assert.Single(_shell.Boards).Name);
+    }
+
     [Fact]
     public void Log_to_device_needs_one_device() =>
         Assert.Equal(MobileShellViewModel.LogToDeviceNeedsOneDevice, _shell.SetLoggingMode(logToDevice: true));

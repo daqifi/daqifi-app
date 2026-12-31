@@ -825,12 +825,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return true;
         }
 
-        // Some of the devices have stopped, so this is no longer the stream that the screen shows.
-        if (running.Exists(board => !board.Device.IsStreaming)) { StopStream(); }
+        // A device that did stop leaves the run. The stream goes on with those that still send, so that the
+        // app shows and watches them, and Stop can end them. The next start takes all of them again.
+        var stopped = running.Where(board => !board.Device.IsStreaming).ToList();
+        if (stopped.Count == running.Count) { StopStream(); }
+        else { stopped.ForEach(LeaveRun); }
+        var ended = stopped.Count > 0 ? $" {string.Join(" and ", stopped.Select(board => board.Name))} stopped." : "";
 
         AppLogger.Instance.AddBreadcrumb(
             "streaming", $"{notChanged}: the stream did not stop", BreadcrumbLevel.Warning);
-        Status = $"{notChanged}, because the stream did not stop. {failure}";
+        var stream = running.Count > 1
+            ? $"the stream of {string.Join(" and ", running.Except(stopped).Select(board => board.Name))}"
+            : "the stream";
+        Status = stopped.Count == running.Count
+            ? $"{notChanged}. {failure} The stream stopped."
+            : $"{notChanged}, because {stream} did not stop. {failure}{ended}";
         var runningRate = _requestedRate;
         PostToUiThread(() => ShowRateOnPicker(runningRate));
         return false;
