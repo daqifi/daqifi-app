@@ -2491,7 +2491,7 @@ internal static partial class AvaloniaCapture
             .OrderBy(b => At(b, 0).Y).ElementAt(1);
         deleteCentre = At(delete, delete.Bounds.Width / 2);
         var barLeft = At(bar, 0).X;
-        foreach (var button in ((Panel)delete.Parent!).Children.OfType<Button>())
+        foreach (var button in ((Panel)delete.Parent!).Children.OfType<Button>().Where(b => b.IsVisible))
         {
             var right = At(button, button.Bounds.Width);
             if (right.X > barLeft) { return $"has {right.X - barLeft:0} px of a button under the expanded bar of {bar.Bounds.Width:0} px"; }
