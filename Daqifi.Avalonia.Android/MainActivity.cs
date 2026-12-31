@@ -88,6 +88,7 @@ public class MainActivity : AvaloniaMainActivity
         StartupTimeline.Mark("MainActivity.OnCreate");
         base.OnCreate(savedInstanceState);
         StartupTimeline.Mark("MainActivity.OnCreate: view attached");
+        ScreenReaderNodes.Correct(this);
 
         // Avalonia's TopLevel, built in base.OnCreate, sets the window background to white
         // (Avalonia.Android TopLevelImpl.SetTransparencyLevelHint). That white shows wherever the
