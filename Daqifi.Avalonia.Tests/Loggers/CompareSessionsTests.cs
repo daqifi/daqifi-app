@@ -62,6 +62,7 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal([(-1500, 5), (-500, 6), (500, 7)], Points(line));
         _logger.Comparison.ComparisonShiftText = "later";
         Assert.Equal(-1500, Points(line)[0].X);
+        Assert.Equal("-1.5", _logger.Comparison.ComparisonShiftText);
 
         Item("AI0").IsVisible = false;
         Assert.False(line.IsVisible);

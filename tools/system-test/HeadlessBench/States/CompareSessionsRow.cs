@@ -86,6 +86,13 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
 
+        // No number: the box goes back to the shift that the plot still has.
+        box.SelectAll();
+        main.KeyTextInput("abc");
+        main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Step(1, "COMPARE", "no-number", box.Text == "0.4", $"after \"abc\" the box says \"{box.Text}\"", null);
+
         shell.DbLogger.Comparison.ComparisonShiftText = "0";
         Click(main, (Button)ByAutomationId(main, "LineUpButton")!);
         var linedUp = PumpUntil(() => !shell.DbLogger.Comparison.IsReadingComparison && shell.DbLogger.Comparison.ComparisonShiftText != "0", TimeSpan.FromSeconds(10));

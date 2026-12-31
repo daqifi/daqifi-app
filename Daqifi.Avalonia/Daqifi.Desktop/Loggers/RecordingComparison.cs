@@ -246,11 +246,21 @@ public sealed partial class RecordingComparison : ObservableObject
         _comparedDetail = null;
     }
 
+    /// <summary>The last text that was a number. The plot shows this shift.</summary>
+    private string _usedShiftText = "0";
+
     partial void OnComparisonShiftTextChanged(string value)
     {
-        // The box itself puts the last number back over a text that is none.
+        if (value == _usedShiftText) { return; }
         var seconds = 0.0;
-        if (!string.IsNullOrWhiteSpace(value) && !LabFormat.TryRead(value, out seconds)) { return; }
+        if (!string.IsNullOrWhiteSpace(value) && !LabFormat.TryRead(value, out seconds))
+        {
+            // The box must not say something else than the plot shows.
+            ComparisonShiftText = _usedShiftText;
+            return;
+        }
+
+        _usedShiftText = value;
         _comparisonShift = seconds * 1000;
         PlaceComparedAgain();
     }
