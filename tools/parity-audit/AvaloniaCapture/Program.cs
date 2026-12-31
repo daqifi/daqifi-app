@@ -12,6 +12,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
@@ -42,6 +43,12 @@ internal static partial class AvaloniaCapture
 {
     private static string _outDir = "";
     private static bool _failed;   // any [FAIL] → non-zero exit so run.sh aborts the pipeline
+
+    // PARITY_SCREENS_ONLY=1: take the screens and leave out the layout checks that save none. The
+    // checks are most of a run (about 230 s of 245 s), and their answer does not differ between two
+    // runs of one build, so CI repeats only the screens on its Mac. Its Linux job runs everything.
+    private static readonly bool _screensOnly =
+        Environment.GetEnvironmentVariable("PARITY_SCREENS_ONLY") == "1";
 
     // Every screen this harness is contracted to produce. Checked at the end of the run, and
     // that check is the point: without it a MISSING screen is the quietest possible failure.
@@ -138,6 +145,7 @@ internal static partial class AvaloniaCapture
             // "done ->" line (#74).
             _outDir = Path.GetFullPath(requestedOutDir);
             Console.WriteLine($"[INFO] output directory: {_outDir}");
+            if (_screensOnly) { Console.WriteLine("[INFO] PARITY_SCREENS_ONLY=1: no layout checks in this run"); }
 
             Directory.CreateDirectory(_outDir);
 
@@ -190,14 +198,17 @@ internal static partial class AvaloniaCapture
             // function of exactly the sequence that produced their baselines — the run order is
             // part of what a byte-identity manifest is measuring.
             CaptureDialogs();
-            CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
-            // After the dialogs, so that no screen above is downstream of the posed notice.
-            CheckRecordingNoticeFits(desktop.MainWindow);
-            CheckRecordingShowsOnEveryPane(desktop.MainWindow);
-            CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
-            CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
+            if (!_screensOnly)
+            {
+                CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
+                // After the dialogs, so that no screen above is downstream of the posed notice.
+                CheckRecordingNoticeFits(desktop.MainWindow);
+                CheckRecordingShowsOnEveryPane(desktop.MainWindow);
+                CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
+                CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
+            }
             VerifyExpectedScreens();
-            CheckDebugConsoleCloses(desktop); // DebugConsoleCloses.cs; the last one, because the app ends
+            if (!_screensOnly) { CheckDebugConsoleCloses(desktop); } // DebugConsoleCloses.cs; the last one, because the app ends
         }
         finally
         {
@@ -213,8 +224,9 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"done -> {_outDir}");
     }
 
-    private static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<Daqifi.Avalonia.App>()
+    private static AppBuilder BuildAvaloniaApp()
+    {
+        var builder = AppBuilder.Configure<Daqifi.Avalonia.App>()
             .UseSkia()
             // Avalonia 12 decoupled text shaping from the renderer, so an explicit UseSkia() no
             // longer brings a shaper with it. Without this the capture renders without shaped text —
@@ -224,6 +236,17 @@ internal static partial class AvaloniaCapture
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .WithInterFont()
             .WithMonospaceFallback();
+        // The plot draws its texts with the font of the computer. A Linux computer can have any, and
+        // the wide DejaVu Sans of GitHub's machines left no room for the traces next to 16 names on a
+        // small phone. So a layout check on Linux uses the app's own font there too.
+        return OperatingSystem.IsLinux()
+            ? builder.With(new FontManagerOptions
+            {
+                DefaultFamilyName = "fonts:Inter#Inter",
+                FontFamilyMappings = new Dictionary<string, FontFamily> { ["Consolas"] = new("avares://Daqifi.Avalonia/Assets/Fonts#DejaVu Sans Mono") },
+            })
+            : builder;
+    }
 
     /// <summary>
     /// Fails the run unless the app is still pinned to the Dark theme variant.
@@ -1732,14 +1755,17 @@ internal static partial class AvaloniaCapture
         // removed: they set up the state the NEXT capture is taken from.
         Resize(host, 384, 800);
         Capture("mobile-portrait-1-stream", host);
-        CheckIpRowHoldsStill(mobile, host);
-        CheckConnectionLayout(mobile, host);
-        CheckDeviceBarNamesFit(mobile, host);
-        CheckPhoneStatusInView(mobile, host);
-        CheckLegendKeepsTraces(mobile, host);
-        // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
-        CheckSmallWindowControls(mobile, host);
-        CheckSmallWindowLegend(mobile, host);
+        if (!_screensOnly)
+        {
+            CheckIpRowHoldsStill(mobile, host);
+            CheckConnectionLayout(mobile, host);
+            CheckDeviceBarNamesFit(mobile, host);
+            CheckPhoneStatusInView(mobile, host);
+            CheckLegendKeepsTraces(mobile, host);
+            // Split screen and pop-up windows: see SmallWindowControls.cs (#1302).
+            CheckSmallWindowControls(mobile, host);
+            CheckSmallWindowLegend(mobile, host);
+        }
         if (NavClick(mobile, "NavChannels")) { Capture("mobile-portrait-2-channels", host); }
         if (NavClick(mobile, "NavStorage"))  { Capture("mobile-portrait-3-storage", host, StorageLoaded(mobile)); }
         if (NavClick(mobile, "NavProfiles")) { Capture("mobile-portrait-4-profiles", host); }
@@ -1783,18 +1809,24 @@ internal static partial class AvaloniaCapture
         if (NavClick(mobile, "RailStorage"))
         {
             Capture("mobile-landscape-3-storage", host, StorageLoaded(mobile));
-            CheckSessionPlotHeightInLandscape(mobile, host);
-            CheckStatusBannerFits(mobile, host);
-            CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
-            CheckLoggedDataListRows(); // LoggedDataListRows.cs (#1409)
-            CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
-            CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+            if (!_screensOnly)
+            {
+                CheckSessionPlotHeightInLandscape(mobile, host);
+                CheckStatusBannerFits(mobile, host);
+                CheckLoggedDataResultInView(mobile, host); // LoggedDataResultInView.cs (#1123)
+                CheckLoggedDataListRows(); // LoggedDataListRows.cs (#1409)
+                CheckBusyOverlayInView(mobile, host); // BusyOverlayInView.cs (#1327)
+                CheckSessionQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+            }
         }
         if (NavClick(mobile, "RailProfiles"))
         {
             Capture("mobile-landscape-4-profiles", host);
-            CheckProfileQuestionsFit(mobile, host); // ConfirmQuestionFits.cs
+            if (!_screensOnly) { CheckProfileQuestionsFit(mobile, host); } // ConfirmQuestionFits.cs
         }
+        // The last mobile screen is above.
+        if (_screensOnly) { return; }
+
         CheckRailFits(mobile, host);
         if (NavClick(mobile, "RailStream"))
         {
@@ -2690,10 +2722,13 @@ internal static partial class AvaloniaCapture
         CaptureDeviceLogsState(main, "devicelogs-5-sd-card-error", "DeviceLogsErrorTitle",
                                "SD CARD ERROR", paneAtRest);
 
-        CheckSdRowButtonsFit(main, logs);
-        CheckRowButtonsClearOfScrollBar(main, vm, logs);
-        CheckDesktopBusyCovers(main, vm, logs); // BusyCoverBlocksInput.cs (#1404)
-        CheckSdListKeepsItsPlace(main, logs);
+        if (!_screensOnly)
+        {
+            CheckSdRowButtonsFit(main, logs);
+            CheckRowButtonsClearOfScrollBar(main, vm, logs);
+            CheckDesktopBusyCovers(main, vm, logs); // BusyCoverBlocksInput.cs (#1404)
+            CheckSdListKeepsItsPlace(main, logs);
+        }
 
         // Put the window back the way the desktop sweep left it, for the reason CaptureDesktop
         // gives: nothing after this reads the posed view-model, and "put it back" is cheaper than
