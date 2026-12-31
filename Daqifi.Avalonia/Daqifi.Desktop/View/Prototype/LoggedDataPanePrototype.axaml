@@ -612,6 +612,7 @@
                                         </Button>
                                         <Button Theme="{StaticResource PlotIconButton}"
                                                 Command="{Binding DbLogger.Comparison.StopComparingCommand}"
+                                                Click="OnStopComparing"
                                                 AutomationProperties.AutomationId="StopComparingButton"
                                                 AutomationProperties.Name="End the comparison"
                                                 ToolTip.Tip="End the comparison">
@@ -1159,7 +1160,8 @@
                     <!-- Has sessions. The upstream UI-test-harness virtualization toggle is dropped
                          (see code-behind note); production virtualization behavior is unchanged.
                          Keys (code-behind): Enter opens the highlighted session, Delete asks to
-                         delete it, F2 opens its settings with the name ready to type over. -->
+                         delete it, F2 opens its settings with the name ready to type over. Tab and
+                         the Left and Right arrows go through the buttons of the row. -->
                     <ListBox x:Name="SessionList"
                              Grid.Row="1"
                              AutomationProperties.AutomationId="LoggedSessionList"
@@ -1332,6 +1334,7 @@
                                                 <!-- Action buttons. The 16 on the right is the width of the
                                                      scroll bar, which draws over the rows and takes their clicks. -->
                                                 <StackPanel Grid.Column="2"
+                                                            Classes="rowActions"
                                                             Orientation="Horizontal"
                                                             VerticalAlignment="Center"
                                                             Margin="0,0,16,0">

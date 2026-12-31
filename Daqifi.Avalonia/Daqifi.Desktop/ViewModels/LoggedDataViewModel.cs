@@ -215,7 +215,8 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     private Task DisplayLoggingSession(LoggingSession? session) => _list.DisplaySessionAsync(session);
 
     /// <summary>The compare button of a row: shows that session pale under the open one, and a second click ends it.</summary>
-    [RelayCommand]
+    /// <remarks>On while it reads: a second click must be able to end it, and a disabled button loses the keyboard focus.</remarks>
+    [RelayCommand(AllowConcurrentExecutions = true)]
     private Task CompareLoggingSession(LoggingSession? session) => _host.DbLogger.Comparison.CompareCommand.ExecuteAsync(session);
 
     internal Task WhenLoggedDataIdleAsync()

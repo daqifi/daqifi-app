@@ -126,6 +126,11 @@
     <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate">
       <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
+    <!-- With large text, the rates of two devices need a second line on a narrow phone. -->
+    <Style Selector="mobile|LoggedSessionsMobileView:not(.wide) TextBlock.viewerRateText">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="MaxLines" Value="3"/>
+    </Style>
     <!-- Two lines beside the buttons, which are 44 high. -->
     <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate.several">
       <Setter Property="Margin" Value="0,2,8,0"/>
@@ -321,7 +326,8 @@
                           </StackPanel>
                         </Border>
                         <Border Classes="chip" IsVisible="{Binding HasFrequencyDisplay}">
-                          <TextBlock Text="{Binding FrequencyDisplay}" />
+                          <!-- The rates of several devices can need more than one line. -->
+                          <TextBlock Text="{Binding FrequencyDisplay}" TextWrapping="Wrap" />
                         </Border>
                         <!-- Says the session's data is a fragment left by an SD import that did
                              not finish. Without it the row looks exactly like a finished one. -->
@@ -444,7 +450,7 @@
             <Border Classes="chip viewerRate" Classes.several="{Binding ViewerHasSeveralRates}"
                     AutomationProperties.AutomationId="ViewerRate"
                     IsVisible="{Binding HasViewerRate}">
-              <TextBlock Text="{Binding ViewerRate}" TextTrimming="CharacterEllipsis" />
+              <TextBlock Classes="viewerRateText" Text="{Binding ViewerRate}" TextTrimming="CharacterEllipsis" />
             </Border>
           </Grid>
           <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
@@ -520,14 +526,15 @@
                               Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                               VerticalAlignment="Center" />
                         <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center" />
+                        <!-- During a comparison: the change of the mean, over what shows. Before the name of the device: in landscape a
+                             long chip ends at the edge of the screen, and half of a number is a wrong number. -->
+                        <TextBlock Text="{Binding Change.MeanText, FallbackValue='', StringFormat='Δ {0}'}" VerticalAlignment="Center"
+                                   IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                   Foreground="{DynamicResource TextPrimary}" />
                         <views:DeviceNameText Label="{Binding DeviceParts}" OneLine="True" MaxWidth="130"
                                               IsVisible="{Binding NamesDevice}" VerticalAlignment="Center"
                                               TextElement.FontSize="{DynamicResource FontSizeCaption}"
                                               TextElement.Foreground="{DynamicResource TextSecondary}" />
-                        <!-- During a comparison: the change of the mean, over what shows. -->
-                        <TextBlock Text="{Binding Change.MeanText, FallbackValue='', StringFormat='Δ {0}'}" VerticalAlignment="Center"
-                                   IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                   Foreground="{DynamicResource TextPrimary}" />
                       </StackPanel>
                     </Border>
                   </Button>
