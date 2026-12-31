@@ -64,7 +64,7 @@ class Rules(unittest.TestCase):
 
 
 class InARepository(unittest.TestCase):
-    def run_in(self, change: str | None) -> str:
+    def run_in(self, change: str | None, text: str = "x") -> str:
         with tempfile.TemporaryDirectory() as name:
             def git(*arguments):
                 subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
@@ -79,7 +79,7 @@ class InARepository(unittest.TestCase):
             if change:
                 file = pathlib.Path(name, change)
                 file.parent.mkdir(parents=True, exist_ok=True)
-                file.write_text("x")
+                file.write_text(text)
                 git("add", ".")
                 git("commit", "-qm", "two")
             output = pathlib.Path(name, "output")
@@ -92,6 +92,10 @@ class InARepository(unittest.TestCase):
         self.assertEqual("macos=true\nios=false\n", self.run_in("Daqifi.Avalonia/Views/Ä view.cs"))
         self.assertEqual("macos=true\nios=true\n", self.run_in("Daqifi.Avalonia/IFileSharer.cs"))
         self.assertEqual("macos=false\nios=false\n", self.run_in("docs/a.md"))
+
+    def test_a_library_file_that_calls_into_the_system_runs_ios(self):
+        self.assertEqual("macos=true\nios=true\n",
+                         self.run_in("Daqifi.Avalonia/Clock.cs", '[DllImport("libSystem.dylib")]'))
 
     def test_a_commit_without_a_parent_runs_both(self):
         self.assertEqual("macos=true\nios=true\n", self.run_in(None))

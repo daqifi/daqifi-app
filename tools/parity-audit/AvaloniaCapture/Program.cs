@@ -12,6 +12,7 @@ using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform;
 using Avalonia.Styling;
@@ -223,8 +224,9 @@ internal static partial class AvaloniaCapture
         Console.WriteLine($"done -> {_outDir}");
     }
 
-    private static AppBuilder BuildAvaloniaApp() =>
-        AppBuilder.Configure<Daqifi.Avalonia.App>()
+    private static AppBuilder BuildAvaloniaApp()
+    {
+        var builder = AppBuilder.Configure<Daqifi.Avalonia.App>()
             .UseSkia()
             // Avalonia 12 decoupled text shaping from the renderer, so an explicit UseSkia() no
             // longer brings a shaper with it. Without this the capture renders without shaped text —
@@ -234,6 +236,17 @@ internal static partial class AvaloniaCapture
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
             .WithInterFont()
             .WithMonospaceFallback();
+        // The plot draws its texts with the font of the computer. A Linux computer can have any, and
+        // the wide DejaVu Sans of GitHub's machines left no room for the traces next to 16 names on a
+        // small phone. So a layout check on Linux uses the app's own font there too.
+        return OperatingSystem.IsLinux()
+            ? builder.With(new FontManagerOptions
+            {
+                DefaultFamilyName = "fonts:Inter#Inter",
+                FontFamilyMappings = new Dictionary<string, FontFamily> { ["Consolas"] = new("avares://Daqifi.Avalonia/Assets/Fonts#DejaVu Sans Mono") },
+            })
+            : builder;
+    }
 
     /// <summary>
     /// Fails the run unless the app is still pinned to the Dark theme variant.

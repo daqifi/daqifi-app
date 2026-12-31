@@ -14,8 +14,8 @@ says that the job cannot see it, so a new folder runs both jobs until somebody a
 * The iOS job also ignores the desktop head and the picture harness. The shared library is one
   net10.0 assembly for all heads. The Linux jobs compile it, so a change in it can break the iOS
   head only through a type that the head uses. So a library file counts when the sources of the
-  head name its type, and always when it is in Services/, holds the start of the app, or is no
-  C# or XAML source.
+  head name its type, and always when it is in Services/, holds the start of the app, calls into
+  the system (DllImport, LibraryImport), or is no C# or XAML source.
 
 What it can miss, and what finds that: a fault of the iOS linker with new library code. The nightly
 run of build.yml on main runs every job, and so does a manual run.
@@ -49,6 +49,7 @@ UNSEEN = (
 )
 # The other workflows. build.yml itself counts for both jobs.
 OTHER_WORKFLOW = re.compile(r"\.github/workflows/(?!build\.yml$)[^/]+$")
+NATIVE_CALL = re.compile(r"\b(?:DllImport|LibraryImport)\b")
 # The scripts of .github that a Mac job runs. The others have their tests in the Linux jobs.
 MAC_SCRIPTS = {".github/scripts/select_xcode.py", ".github/scripts/test_select_xcode.py",
                ".github/scripts/mac_jobs_needed.py"}
@@ -80,6 +81,12 @@ def needs_ios(path: str, names_in_head: set[str]) -> bool:
     return name in ("App", "GlobalUsings") or name in names_in_head
 
 
+def calls_native(path: str) -> bool:
+    file = pathlib.Path(path)
+    return path.startswith(LIBRARY) and path.endswith(".cs") and file.is_file() and bool(
+        NATIVE_CALL.search(file.read_text(encoding="utf-8-sig")))
+
+
 def names_in(sources: list[str]) -> set[str]:
     return {name for text in sources for name in re.findall(r"\b[A-Z]\w+", text)}
 
@@ -104,6 +111,7 @@ def main(argv: list[str] | None = None) -> int:
         head = [file.read_text(encoding="utf-8") for file in pathlib.Path(IOS_HEAD).rglob("*.cs")
                 if "obj" not in file.parts and "bin" not in file.parts]
         macos, ios = decide(paths, names_in(head))
+        ios = ios or any(map(calls_native, paths))
     except (OSError, UnicodeError, subprocess.CalledProcessError) as error:
         print(f"::warning::the changed files could not be read ({error}), so both Mac jobs run")
         paths, macos, ios = [], True, True
