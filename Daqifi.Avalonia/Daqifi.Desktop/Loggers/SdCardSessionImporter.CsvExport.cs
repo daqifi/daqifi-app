@@ -78,13 +78,16 @@ public partial class SdCardSessionImporter
         long written = 0;
         long readingsDropped = 0;
         var rowsSkipped = 0;
-        long? lastTicks = null;
-        long? lastStatedTicks = null;
-        UsedTimes? usedTimes = null;
-        var rowsEarlier = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
         var clocks = DeviceClocks(file, SerialOf);
         var rowNumber = 0L;
+
+        // Flushed first, so that the times are all in the database.
+        var times = new RowTimes(() =>
+        {
+            Flush();
+            return ReadUsedTimes(session.ID);
+        });
 
         void Flush()
         {
@@ -130,30 +133,7 @@ public partial class SdCardSessionImporter
                     clocks[row[i].Column]?.Observe(rowNumber, ticks);
                 }
 
-                var stated = ticks;
-                if (stated < lastStatedTicks)
-                {
-                    rowsEarlier++;
-                    if (usedTimes == null)
-                    {
-                        // Only now, so that a file in order of time needs no memory for its times.
-                        Flush();
-                        usedTimes = ReadUsedTimes(session.ID);
-                    }
-                }
-
-                if (usedTimes != null)
-                {
-                    ticks = usedTimes.Take(ticks);
-                }
-                else if (lastTicks is { } last && ticks <= last)
-                {
-                    ticks = last + 1;
-                }
-
-                lastStatedTicks = stated;
-                lastTicks = ticks;
-
+                ticks = times.Place(ticks);
                 for (var i = 0; i < count; i++)
                 {
                     var (c, value) = row[i];
@@ -230,9 +210,9 @@ public partial class SdCardSessionImporter
             _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
         }
 
-        if (rowsEarlier > 0)
+        if (times.RowsEarlier > 0)
         {
-            _logger.Warning($"CSV export '{fileName}': {rowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
+            _logger.Warning($"CSV export '{fileName}': {times.RowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
         }
 
         if (readingsDropped > 0)
@@ -256,7 +236,7 @@ public partial class SdCardSessionImporter
             persisted = _sessions.Finish(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
-                rowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
+                times.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
                 readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
@@ -289,6 +269,39 @@ public partial class SdCardSessionImporter
             {
                 yield return rows.Ticks;
             }
+        }
+    }
+
+    /// <summary>
+    /// Gives each row of a CSV a time of its own. A repeated time moves one tick after the row before it. An
+    /// earlier time stays as the file has it, or moves to the next free tick when a row has it already.
+    /// </summary>
+    /// <param name="readUsedTimes">
+    /// Reads the times of the rows so far. Called at the first row that goes back in time, so that a file in
+    /// order of time needs no memory for its times.
+    /// </param>
+    private sealed class RowTimes(Func<UsedTimes> readUsedTimes)
+    {
+        private long? _last;
+        private long? _lastStated;
+        private UsedTimes? _used;
+
+        /// <summary>How many rows are earlier than the row before them.</summary>
+        public int RowsEarlier { get; private set; }
+
+        /// <summary>The time to store for the next row, which the file says was at <paramref name="stated"/>.</summary>
+        public long Place(long stated)
+        {
+            if (stated < _lastStated)
+            {
+                RowsEarlier++;
+                _used ??= readUsedTimes();
+            }
+
+            var ticks = _used?.Take(stated) ?? (stated <= _last ? _last.Value + 1 : stated);
+            _lastStated = stated;
+            _last = ticks;
+            return ticks;
         }
     }
 

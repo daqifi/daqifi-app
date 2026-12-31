@@ -125,28 +125,15 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var recordedChannels = string.IsNullOrWhiteSpace(fileSerial)
             ? null
             : _channelStore.Find(fileSerial, Path.GetFileName(filePath));
-        var fits = true;
-        if (RecordedAnalog(recordedChannels) is { } analog)
+        var hints = new ImportChannelHints();
+        if (recordedChannels != null)
         {
-            var width = await AnalogWidthAsync(logSession, ct);
-            if (RecordFits(width, analog))
-            {
-                logSession = await SdCardLogFile.ParseFileAsync(
-                    filePath, options with { AnalogChannelNumbers = analog }, ct);
-            }
-            else
-            {
-                LogRecordDoesNotFit(logSession.FileName, width, analog);
-                fits = false;
-            }
+            (logSession, hints, _) = await ApplyRecordAsync(logSession, recordedChannels,
+                analog => SdCardLogFile.ParseFileAsync(filePath, options with { AnalogChannelNumbers = analog }, ct), ct);
         }
 
         return await ImportSessionAsync(
-            logSession, progress, ct,
-            new ImportChannelHints(recordedChannels?.Digital, DeviceAnalogPortCount: 0,
-                Scales: fits ? recordedChannels?.Scales : null, Names: fits ? recordedChannels?.Names : null,
-                Colors: fits ? recordedChannels?.Colors : null,
-                DeviceLabel: KnownLabelOf(fileSerial, connectedDevices)), feedback);
+            logSession, progress, ct, hints with { DeviceLabel = KnownLabelOf(fileSerial, connectedDevices) }, feedback);
     }
 
     /// <summary>
@@ -217,9 +204,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         }
 
         // Validate the downloaded file is in a temp directory
-        var tempDir = Path.GetTempPath();
-        var fullDownloadPath = Path.GetFullPath(downloadResult.FilePath);
-        if (!fullDownloadPath.StartsWith(tempDir, StringComparison.OrdinalIgnoreCase))
+        if (!Path.GetFullPath(downloadResult.FilePath).StartsWith(Path.GetTempPath(), StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException("Downloaded file path is not in the expected temp directory.");
         }
@@ -248,114 +233,20 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     "data. Importing it as an empty session.");
             }
 
-            // Parse using the original device filename (not the temp path)
-            // so the parser can extract the date from the log filename pattern.
-            // The ConfigurationOverride is the snapshot taken before the download: it
-            // gives the parser calibration, resolution, and port range data for
-            // scaling raw ADC values to real voltage.
-            //
-            // Which channels the log holds: the record this app kept when it started the log
-            // (#777). Core names each value from it and scales it with that channel's own
-            // coefficients (daqifi-core#1088); a log that names its channels itself wins over it.
-            // The channels enabled on the device now are NOT used: they can have changed since
-            // the log, and a wrong guess would rename a channel and change its calibration.
-            //
-            // The record is kept by the log's file name, but two bucket folders can hold one name
-            // (#1085). When the last listing has the name in more than one folder, only a record
-            // bound to this path is used. A record that fits the log is bound to the path below, so a
-            // later log of the same name in another folder cannot take it over.
-            var leafName = Path.GetFileName(fileName);
-            bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
-                string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
-            var recordedChannels = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
-            var fits = true;
-            var feedback = new ParseFeedback();
-            var parseOptions = new SdCardParseOptions
-            {
-                Progress = feedback,
-                ConfigurationOverride = deviceConfig,
-                // Core reads no time from the name of a later part (#1638).
-                SessionStartTime = SdCardLogPart.Of(downloadResult.FileName)?.RecordingStart,
-            };
-
-            _logger.Information(
-                $"Using device config override: FullScaleCount={deviceConfig.FullScaleCount}, " +
-                $"AnalogPorts={deviceConfig.AnalogPortCount}, DigitalPorts={deviceConfig.DigitalPortCount}");
-
             await using var fileStream = new FileStream(
                 downloadResult.FilePath, FileMode.Open, FileAccess.Read,
                 FileShare.Read, 65536, useAsync: true);
-            SdCardLogSession logSession;
-            try
-            {
-                logSession = await SdCardLogFile.ParseAsync(
-                    fileStream, downloadResult.FileName, parseOptions, ct);
-            }
-            catch (SdCardConfigurationMismatchException mismatch)
-            {
-                // A card moved to another board: the serial the file states is not this board's
-                // (daqifi-core#1100). The reading board's calibration is not the recording
-                // board's, so Core refuses the parse. Its message is for a developer, so give the
-                // user the refusal and the guidance of SdCardLogFromAnotherDeviceException.
-                throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
-            }
-
-            // The width is measured on a parse without the record. Core leaves out the values of an
-            // entry that holds fewer than the channel list it was given (daqifi-core#1272), so a
-            // record that is too large would hide the values that show it does not fit.
-            if (RecordedAnalog(recordedChannels) is { } analog)
-            {
-                var width = await AnalogWidthAsync(logSession, ct);
-                fits = RecordFits(width, analog);
-                if (fits)
-                {
-                    parseOptions = parseOptions with { AnalogChannelNumbers = analog };
-                    fileStream.Position = 0;
-                    logSession = await SdCardLogFile.ParseAsync(
-                        fileStream, downloadResult.FileName, parseOptions, ct);
-                }
-                else
-                {
-                    // A record of another size cannot be the set that wrote the log, so the values
-                    // stay named and scaled by position. Say so.
-                    LogRecordDoesNotFit(logSession.FileName, width, analog);
-                }
-            }
-
-            if (fits && recordedChannels is not null)
-            {
-                _channelStore.Bind(device.DeviceSerialNo, fileName, recordedChannels);
-            }
-
-            // Two folders hold this name, or the name of the recording this is a part of, and neither
-            // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and converted with the
-            // calibration of those channels, which can be another channel's, so the volts would be
-            // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
-            // say why. Not when the log names its channels, and not when it holds every channel:
-            // then the position is the channel number.
-            var sameNameElsewhere = false;
-            if (recordedChannels is null
-                && !(NameIsUnique(leafName) && NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName)))
-                && logSession.AnalogChannelNumbers is null
-                && await AnalogWidthAsync(logSession, ct) is var observed and > 0
-                && observed != deviceConfig.AnalogPortCount)
-            {
-                _logger.Warning(
-                    $"SD card file '{fileName}' has the same name as a log in another folder, and the app " +
-                    "cannot tell which channels it recorded, so its analog values are kept as raw counts.");
-                sameNameElsewhere = true;
-                fileStream.Position = 0;
-                logSession = await SdCardLogFile.ParseAsync(
-                    fileStream, downloadResult.FileName,
-                    parseOptions with { ConfigurationOverride = deviceConfig with { FullScaleCount = 0 } }, ct);
-            }
-
+            var feedback = new ParseFeedback();
+            var parsed = await ParseDownloadAsync(device, fileName, downloadResult.FileName, fileStream, deviceConfig, feedback, ct);
             var result = await ImportSessionAsync(
-                logSession, progress, ct,
-                new ImportChannelHints(
-                    recordedChannels?.Digital, deviceConfig.AnalogPortCount, sameNameElsewhere,
-                    fits ? recordedChannels?.Scales : null, deviceHasScaling, fits ? recordedChannels?.Names : null,
-                    fits ? recordedChannels?.Colors : null, deviceLabel, new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length)),
+                parsed.Log, progress, ct,
+                parsed.Hints with
+                {
+                    DeviceAnalogPortCount = deviceConfig.AnalogPortCount,
+                    DeviceHasScaling = deviceHasScaling,
+                    DeviceLabel = deviceLabel,
+                    Source = new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length),
+                },
                 feedback);
 
             _logger.Information(
@@ -378,6 +269,141 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Parses a downloaded log with the channels that this app recorded when it started the log, and says
+    /// what is known about those channels.
+    /// </summary>
+    /// <param name="device">The device the log came from.</param>
+    /// <param name="fileName">The path of the log on the card.</param>
+    /// <param name="logName">
+    /// The name of the log, and not the temp path, so the parser can read the date from it.
+    /// </param>
+    /// <param name="file">The downloaded file.</param>
+    /// <param name="deviceConfig">
+    /// The snapshot taken before the download: calibration, resolution and port range, to scale raw ADC
+    /// values to volts.
+    /// </param>
+    /// <param name="feedback">Receives Core's progress reports.</param>
+    /// <param name="ct">Cancels the parse.</param>
+    /// <remarks>
+    /// <para>Which channels the log holds: the record this app kept when it started the log (#777). Core
+    /// names each value from it and scales it with that channel's own coefficients (daqifi-core#1088); a log
+    /// that names its channels itself wins over it. The channels enabled on the device now are NOT used:
+    /// they can have changed since the log, and a wrong guess would rename a channel and change its
+    /// calibration.</para>
+    /// <para>The record is kept by the log's file name, but two bucket folders can hold one name (#1085). When
+    /// the last listing has the name in more than one folder, only a record bound to this path is used. A
+    /// record that fits the log is bound to the path here, so a later log of the same name in another folder
+    /// cannot take it over.</para>
+    /// </remarks>
+    private async Task<(SdCardLogSession Log, ImportChannelHints Hints)> ParseDownloadAsync(
+        IStreamingDevice device, string fileName, string logName, FileStream file,
+        SdCardDeviceConfiguration deviceConfig, ParseFeedback feedback, CancellationToken ct)
+    {
+        _logger.Information(
+            $"Using device config override: FullScaleCount={deviceConfig.FullScaleCount}, " +
+            $"AnalogPorts={deviceConfig.AnalogPortCount}, DigitalPorts={deviceConfig.DigitalPortCount}");
+
+        var options = new SdCardParseOptions
+        {
+            Progress = feedback,
+            ConfigurationOverride = deviceConfig,
+            // Core reads no time from the name of a later part (#1638).
+            SessionStartTime = SdCardLogPart.Of(logName)?.RecordingStart,
+        };
+
+        var recorded = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
+        SdCardLogSession log;
+        try
+        {
+            log = await ParseAsync(options);
+        }
+        catch (SdCardConfigurationMismatchException mismatch)
+        {
+            // A card moved to another board: the serial the file states is not this board's
+            // (daqifi-core#1100). The reading board's calibration is not the recording
+            // board's, so Core refuses the parse. Its message is for a developer, so give the
+            // user the refusal and the guidance of SdCardLogFromAnotherDeviceException.
+            throw new SdCardLogFromAnotherDeviceException(fileName, mismatch.FileSerialNumber, device.DeviceSerialNo);
+        }
+
+        if (recorded != null)
+        {
+            var (named, recordedHints, fits) = await ApplyRecordAsync(
+                log, recorded, analog => ParseAsync(options with { AnalogChannelNumbers = analog }), ct);
+            if (fits)
+            {
+                _channelStore.Bind(device.DeviceSerialNo, fileName, recorded);
+            }
+
+            return (named, recordedHints);
+        }
+
+        // Two folders hold this name, or the name of the recording this is a part of, and neither
+        // record can be tied to this log (#1085, review of PR #1189). The values would be named AI0, AI1, ... and
+        // converted with the calibration of those channels, which can be another channel's, so the volts would be
+        // wrong and nothing would show it. Keep the raw counts instead, labelled as counts, and
+        // say why. Not when the log names its channels, and not when it holds every channel:
+        // then the position is the channel number.
+        var leafName = Path.GetFileName(fileName);
+        var sameNameElsewhere = !NameIsUnique(leafName) || !NameIsUnique(SdCardLogChannelStore.RecordingNameOf(leafName));
+        var countsOnly = sameNameElsewhere
+            && log.AnalogChannelNumbers is null
+            && await AnalogWidthAsync(log, ct) is var observed and > 0
+            && observed != deviceConfig.AnalogPortCount;
+        if (countsOnly)
+        {
+            _logger.Warning(
+                $"SD card file '{fileName}' has the same name as a log in another folder, and the app " +
+                "cannot tell which channels it recorded, so its analog values are kept as raw counts.");
+            log = await ParseAsync(options with { ConfigurationOverride = deviceConfig with { FullScaleCount = 0 } });
+        }
+
+        return (log, new ImportChannelHints(SameNameInAnotherFolder: countsOnly));
+
+        bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
+            string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
+
+        Task<SdCardLogSession> ParseAsync(SdCardParseOptions parseOptions)
+        {
+            file.Position = 0;
+            return SdCardLogFile.ParseAsync(file, logName, parseOptions, ct);
+        }
+    }
+
+    /// <summary>
+    /// Names the channels of <paramref name="log"/> from the record that this app made when the log was
+    /// started, and says whether the record can be the set that wrote it. When it cannot, the values stay
+    /// named and scaled by position, and only the digital channels of the record are used.
+    /// </summary>
+    /// <param name="log">
+    /// The log, parsed without the record. Core leaves out the values of an entry that holds fewer than the
+    /// channel list it was given (daqifi-core#1272), so a record that is too large would hide the values that
+    /// show it does not fit.
+    /// </param>
+    /// <param name="recorded">The record.</param>
+    /// <param name="parseWith">Parses the log again with these analog channel numbers.</param>
+    /// <param name="ct">Cancels the import.</param>
+    private async Task<(SdCardLogSession Log, ImportChannelHints Hints, bool Fits)> ApplyRecordAsync(
+        SdCardLogSession log, SdCardLogChannels recorded,
+        Func<IReadOnlyList<int>, Task<SdCardLogSession>> parseWith, CancellationToken ct)
+    {
+        var hints = new ImportChannelHints(recorded.Digital);
+        if (recorded.Analog.Count > 0)
+        {
+            var width = await AnalogWidthAsync(log, ct);
+            if (!RecordFits(width, recorded.Analog))
+            {
+                LogRecordDoesNotFit(log.FileName, width, recorded.Analog);
+                return (log, hints, Fits: false);
+            }
+
+            log = await parseWith(recorded.Analog);
+        }
+
+        return (log, hints with { Scales = recorded.Scales, Names = recorded.Names, Colors = recorded.Colors }, Fits: true);
     }
 
     // Progress<T> posts asynchronously and could deliver the last report after the dialog.
@@ -460,38 +486,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
 
-        if (writer.NaNDropped > 0)
-        {
-            // Once per import, at Warning: a NaN is a property of the user's file, not a fault in
-            // the app, so it is not a Sentry event — and a channel whose every reading is NaN must
-            // not write a line per sample.
-            _logger.Warning(
-                $"SD card import of '{logSession.FileName}' left out {writer.NaNDropped:N0} reading(s) of NaN, " +
-                "which the database cannot store.");
-        }
-
-        if (writer.NotScaled > 0)
-        {
-            // Once per import, as for NaN: a bad expression can reject every sample of a long log.
-            _logger.Warning(
-                $"SD card import of '{logSession.FileName}' left out {writer.NotScaled:N0} reading(s) that the " +
-                $"recorded scale expression could not scale. The first: {writer.FirstNotScaled}.");
-        }
-
-        if (writer.OtherUnit > 0)
-        {
-            _logger.Warning(
-                $"SD card file '{logSession.FileName}' has raw ADC counts and volts, and no calibration to convert " +
-                $"the counts. {writer.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
-        }
-
-        if (timestampQuality.HasDegenerateTimeAxis)
-        {
-            _logger.Warning(
-                $"Imported session '{session.Name}' (ID={session.ID}) carries substituted timestamps: " +
-                $"{timestampQuality.EntriesWithoutDeviceTimestamp:N0} of {timestampQuality.TotalEntries:N0} " +
-                "entries arrived without a device timestamp and were placed at the session start time.");
-        }
+        WarnAboutLosses(logSession.FileName, session, writer, timestampQuality);
 
         var truncated = feedback?.Latest?.TruncatedFinalRow == true;
         var skipped = feedback?.Latest?.RowsSkipped ?? 0;
@@ -501,76 +496,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 $"Skipped rows: {skipped}. Incomplete last record: {truncated}.");
         }
 
-        bool sessionPersisted;
-        string outcomeGuidance;
-        var guidanceNamesFile = false;
-        IReadOnlyList<LoggingSession> replaced = [];
-
-        if (writer.Written == 0)
-        {
-            // A log that parsed to nothing. The file itself may be perfectly legitimate — a 0-byte
-            // log is what an interrupted logging session leaves on a FAT card — so this is not an
-            // error, and the caller is told the count so it can say "no samples" rather than
-            // "successfully imported". What the row must NOT do is persist: every reader of the
-            // Sessions table filters zero-sample sessions out, and the startup purge in
-            // LoggingManager.LoadPersistedLoggingSessions deletes them, so keeping it means
-            // showing the user a session that quietly disappears on the next launch.
-            _logger.Warning(
-                $"No samples found in SD card file '{logSession.FileName}'. " +
-                $"DeviceConfig present: {config != null}. Removing the empty session row.");
-
-            // A log whose every reading was NaN held samples, so "no samples" would be untrue.
-            var whyEmpty = writer.NotScaled > 0
-                ? "The scale expression of the recording gave no valid result for any reading, so nothing could be stored"
-                : writer.NaNDropped > 0
-                ? "Every reading in the log was NaN (it had no numeric value), so nothing could be stored"
-                : truncated || skipped > 0 ? "No complete readings could be recovered" : "The log contained no samples";
-
-            sessionPersisted = false;
-            outcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
-        }
-        else
-        {
-            // Record the sample count on the session so the list view can show it without falling
-            // back to the lazy backfill on the next reload — we already have the exact count
-            // locally — and, in the same write, retire the Importing marker.
-            // The same rule as SdCardImportResult.HasIncompleteData.
-            var leftOutData = truncated || skipped > 0 || writer.NotScaled > 0 || writer.OtherUnit > 0;
-            sessionPersisted = _sessions.Finish(
-                session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
-                leftOutData);
-
-            if (sessionPersisted)
-            {
-                replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
-                if (leftOutData) { (session.PartialSourceLogPath, session.SourceLogPath) = (session.SourceLogPath, null); } // as in the row
-            }
-
-            if (writer.RawCounts)
-            {
-                _logger.Warning(
-                    $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
-                    "supplied one, so its analog values were stored as raw ADC counts, not volts.");
-            }
-
-            var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && writer.AnalogSource != AnalogChannelSource.None;
-            guidanceNamesFile = writer.ScalingNotUsed || noRecordOfScaling || writer.NotScaled > 0 || writer.OtherUnit > 0;
-            outcomeGuidance = SdCardImportGuidance.Join(
-                !writer.RawCounts ? null
-                    : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
-                    : SdCardImportGuidance.CalibrationUnknownRawCounts,
-                writer.ScalingNotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
-                    : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
-                writer.NotScaled > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
-                writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
-                writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
-                writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
-                laterPart != null ? SdCardImportGuidance.LaterPartOfARecording : null,
-                replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
-                sessionPersisted ? null : SdCardImportGuidance.SessionNotFinished);
-        }
-
-        return new SdCardImportResult
+        // What the log held. How the session ended is filled in by the method that ends it.
+        var result = new SdCardImportResult
         {
             Session = session,
             TruncatedFinalRow = truncated,
@@ -581,10 +508,129 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             ReadingsDropped = writer.NaNDropped,
             ReadingsNotScaled = writer.NotScaled,
             ReadingsInOtherUnit = writer.OtherUnit,
-            SessionPersisted = sessionPersisted,
+            SessionPersisted = false,
+            OutcomeGuidance = string.Empty,
+        };
+
+        return writer.Written == 0
+            ? RemoveEmptySession(result, logSession)
+            : FinishSession(result, logSession, writer, hints, ct);
+    }
+
+    /// <summary>Warns of what the import left out or had to guess, one line for each kind.</summary>
+    /// <remarks>
+    /// Once per import and at Warning: each is a property of the user's file, not a fault in the app, so
+    /// it is not a Sentry event, and a channel with no valid reading must not write a line per sample.
+    /// </remarks>
+    private void WarnAboutLosses(
+        string fileName, LoggingSession session, SdCardSampleWriter writer, ImportTimestampQuality timestampQuality)
+    {
+        if (writer.NaNDropped > 0)
+        {
+            _logger.Warning(
+                $"SD card import of '{fileName}' left out {writer.NaNDropped:N0} reading(s) of NaN, " +
+                "which the database cannot store.");
+        }
+
+        if (writer.NotScaled > 0)
+        {
+            _logger.Warning(
+                $"SD card import of '{fileName}' left out {writer.NotScaled:N0} reading(s) that the " +
+                $"recorded scale expression could not scale. The first: {writer.FirstNotScaled}.");
+        }
+
+        if (writer.OtherUnit > 0)
+        {
+            _logger.Warning(
+                $"SD card file '{fileName}' has raw ADC counts and volts, and no calibration to convert " +
+                $"the counts. {writer.OtherUnit:N0} reading(s) in the other unit than the first one were left out.");
+        }
+
+        if (timestampQuality.HasDegenerateTimeAxis)
+        {
+            _logger.Warning(
+                $"Imported session '{session.Name}' (ID={session.ID}) carries substituted timestamps: " +
+                $"{timestampQuality.EntriesWithoutDeviceTimestamp:N0} of {timestampQuality.TotalEntries:N0} " +
+                "entries arrived without a device timestamp and were placed at the session start time.");
+        }
+    }
+
+    /// <summary>Removes the row of a log that held no sample, and says why there is none.</summary>
+    /// <remarks>
+    /// The file itself may be perfectly legitimate (a 0-byte log is what an interrupted logging session
+    /// leaves on a FAT card), so this is not an error, and the caller is told the count so it can say "no
+    /// samples" rather than "successfully imported". What the row must NOT do is persist: every reader of
+    /// the Sessions table filters zero-sample sessions out, and the startup purge in
+    /// LoggingManager.LoadPersistedLoggingSessions deletes them, so keeping it means showing the user a
+    /// session that quietly disappears on the next launch.
+    /// </remarks>
+    private SdCardImportResult RemoveEmptySession(SdCardImportResult result, SdCardLogSession logSession)
+    {
+        _logger.Warning(
+            $"No samples found in SD card file '{logSession.FileName}'. " +
+            $"DeviceConfig present: {logSession.DeviceConfig != null}. Removing the empty session row.");
+
+        // A log whose every reading was NaN held samples, so "no samples" would be untrue.
+        var whyEmpty = result switch
+        {
+            { ReadingsNotScaled: > 0 } => "The scale expression of the recording gave no valid result for any reading, so nothing could be stored",
+            { ReadingsDropped: > 0 } => "Every reading in the log was NaN (it had no numeric value), so nothing could be stored",
+            { TruncatedFinalRow: true } or { RowsSkipped: > 0 } => "No complete readings could be recovered",
+            _ => "The log contained no samples",
+        };
+
+        return result with
+        {
+            OutcomeGuidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(result.Session)),
+        };
+    }
+
+    /// <summary>Marks the session as finished, and says what the user must know about its values.</summary>
+    private SdCardImportResult FinishSession(
+        SdCardImportResult result, SdCardLogSession logSession, SdCardSampleWriter writer, ImportChannelHints hints,
+        CancellationToken ct)
+    {
+        // Record the sample count on the session so the list view can show it without falling
+        // back to the lazy backfill on the next reload — we already have the exact count
+        // locally — and, in the same write, retire the Importing marker.
+        var session = result.Session;
+        var persisted = _sessions.Finish(
+            session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
+            result.HasIncompleteData);
+
+        IReadOnlyList<LoggingSession> replaced = [];
+        if (persisted)
+        {
+            replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
+            if (result.HasIncompleteData) { (session.PartialSourceLogPath, session.SourceLogPath) = (session.SourceLogPath, null); } // as in the row
+        }
+
+        if (writer.RawCounts)
+        {
+            _logger.Warning(
+                $"SD card file '{logSession.FileName}' states no calibration and no connected device " +
+                "supplied one, so its analog values were stored as raw ADC counts, not volts.");
+        }
+
+        var noRecordOfScaling = hints is { Scales: null, DeviceHasScaling: true } && writer.AnalogSource != AnalogChannelSource.None;
+        return result with
+        {
+            SessionPersisted = persisted,
             ReplacedSessions = replaced,
-            OutcomeGuidance = outcomeGuidance,
-            GuidanceNamesFile = guidanceNamesFile
+            GuidanceNamesFile = writer.ScalingNotUsed || noRecordOfScaling || writer.NotScaled > 0 || writer.OtherUnit > 0,
+            OutcomeGuidance = SdCardImportGuidance.Join(
+                !writer.RawCounts ? null
+                    : hints.SameNameInAnotherFolder ? SdCardImportGuidance.SameNameRawCounts
+                    : SdCardImportGuidance.CalibrationUnknownRawCounts,
+                writer.ScalingNotUsed ? SdCardImportGuidance.RecordedScalingNotUsed
+                    : noRecordOfScaling ? SdCardImportGuidance.NoRecordOfScaling : null,
+                writer.NotScaled > 0 ? SdCardImportGuidance.ReadingsNotScaledLeftOut : null,
+                writer.OtherUnit > 0 ? SdCardImportGuidance.OtherUnitLeftOut : null,
+                writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
+                writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                SdCardLogPart.Of(logSession.FileName) != null ? SdCardImportGuidance.LaterPartOfARecording : null,
+                replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
+                persisted ? null : SdCardImportGuidance.SessionNotFinished),
         };
     }
 
@@ -625,13 +671,6 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IReadOnlyDictionary<string, string>? Colors = null,
         string? DeviceLabel = null,
         SdCardLogSource? Source = null);
-
-    /// <summary>
-    /// The analog channels of <paramref name="recorded"/> to give the parse, or <c>null</c> when
-    /// there is no record or it holds no analog channel.
-    /// </summary>
-    private static IReadOnlyList<int>? RecordedAnalog(SdCardLogChannels? recorded) =>
-        recorded is { Analog.Count: > 0 } ? recorded.Analog : null;
 
     /// <summary>
     /// Whether a record of <paramref name="analog"/> channels can be the set that wrote a log whose
@@ -934,7 +973,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 /// timestamp-quality diagnostics gathered while importing, so callers can
 /// warn the user when the file's time axis could not be reconstructed.
 /// </summary>
-public sealed class SdCardImportResult
+public sealed record SdCardImportResult
 {
     /// <summary>
     /// The logging session the import created. Persisted only when
