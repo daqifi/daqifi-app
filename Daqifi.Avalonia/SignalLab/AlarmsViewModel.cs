@@ -94,6 +94,16 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
+    /// <summary>Keeps the name that the channel has now, for the time when the channel is off.</summary>
+    /// <returns>True when it is another name.</returns>
+    internal bool TakeName()
+    {
+        if (Signal is not { } signal || signal.Name == Definition.Name) { return false; }
+        Definition = Definition with { Name = signal.Name };
+        OnPropertyChanged(nameof(Name));
+        return true;
+    }
+
     internal AlarmTask? Task { get; set; }
 
     internal SignalKey TaskKey { get; set; }
@@ -240,6 +250,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         {
             var signal = Signals.FirstOrDefault(s => s.Identity == alarm.Definition.Signal);
             if (alarm.Signal != signal) { alarm.Signal = signal; }
+            alarm.TakeName();
             if (signal is null || !alarm.IsOn) { Stop(alarm); }
             else if (alarm.Task is null || alarm.TaskKey != signal.Key) { Start(alarm, signal.Key); }
         }
@@ -277,6 +288,12 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         foreach (var alarm in Alarms) { alarm.HasFailed = alarm.Task is { HasFailed: true }; }
         if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
+    }
+
+    /// <summary>The user gave a channel another name.</summary>
+    internal void TakeNames()
+    {
+        if (Alarms.Count(a => a.TakeName()) > 0) { Changed?.Invoke(); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
