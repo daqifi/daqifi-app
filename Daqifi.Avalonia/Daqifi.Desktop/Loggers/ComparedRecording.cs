@@ -132,6 +132,10 @@ internal sealed class ComparedRecording
     /// <summary>Every sample of a short time, as <see cref="ReadDetail"/> read it.</summary>
     internal sealed record Detail(double From, double To, SessionDataRepository.SampleEnvelope Samples);
 
+    /// <summary>The points of a channel of the open recording, over all of this one or over <paramref name="detail"/>.</summary>
+    internal IReadOnlyList<DataPoint> Points((string, string) key, Detail? detail = null) =>
+        _sources.TryGetValue(key, out var source) ? (detail?.Samples ?? _all).Points.GetValueOrDefault(source) ?? [] : [];
+
     /// <summary>The samples to draw and to compute with: those of <paramref name="detail"/> when it is for this range.</summary>
     private SessionDataRepository.SampleEnvelope SamplesFor(double from, double to, Detail? detail) =>
         detail is not null && detail.From <= from && detail.To >= to ? detail.Samples : _all;

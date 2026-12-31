@@ -1,3 +1,4 @@
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.SignalLab;
@@ -25,6 +26,9 @@ public partial class DatabaseLogger
 
     /// <summary>How far the compared recording is moved to the right, in milliseconds.</summary>
     private double _comparisonShift;
+
+    /// <summary>What <see cref="ComparisonNote"/> says of the channels, whatever the shift is.</summary>
+    private string _comparedUnitsNote = string.Empty;
 
     /// <summary>The recording that shows pale under the open one, or null.</summary>
     [ObservableProperty]
@@ -132,7 +136,7 @@ public partial class DatabaseLogger
             PlotModel.Series.Insert(0, line);
         }
 
-        ComparisonNote =
+        ComparisonNote = _comparedUnitsNote =
             recording.OtherUnits.Count > 0 ? $"Not compared, because the units differ: {string.Join(", ", recording.OtherUnits)}."
             : _comparedLines.Count == 0 ? "The two sessions have no channel in common."
             : string.Empty;
@@ -186,6 +190,71 @@ public partial class DatabaseLogger
         _comparisonShift = seconds * 1000;
         PlaceComparedAgain();
     }
+
+    /// <summary>
+    /// Finds the shift by itself: the place where the other recording has the shape of what shows of the open one. So the
+    /// user can zoom to one event first, and that event is on top of the same event then.
+    /// </summary>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task LineUpAsync()
+    {
+        if (_compared is not { } compared) { return; }
+        var (from, to) = VisibleTime();
+        var lines = LegendItems.Where(item => item.IsVisible && _comparedLines.ContainsKey((item.DeviceSerialNo, item.ChannelName)))
+            .Select(item => (Key: (item.DeviceSerialNo, item.ChannelName), Open: OpenPointsOf(item), IsDigital: IsDigital(item))).Where(line => line.Open.Count > 0).ToList();
+        if (lines.Count > 0)
+        {
+            // Not the empty space next to the recording, which is there after a zoom out.
+            from = Math.Max(from, lines.Min(line => line.Open[0].X));
+            to = Math.Min(to, lines.Max(line => line.Open[^1].X));
+        }
+
+        var part = compared.IsExact ? 0 : (compared.End - compared.Start) / SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL;
+        if (lines.Count > 0 && to - from < RecordingAlignment.ShortestRange(compared.End - compared.Start, part))
+        {
+            ComparisonNote = "Too little shows to line up with this long session. Zoom out and try again.";
+            return;
+        }
+
+        ForgetComparedDetail();
+        var cts = _comparedDetailCts = new CancellationTokenSource();
+        IsReadingComparison = true;
+        var (found, isFailed) = await ReadCompared(cts, token =>
+        {
+            List<RecordingAlignment.Pair> Pairs(ComparedRecording.Detail? detail) =>
+                lines.ConvertAll(line => new RecordingAlignment.Pair(line.Open, compared.Points(line.Key, detail), line.IsDigital));
+            if (RecordingAlignment.Find(Pairs(null), from, to, part, token) is not { } near) { return null; }
+
+            // A long recording is held as parts. For the exact shift, read every sample of the place that was found.
+            var detail = compared.IsExact ? null : compared.ReadDetail(
+                _sessionDataRepository, from - near.Shift - 3 * near.Step, to - near.Shift + 3 * near.Step, MAIN_PLOT_BUCKET_COUNT, token);
+            return ShiftText(RecordingAlignment.Refine(Pairs(detail), from, to, near, token));
+        });
+        UiThread.Invoke(() =>
+        {
+            if (_comparedDetailCts != cts) { return; }
+
+            _comparedDetailCts = null;
+            IsReadingComparison = false;
+            ComparisonNote = isFailed ? "The app could not read this session."
+                : found is null ? "No shift found: the two sessions do not look alike in what shows."
+                : _comparedUnitsNote;
+            if (found is null || found == ComparisonShiftText) { PlaceComparedAgain(); }
+            else { ComparisonShiftText = found; }
+        });
+    }
+
+    /// <summary>Milliseconds as the text of the shift, with the digits that the search can tell.</summary>
+    private static string ShiftText(RecordingAlignment.Place place)
+    {
+        var digits = (int)Math.Clamp(Math.Floor(-Math.Log10(place.Step / 1000)), 0, 6);
+        // The sum makes 0 of a negative 0.
+        return (Math.Round(place.Shift / 1000, digits) + 0.0).ToString("0.######", CultureInfo.CurrentCulture);
+    }
+
+    /// <summary>The points on the plot, without the breaks at the gaps. The list belongs to the caller.</summary>
+    private static List<DataPoint> OpenPointsOf(LoggedSeriesLegendItem item) =>
+        item.ActualSeries.ItemsSource is IReadOnlyList<DataPoint> points ? [.. points.Where(point => point.IsDefined())] : [];
 
     private void PlaceComparedAgain()
     {

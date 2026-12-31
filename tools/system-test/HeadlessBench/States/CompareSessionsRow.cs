@@ -81,6 +81,13 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
 
+        shell.DbLogger.ComparisonShiftText = "0";
+        Click(main, (Button)ByAutomationId(main, "LineUpButton")!);
+        var linedUp = PumpUntil(() => !shell.DbLogger.IsReadingComparison && shell.DbLogger.ComparisonShiftText != "0", TimeSpan.FromSeconds(10));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "line-up", linedUp && double.Parse(shell.DbLogger.ComparisonShiftText) is > 0.39 and < 0.41,
+            $"it finds a shift of {shell.DbLogger.ComparisonShiftText} s", Capture(main, "compare-2b-line-up"));
+
         // The smallest window keeps the close button in reach.
         (main.Width, main.Height) = (720, 480);
         PumpFor(TimeSpan.FromMilliseconds(700));

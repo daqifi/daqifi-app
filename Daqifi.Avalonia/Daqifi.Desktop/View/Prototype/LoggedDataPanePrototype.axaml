@@ -605,6 +605,13 @@
                                                  ToolTip.Tip="Move the compared session to the right, in seconds. A minus moves it to the left."
                                                  FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center"/>
                                         <Button Theme="{StaticResource PlotIconButton}" Margin="4,0,0,0"
+                                                Command="{Binding DbLogger.LineUpCommand}"
+                                                AutomationProperties.AutomationId="LineUpButton"
+                                                AutomationProperties.Name="Line up the two sessions"
+                                                ToolTip.Tip="Line up: find the shift that puts what shows on top of the same event in the other session">
+                                            <i:Icon Value="mdi-magnet" FontSize="13" Foreground="{DynamicResource TextSecondary}"/>
+                                        </Button>
+                                        <Button Theme="{StaticResource PlotIconButton}"
                                                 Command="{Binding DbLogger.StopComparingCommand}"
                                                 AutomationProperties.AutomationId="StopComparingButton"
                                                 AutomationProperties.Name="End the comparison"
