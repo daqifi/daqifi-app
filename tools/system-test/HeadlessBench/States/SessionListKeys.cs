@@ -49,7 +49,7 @@ internal static partial class HeadlessBench
     }
 
     /// <summary>
-    /// LOGGED-KEYS: the session list's search box and keys. Eight checks:
+    /// LOGGED-KEYS: the session list's search box and keys. The checks:
     /// <list type="bullet">
     /// <item><c>search</c> — typing filters the list by name and by the date the row shows, ignoring
     /// case; text that matches nothing says so; Escape and the × each empty the box and give the
@@ -57,6 +57,8 @@ internal static partial class HeadlessBench
     /// <item><c>enter</c> — Down from the search box moves into the list; the arrow keys move the
     /// highlight and open nothing; Enter opens the highlighted session on the plot, and a second Enter
     /// while it loads starts no second load; Enter on a row's focused cog button stays the cog's.</item>
+    /// <item><c>row-buttons</c> — Tab, Shift+Tab, the arrows and Escape move between a row and its buttons, and a
+    /// comparison can be started and ended by keys without losing the focus.</item>
     /// <item><c>delete</c> — Delete asks before it deletes (cancel keeps the session in the list and
     /// the database); Backspace, the Mac "delete" key, asks too, and accepting deletes only that
     /// session.</item>
@@ -88,7 +90,7 @@ internal static partial class HeadlessBench
         {
             var lost = $"setup: the four seeded sessions did not all reach the list ({ListedSessions(shell)}), " +
                        $"or the pane has no SessionList ({list is not null}) or SessionSearchBox ({search is not null})";
-            foreach (var check in new[] { "search", "enter", "delete", "f2", "dates", "drawer", "focus-ring", "layout", "ui-thread" })
+            foreach (var check in new[] { "search", "enter", "row-buttons", "delete", "f2", "dates", "drawer", "focus-ring", "layout", "ui-thread" })
             {
                 Step(1, "LOGGED-KEYS", check, false, lost, null);
             }
@@ -101,6 +103,7 @@ internal static partial class HeadlessBench
         RunDialogFocusCheck(main, shell, search);
         RunSessionSearchCheck(main, shell, list, search, kiln);
         RunSessionEnterCheck(main, shell, list, search);
+        RunRowButtonsCheck(main, shell, list);
         RunSessionDeleteCheck(main, shell, list, tank);
         RunSessionDrawerCheck(main, shell, list, search, pump);
         RunSessionFocusRingCheck(main, shell, list, search, pump);
@@ -310,6 +313,65 @@ internal static partial class HeadlessBench
         Pump();
 
         Step(1, "LOGGED-KEYS", "enter", inList && moved && notOpened && opened && once && cogOk, string.Join("; ", evidence), shot);
+    }
+
+    private static void RunRowButtonsCheck(Window main, DaqifiViewModel shell, ListBox list)
+    {
+        var other = Listed(list).First(session => !ReferenceEquals(session, shell.DbLogger.CurrentSession));
+        FocusRow(list, other);
+
+        var ok = true;
+        var evidence = new List<string>();
+        void Expect(string step, string name)
+        {
+            var focused = main.FocusManager?.GetFocusedElement() as Control;
+            var at = focused is ListBoxItem { DataContext: LoggingSession session }
+                ? $"row '{session.Name}'"
+                : focused is null ? "nothing" : AutomationProperties.GetName(focused) ?? focused.GetType().Name;
+            ok &= at == name;
+            evidence.Add(at == name ? $"{step}: {at}" : $"{step}: {at}, expected {name}");
+        }
+
+        void Press(Key key, PhysicalKey physical, string name)
+        {
+            PressKey(main, key, physical);
+            Expect(key.ToString(), name);
+        }
+
+        var row = $"row '{other.Name}'";
+        Press(Key.Tab, PhysicalKey.Tab, "Compare with the open session");
+        Press(Key.Right, PhysicalKey.ArrowRight, "Session settings");
+        Press(Key.Tab, PhysicalKey.Tab, "Open in spreadsheet");
+        Press(Key.Right, PhysicalKey.ArrowRight, "Export session");
+        Press(Key.Right, PhysicalKey.ArrowRight, "Delete session");
+        Press(Key.Right, PhysicalKey.ArrowRight, "Delete session");
+        Press(Key.Left, PhysicalKey.ArrowLeft, "Export session");
+        Press(Key.Escape, PhysicalKey.Escape, row);
+        Press(Key.Right, PhysicalKey.ArrowRight, "Compare with the open session");
+        main.KeyPress(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
+        main.KeyRelease(Key.Tab, RawInputModifiers.Shift, PhysicalKey.Tab, null);
+        Pump();
+        Expect("Shift+Tab", row);
+
+        // A button that is off while the other session is read would lose the focus.
+        Press(Key.Tab, PhysicalKey.Tab, "Compare with the open session");
+        var compare = shell.LoggedData.CompareLoggingSessionCommand;
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpUntil(() => !compare.IsRunning && shell.DbLogger.Comparison.IsComparing, KeysStepTimeout);
+        PumpFor(TimeSpan.FromMilliseconds(100));
+        ok &= shell.DbLogger.Comparison.IsComparing;
+        Expect($"Enter (comparing={shell.DbLogger.Comparison.IsComparing})", "Compare with the open session");
+
+        // The button that ends the comparison goes away with it.
+        main.GetVisualDescendants().OfType<Button>()
+            .FirstOrDefault(button => AutomationProperties.GetName(button) == "End the comparison")?.Focus(NavigationMethod.Tab);
+        Pump();
+        PressKey(main, Key.Enter, PhysicalKey.Enter);
+        PumpFor(TimeSpan.FromMilliseconds(100));
+        ok &= !shell.DbLogger.Comparison.IsComparing;
+        Expect($"end (comparing={shell.DbLogger.Comparison.IsComparing})", row);
+
+        Step(1, "LOGGED-KEYS", "row-buttons", ok, string.Join("; ", evidence), null);
     }
 
     private static void RunSessionDeleteCheck(Window main, DaqifiViewModel shell, ListBox list, LoggingSession tank)

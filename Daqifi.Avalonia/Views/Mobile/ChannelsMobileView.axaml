@@ -574,7 +574,8 @@
                         </MultiBinding>
                       </Border.IsVisible>
                     </Border>
-                    <Button Width="44"
+                    <Button AutomationProperties.Name="{Binding StringFormat='Color {0}'}"
+                            Width="44"
                             Height="44"
                             HorizontalAlignment="Center"
                             CornerRadius="8"
@@ -688,7 +689,7 @@
             </Grid>
             <!-- Issue #915: ScrollSafe, so a swipe that starts on the slider scrolls the pane
                  and does not change the duty cycle of a live output. -->
-            <Slider AutomationProperties.AutomationId="PwmDutyCycleSlider"
+            <Slider AutomationProperties.Name="PWM duty cycle" AutomationProperties.AutomationId="PwmDutyCycleSlider"
                     mobile:TouchSlider.ScrollSafe="True"
                     Minimum="1"
                     Maximum="100"
@@ -716,7 +717,7 @@
                            Margin="8,0,0,0" />
                 <!-- LostFocus: one timer drives all PWM pins, so a half-typed number must not go to
                      the board. Android only: the number pad of an iPhone has no Done key. -->
-                <TextBox x:Name="PwmFrequencyBox"
+                <TextBox x:Name="PwmFrequencyBox" AutomationProperties.Name="PWM frequency in hertz"
                          AutomationProperties.AutomationId="PwmFrequencyInput"
                          TextInputOptions.ContentType="{OnPlatform Normal, Android=Digits}"
                          KeyDown="OnPwmFrequencyKeyDown"
@@ -763,7 +764,7 @@
                   <Binding Path="!SelectedChannel.IsScalingLocked" />
                 </MultiBinding>
               </Border.IsEnabled>
-              <TextBox x:Name="ScaleExpressionBox"
+              <TextBox x:Name="ScaleExpressionBox" AutomationProperties.Name="Scale expression"
                        Text="{Binding SelectedChannel.ScaleExpression}"
                        Background="Transparent"
                        BorderThickness="0"

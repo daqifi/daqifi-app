@@ -361,6 +361,7 @@
           Grid.ColumnSpan="2" Grid.RowSpan="3"
           IsVisible="False" ZIndex="30" views:CoverGrid.IsCover="True">
       <Button Background="{DynamicResource Scrim}" HorizontalAlignment="Stretch"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
               VerticalAlignment="Stretch" BorderThickness="0" Click="OnCloseSettings" />
       <Border x:Name="SettingsDrawer" HorizontalAlignment="Right" VerticalAlignment="Stretch"
               Background="{DynamicResource SurfaceRaised}"
@@ -373,7 +374,7 @@
               <TextBlock Text="Settings" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
-            <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
+            <Button Grid.Column="1" Content="&#xD7;" FontSize="18" AutomationProperties.Name="Close"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
                     Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings"
                     views:CoverGrid.TakesFocus="True" />
@@ -521,6 +522,7 @@
           Grid.ColumnSpan="2" Grid.RowSpan="3"
           IsVisible="False" ZIndex="30" views:CoverGrid.IsCover="True">
       <Button Background="{DynamicResource Scrim}" HorizontalAlignment="Stretch"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
               VerticalAlignment="Stretch" BorderThickness="0" Click="OnCloseNotifications" />
       <Border x:Name="NotificationsDrawer" HorizontalAlignment="Right" VerticalAlignment="Stretch"
               Background="{DynamicResource SurfaceRaised}"
@@ -533,7 +535,7 @@
               <TextBlock Text="Notifications" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
-            <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
+            <Button Grid.Column="1" Content="&#xD7;" FontSize="18" AutomationProperties.Name="Close"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
                     Foreground="{DynamicResource TextSecondary}" Click="OnCloseNotifications"
                     views:CoverGrid.TakesFocus="True" />
