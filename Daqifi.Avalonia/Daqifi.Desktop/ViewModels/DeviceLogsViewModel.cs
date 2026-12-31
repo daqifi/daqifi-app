@@ -300,8 +300,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string _importOutcomeTitle = string.Empty;
 
     /// <summary>
-    /// Whether the mobile notice is amber: an Import All that stopped (#1346), or an import or a CSV
-    /// export that the user cancelled. Neither is a failure, and neither is complete.
+    /// Whether the mobile notice is amber: an Import All that stopped (#1346) or left something on the card, or an
+    /// import or a CSV export that is not complete or that the user cancelled. None is a failure, and none is complete.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsWarning;
@@ -1925,7 +1925,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeTitle = outcome.Title;
-        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
+        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled || outcome.IsIncomplete;
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportedSession = importedSession;
         ImportOutcomeMessage = outcome.Message;
