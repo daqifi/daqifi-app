@@ -287,6 +287,42 @@ public sealed class AlarmOutputTests : IDisposable
         Assert.False(_alarms.HasEditOutput);
     }
 
+    /// <summary>The two alarms of a thermostat. The worker can get both crossings at one time, and the later one wins.</summary>
+    [Theory]
+    [InlineData(0, 4, 1, true)]
+    [InlineData(0, 1, 4, false)]
+    [InlineData(1, 4, 1, true)]
+    [InlineData(1, 1, 4, false)]
+    public void TwoAlarmsOnOneOutput_SeeTheSamplesInTheOrderOfTime(int signalAbove, double first, double second, bool isHigh)
+    {
+        var rules = new[]
+        {
+            (_signals[0].Key, new Daqifi.Core.Automation.OutputRule(Daqifi.Core.Automation.LimitSide.Below, 2, 0, true, false, false)),
+            (_signals[signalAbove].Key, new Daqifi.Core.Automation.OutputRule(Daqifi.Core.Automation.LimitSide.Above, 3, 0, false, false, false)),
+        };
+        // The engine keeps samples only while it has a task.
+        _alarms.BeginAdd(_signals[0]);
+        _alarms.EditLevel = "9";
+        _alarms.SaveCommand.Execute(null);
+        // Both orders of the rules: neither may win because of its place.
+        foreach (var order in new[] { rules, [.. rules.Reverse()] })
+        {
+            // Not added to the engine, so its worker does not run it in the middle of the samples.
+            var task = new OutputRuleTask(order, TimeSpan.FromMinutes(1), () => { });
+            _engine.StartRun();
+            task.Begin(_engine);
+            foreach (var value in new[] { first, second })
+            {
+                // More than one block for one signal, and a crossing in the last sample of each part.
+                for (var i = 0; i < 700; i++) { Send(0, 2.5); }
+                Send(value > 3 ? signalAbove : 0, value);
+            }
+
+            task.RunOnce(_engine);
+            Assert.Equal(isHigh, task.TakeLevel());
+        }
+    }
+
     /// <summary>The file of an app from before this has neither part, and that app must read the file of this one.</summary>
     [Fact]
     public void Settings_KeepTheActions_AndReadAFileWithoutThem()

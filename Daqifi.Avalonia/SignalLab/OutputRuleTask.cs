@@ -18,9 +18,9 @@ internal sealed class OutputRuleTask(
     private const int BlockSize = 512;
 
     private readonly object _gate = new();
-    private readonly double[] _values = new double[BlockSize];
-    private readonly long[] _ticks = new long[BlockSize];
-    private readonly long[] _positions = new long[rules.Count];
+    /// <summary>Each signal one time, so that its rules look at the same samples.</summary>
+    private readonly Source[] _sources =
+        [.. rules.Select((rule, index) => (rule.Signal, Index: index)).GroupBy(r => r.Signal, r => r.Index).Select(g => new Source(g.Key, [.. g]))];
 
     /// <summary>The run, or null when no stream runs.</summary>
     private OutputRuleSet? _run;
@@ -36,7 +36,7 @@ internal sealed class OutputRuleTask(
     {
         lock (_gate)
         {
-            for (var i = 0; i < rules.Count; i++) { _positions[i] = engine.RingOf(rules[i].Signal).Written; }
+            foreach (var source in _sources) { source.Position = engine.RingOf(source.Signal).Written; }
             _run = new OutputRuleSet(rules.Select(r => r.Rule), silence);
             _level = null;
             IsSilent = false;
@@ -75,18 +75,7 @@ internal sealed class OutputRuleTask(
         lock (_gate)
         {
             if (_run is not { } run) { return; }
-            var hasSamples = false;
-            for (var i = 0; i < rules.Count; i++)
-            {
-                var ring = engine.RingOf(rules[i].Signal);
-                var count = 0;
-                while ((count = ring.ReadFrom(ref _positions[i], _values, _ticks)) > 0)
-                {
-                    hasSamples = true;
-                    foreach (var value in _values.AsSpan(0, count)) { run.AddValue(i, value); }
-                }
-            }
-
+            var hasSamples = AddSamples(engine, run);
             KeepWorkerAwake();
             if (hasSamples) { IsSilent = false; }
             if (run.TakeLevel() is not { } level) { return; }
@@ -95,6 +84,70 @@ internal sealed class OutputRuleTask(
         }
 
         changed();
+    }
+
+    /// <summary>
+    /// Gives the rules the new samples of all signals in the order of their time. Two rules can want different levels,
+    /// and the later crossing wins. Returns whether there was one.
+    /// </summary>
+    private bool AddSamples(SignalLabEngine engine, OutputRuleSet run)
+    {
+        // The stream goes on meanwhile. What comes after this moment waits for the next time: here one signal could
+        // have it already and another one not yet.
+        var until = _sources.Max(s => engine.RingOf(s.Signal).NewestTicks) ?? long.MinValue;
+        foreach (var source in _sources) { source.Fill(engine); }
+
+        var hasSamples = false;
+        while (_sources.Where(s => s.HasSample).MinBy(s => s.Ticks) is { } next && next.Ticks <= until)
+        {
+            hasSamples = true;
+            foreach (var rule in next.Rules) { run.AddValue(rule, next.Value); }
+            next.Advance(engine);
+        }
+
+        foreach (var source in _sources) { source.GiveBack(); }
+        return hasSamples;
+    }
+
+    /// <summary>One signal, with the samples that its rules did not see yet.</summary>
+    private sealed class Source(SignalKey signal, int[] rules)
+    {
+        private readonly double[] _values = new double[BlockSize];
+        private readonly long[] _ticks = new long[BlockSize];
+        private int _count;
+        private int _next;
+
+        public SignalKey Signal { get; } = signal;
+
+        public int[] Rules { get; } = rules;
+
+        /// <summary>The number of the first sample in its ring that is not here yet.</summary>
+        public long Position { get; set; }
+
+        public bool HasSample => _next < _count;
+
+        public double Value => _values[_next];
+
+        public long Ticks => _ticks[_next];
+
+        public void Fill(SignalLabEngine engine)
+        {
+            var position = Position;
+            _count = engine.RingOf(Signal).ReadFrom(ref position, _values, _ticks);
+            (Position, _next) = (position, 0);
+        }
+
+        public void Advance(SignalLabEngine engine)
+        {
+            if (++_next == _count && _count == BlockSize) { Fill(engine); }
+        }
+
+        /// <summary>The samples that nobody took are read again the next time.</summary>
+        public void GiveBack()
+        {
+            Position -= _count - _next;
+            _count = _next = 0;
+        }
     }
 
     /// <summary>No sample wakes the worker when the samples stop, and that is what a rule must find out.</summary>
