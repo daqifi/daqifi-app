@@ -145,9 +145,42 @@ public static class FirmwareUpdateMessages
     /// whether they changed: the device did not report its settings before or after the update.
     /// </summary>
     /// <param name="device">The name of the device, from <see cref="DeviceLabels.For"/>.</param>
-    public static string WifiSettingsMayBeErased(string device) =>
-        $"The firmware update can erase the WiFi settings and the calibration of {device}. " +
+    /// <param name="isCalibrationKnown">Whether the app knows that the calibration is as before.</param>
+    public static string WifiSettingsMayBeErased(string device, bool isCalibrationKnown = false) =>
+        (isCalibrationKnown
+            ? $"The firmware update can erase the WiFi settings of {device}. "
+            : $"The firmware update can erase the WiFi settings and the calibration of {device}. ") +
         "Set the WiFi settings again.";
+
+    /// <summary>The question when the app could not save the calibration before a write.</summary>
+    internal static string CalibrationNotSaved(string device) =>
+        $"The app could not save the calibration of {device}. The update can erase the calibration, and then the " +
+        "device must be calibrated again before you use its readings. If you do not know that the device has " +
+        "no calibration, cancel, connect the device again and try again.\n\nUpdate the firmware anyway?";
+
+    /// <summary>What a restore of the calibration did.</summary>
+    internal static string CalibrationResult(string device, CalibrationRestore restore) => restore switch
+    {
+        CalibrationRestore.Restored =>
+            $"The update erased the calibration of {device}. The app restored it and made sure that it is correct.",
+        CalibrationRestore.KeptOther =>
+            $"{device} now has another calibration than before the update. The app did not change it.",
+        _ => $"{device} still has its calibration.",
+    };
+
+    /// <summary>When a restore failed. The notification with the button is there then.</summary>
+    internal static string CalibrationNotRestored(string device) =>
+        $"The app could not restore the calibration of {device}. Do not use its readings before it is restored. " +
+        $"The app still has the calibration: open the notifications and click {RestoreCalibrationActionText}. If that " +
+        "does not work, connect the device again and try again.";
+
+    /// <summary>The notification that offers to restore a saved calibration.</summary>
+    internal static string CalibrationWaits(string device) =>
+        $"The app saved the calibration of {device} before a firmware update and has not restored it yet. " +
+        "The readings of the device can be wrong until it is restored.";
+
+    /// <summary>The label of the button of <see cref="CalibrationWaits"/>.</summary>
+    internal const string RestoreCalibrationActionText = "Restore calibration";
 
     /// <summary>
     /// The label of the notification button that opens the NETWORK section of the device drawer
@@ -174,7 +207,7 @@ public static class FirmwareUpdateMessages
     /// </param>
     /// <param name="calibrationErased">
     /// True when the device used a calibration before the update and uses none after it, false when it
-    /// still uses one. Null when it used none before: there was nothing to see.
+    /// still uses one or the app took care of it. Null when it used none before: there was nothing to see.
     /// </param>
     /// <param name="erasedName">The name that the device had before the update and does not have after it.</param>
     /// <remarks>
@@ -209,7 +242,7 @@ public static class FirmwareUpdateMessages
         if (before?.Mode is not { } oldMode || before.Ssid is not { } oldSsid
             || after?.Mode is not { } newMode || after.Ssid is not { } newSsid)
         {
-            return string.Join(" ", erased.Prepend(WifiSettingsMayBeErased(device)));
+            return string.Join(" ", erased.Prepend(WifiSettingsMayBeErased(device, isCalibrationKnown: calibrationErased == false)));
         }
 
         if (oldMode == newMode && string.Equals(oldSsid, newSsid, StringComparison.Ordinal))

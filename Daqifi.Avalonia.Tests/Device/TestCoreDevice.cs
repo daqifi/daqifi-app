@@ -23,7 +23,7 @@ namespace Daqifi.Avalonia.Tests.Device;
 /// <c>UpdateMetadata</c>. Code that reads the device through its Core type sees the same snapshot.
 /// </para>
 /// </remarks>
-internal class TestCoreDevice : DaqifiStreamingDevice
+internal class TestCoreDevice : DaqifiStreamingDevice, IAdcCalibrationBackup
 {
     public TestCoreDevice(string name)
         : base(name)
@@ -41,6 +41,17 @@ internal class TestCoreDevice : DaqifiStreamingDevice
         get => base.Metadata;
         set => UpdateMetadata(_ => value);
     }
+
+    /// <summary>
+    /// A board that was never calibrated, with no question to the link: the links of the tests do not
+    /// answer the many questions of the real read.
+    /// </summary>
+    Task<AdcCalibrationBackup> IAdcCalibrationBackup.ReadAdcCalibrationAsync(CancellationToken cancellationToken) =>
+        Task.FromResult(new AdcCalibrationBackup { SerialNumber = Metadata.SerialNumber });
+
+    Task<AdcCalibrationRestoreResult> IAdcCalibrationBackup.RestoreAdcCalibrationAsync(
+        AdcCalibrationBackup backup, CancellationToken cancellationToken) =>
+        throw new NotSupportedException("This board has no calibration, so there is nothing to restore.");
 }
 
 /// <summary>

@@ -184,6 +184,9 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// <summary>Takes back the update notice of a device that the user disconnects.</summary>
     internal void RemoveFirmwareNotification(IStreamingDevice device) => _firmwareCoordinator.RemoveFirmwareNotification(device);
 
+    /// <inheritdoc cref="FirmwareUpdateCoordinator.OfferCalibrationRestore"/>
+    internal void OfferCalibrationRestore(IStreamingDevice device) => _firmwareCoordinator.OfferCalibrationRestore(device);
+
     /// <summary>Sets the flag of a device that connected, from the newest release that is known.</summary>
     internal void MarkIfOutdated(IStreamingDevice device)
     {
@@ -454,6 +457,13 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     ObservableCollection<Notifications> IFirmwareUpdateHost.Notifications => _notifications.Notices;
 
     bool IFirmwareUpdateHost.RefusedDuringSdCardTransfer() => IsRefusedDuringSdCardTransfer();
+
+    bool IFirmwareUpdateHost.RefusedCalibrationRestore() =>
+        _shell.RefusedDuringRun(CalibrationRestoreRefusedTitle, "Stop streaming before you restore the calibration.")
+        || _shell.RefusedDuringSdCardTransfer(
+            CalibrationRestoreRefusedTitle, "The app is busy with the SD card. Wait until it finishes, or cancel it, before you restore the calibration.");
+
+    private const string CalibrationRestoreRefusedTitle = "Cannot Restore Calibration";
 
     private bool IsRefusedDuringSdCardTransfer() =>
         _shell.RefusedDuringSdCardTransfer("Cannot Update Firmware", FirmwareLockedBySdCardTransferMessage);

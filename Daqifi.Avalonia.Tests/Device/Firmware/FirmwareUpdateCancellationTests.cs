@@ -56,6 +56,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
             canFlashWifiModule: true)
         {
             // The devices here answer nothing, so the real question would wait.
+            CalibrationOf = _ => null,
             AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
 
@@ -201,6 +202,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
             readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
         {
             // The devices here answer nothing, so the real question would wait.
+            CalibrationOf = _ => null,
             AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
         using var harness = ConnectedWincDevice();

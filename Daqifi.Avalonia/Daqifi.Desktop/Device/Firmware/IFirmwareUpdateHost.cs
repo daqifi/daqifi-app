@@ -74,6 +74,12 @@ public interface IFirmwareUpdateHost
     bool RefusedDuringSdCardTransfer();
 
     /// <summary>
+    /// During a run or a transfer from the SD card, says to the user that the calibration cannot be
+    /// restored now, and returns true.
+    /// </summary>
+    bool RefusedCalibrationRestore() => false;
+
+    /// <summary>
     /// Presents a firmware error dialog. Dialog presentation (and its UI-thread marshalling) is a
     /// view concern, so the coordinator delegates it here rather than touching WPF directly.
     /// </summary>

@@ -93,6 +93,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
             })
         {
             // The devices here answer nothing, so the real question would wait.
+            CalibrationOf = _ => null,
             AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
             // One short attempt: no test here has a WiFi module that answers.
             ChipInfoRetry = FirmwareUpdateCoordinator.WifiChipInfoRetryOptions with
