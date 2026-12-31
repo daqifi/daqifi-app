@@ -14,7 +14,7 @@ public partial class TestView : UserControl
     private const double WidthForSide = 560;
 
     /// <summary>With less than this, what was measured is below the limit and not beside it.</summary>
-    private const double WidthForOneLine = 520;
+    private const double WidthForOneLine = 560;
 
     public TestView()
     {

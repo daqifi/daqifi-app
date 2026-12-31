@@ -169,15 +169,34 @@ public sealed class LoggedDataViewModelTests : IDisposable
             busy);
     }
 
-    /// <summary>EXPORT on a row, and EXPORT ALL, open the dialog with the right sessions.</summary>
+    /// <summary>DELETE on a row asks first. The highlight stays on the recording in the plot (#1738).</summary>
+    [Fact]
+    public void ADeleteThatIsCancelled_LeavesTheHighlightOnTheRecordingInThePlot()
+    {
+        var other = List(1, "Pump test");
+        var plotted = List(2, "Kiln ramp");
+        _shell.LoggedData.SelectedLoggingSession = plotted;
+
+        _shell.LoggedData.DeleteLoggingSessionCommand.Execute(other);
+        Assert.Contains("Pump test", _shell.ConfirmOverlay.Message, StringComparison.Ordinal);
+        _shell.ConfirmOverlay.Cancel();
+
+        Assert.Same(plotted, _shell.LoggedData.SelectedLoggingSession);
+    }
+
+    /// <summary>
+    /// EXPORT on a row, and EXPORT ALL, open the dialog with the right sessions. The highlight stays
+    /// on the recording in the plot (#1738).
+    /// </summary>
     [Fact]
     public async Task EachExport_OpensTheDialogForItsSessions()
     {
         var first = List(1, "Pump test");
-        List(2, "Kiln ramp");
+        var plotted = List(2, "Kiln ramp");
+        _shell.LoggedData.SelectedLoggingSession = plotted;
 
         await _shell.LoggedData.ExportLoggingSessionCommand.ExecuteAsync(first);
-        Assert.Same(first, _shell.LoggedData.SelectedLoggingSession);
+        Assert.Same(plotted, _shell.LoggedData.SelectedLoggingSession);
         Assert.Equal([first.ID], Assert.Single(_dialogs.Shown).SessionIds);
 
         _dialogs.Shown.Clear();

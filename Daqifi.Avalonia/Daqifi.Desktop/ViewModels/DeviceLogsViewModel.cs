@@ -497,6 +497,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         null => string.Empty,
         { IsConnected: false } => "Device disconnected. Reconnect to access the SD card.",
+        DemoDevice => DemoBoard.Signals, // it has no connection of any kind (#1737)
         { ConnectionType: ConnectionType.Usb } => "USB connected",
         _ => "WiFi connected",
     };

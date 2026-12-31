@@ -65,6 +65,10 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     /// <summary>Digital output tiles aggregated across every connected device.</summary>
     public ObservableCollection<ChannelTileViewModel> DigitalOutputs { get; } = [];
 
+    /// <summary>The analog outputs of every connected device. Most boards have none.</summary>
+    // Downstream-only: no upstream counterpart.
+    public ObservableCollection<AnalogOutputViewModel> AnalogOutputs { get; } = [];
+
     /// <summary>
     /// Display names of every connected device, shown as chips in the header
     /// when more than one device is connected. Populated in the order
@@ -381,6 +385,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
     private void OnValueRefreshTick(object? sender, EventArgs e)
     {
         ValueRefresh?.Invoke(this, EventArgs.Empty);
+        foreach (var output in AnalogOutputs) { output.Refresh(); }
         RefreshWaitingForInput();
     }
 
@@ -504,6 +509,7 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
         DisposeTiles(AnalogInputs);
         DisposeTiles(DigitalInputs);
         DisposeTiles(DigitalOutputs);
+        AnalogOutputs.Clear();
         ConnectedDeviceNames.Clear();
         _channelOwners.Clear();
         UnwatchLabels();
@@ -529,6 +535,12 @@ public partial class ChannelsPaneViewModel : ObservableObject, IDisposable
             {
                 _channelOwners[channel] = device;
                 ShelfOf(channel)?.Add(new ChannelTileViewModel(channel, this, DeviceLabels.InPieces(device), HasMultipleDevices));
+            }
+
+            foreach (var output in device.AnalogOutputs)
+            {
+                AnalogOutputs.Add(new AnalogOutputViewModel(
+                    device, output.ChannelNumber, DeviceLabels.InPieces(device), HasMultipleDevices));
             }
         }
         RecomputeCounts();

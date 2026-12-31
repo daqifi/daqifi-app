@@ -192,8 +192,7 @@ internal static partial class HeadlessBench
             Pump();
             if (editor is not null) { CaptureVisual(editor, "lab-3-math-error"); }
             lab.Math.EditFormula = "AI0 - AI1";
-            lab.Math.SaveCommand.Execute(null);
-            box.CloseEditor();
+            LookAtMathButtons(main, lab.Math, box);
             PumpFor(TimeSpan.FromSeconds(3));
 
             lab.SelectedSignal = lab.Signals[^1];
@@ -503,6 +502,44 @@ internal static partial class HeadlessBench
         Pump();
     }
 
+    /// <summary>
+    /// Saves a formula, changes it, deletes the channel and saves it again, each with the pointer on the real buttons.
+    /// Closing the editor first took the command away from the button, and the pencil opened an empty editor.
+    /// </summary>
+    private static void LookAtMathButtons(Window main, MathChannelsViewModel math, MathChannelsView view)
+    {
+        var where = new List<string> { ClickShown(main, "MathSave") };
+        var isSaved = !view.IsEditorOpen && math.Channels is [{ Formula: "AI0 - AI1" }];
+
+        where.Add(ClickShown(main, "Change M1"));
+        var formula = ByAutomationId(main, "MathFormula") as TextBox;
+        var isFilled = formula?.Text == "AI0 - AI1";
+        if (formula is not null) { formula.Text = "AI0 + AI1"; }
+        where.Add(ClickShown(main, "MathSave"));
+        var isChanged = !view.IsEditorOpen && math.Channels is [{ Formula: "AI0 + AI1" }];
+
+        where.Add(ClickShown(main, "Change M1"));
+        where.Add(ClickShown(main, "MathDelete"));
+        var isAsking = view.IsEditorOpen && math is { IsAskingDelete: true, Channels.Count: 1 };
+        where.Add(ClickShown(main, "MathDelete"));
+        var isDeleted = !view.IsEditorOpen && math.Channels.Count == 0;
+
+        where.Add(ClickShown(main, "AddMathChannel"));
+        math.EditFormula = "AI0 - AI1";
+        where.Add(ClickShown(main, "MathSave"));
+        Step(1, "LAB-LOOK", "math-buttons", isSaved && isFilled && isChanged && isAsking && isDeleted && math.Channels.Count == 1,
+            $"saved {isSaved}, editor filled {isFilled}, changed {isChanged}, asked {isAsking}, deleted {isDeleted}; {string.Join("; ", where)}", null, 0);
+    }
+
+    /// <summary>Clicks the button with this automation id or name.</summary>
+    private static string ClickShown(Window main, string idOrName)
+    {
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var button = main.GetVisualDescendants().OfType<Button>().FirstOrDefault(b => b.IsEffectivelyVisible
+            && (AutomationProperties.GetAutomationId(b) == idOrName || AutomationProperties.GetName(b) == idOrName));
+        return button is null ? $"{idOrName} not shown" : $"{idOrName} {Click(main, button)}";
+    }
+
     private static Visual? EditorOf(MathChannelsView view) => view.IsEditorOpen ? view.EditorContent : null;
 
     /// <summary>Whether the panel, each of its buttons and each of its texts is inside the window and in the panel.</summary>
@@ -783,6 +820,27 @@ internal static partial class HeadlessBench
         Pump();
     }
 
+    /// <summary>In the window of the first start the list of peaks has too little room. It printed over THD and SNR.</summary>
+    private static void CheckPeaksInFirstWindow(Window main, int id)
+    {
+        var (width, height) = (main.Width, main.Height);
+        (main.Width, main.Height) = (1120, 720);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var shot = Capture(main, $"lab-12-recorded-first-window-{id}");
+        var purity = new[] { "SpectrumThd", "SpectrumSnr" }.Select(name => ShownAt(main.GetVisualDescendants().OfType<TextBlock>()
+            .First(t => t.IsEffectivelyVisible && AutomationProperties.GetAutomationId(t) == name))).ToList();
+        var peaks = main.GetVisualDescendants().OfType<ItemsControl>()
+            .First(list => list.IsEffectivelyVisible && AutomationProperties.GetName(list) == "Largest peaks")
+            .GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(ShownAt).ToList();
+        var bottom = peaks.Max(p => p.Bottom);
+        Step(1, "LAB-LOOK", $"recorded-first-window-{id}", purity.All(p => p.Height > 0 && p.Top >= bottom),
+            $"{peaks.Count} texts of peaks end at {bottom:F0}; THD is at {purity[0].Top:F0}, SNR at {purity[1].Top:F0}", shot, 0);
+        (main.Width, main.Height) = (width, height);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        static Rect ShownAt(Visual visual) => visual.GetTransformedBounds() is { } at ? at.Bounds.TransformToAABB(at.Transform).Intersect(at.Clip) : default;
+    }
+
     /// <summary>The spectrum and the histogram of a recording: of what is between the cursors, then of all of it.</summary>
     private static void CheckRecordedLab(Window main, DaqifiViewModel shell, int id)
     {
@@ -804,6 +862,7 @@ internal static partial class HeadlessBench
         var peak = lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
         Step(1, "LAB-LOOK", $"recorded-spectrum-{id}", isDone && whole.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal) && peak.StartsWith("29.5", StringComparison.Ordinal),
             $"between the cursors {between.Range} in {between.ElapsedMilliseconds} ms; all {whole.Range} in {whole.ElapsedMilliseconds} ms; the largest peak is at {peak}", shot, 0);
+        CheckPeaksInFirstWindow(main, id);
         clock.Restart();
         Press(main, "RecordedLabPanelOverTime");
         isDone = PumpUntil(() => lab.Spectrum.OverTime is not null && !lab.IsBusy, TimeSpan.FromSeconds(30));

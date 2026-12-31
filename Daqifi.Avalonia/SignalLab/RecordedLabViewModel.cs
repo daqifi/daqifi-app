@@ -108,7 +108,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace), nameof(HasBoxes))]
     private RecordedTool _tool;
 
     public RecordedToolChoice SelectedTool
@@ -148,6 +148,9 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     /// <summary>Whether the tool shows a detail of one place of the plot.</summary>
     public bool HasPlace => IsCapture || IsLimits || IsTest;
+
+    /// <summary>The user types numbers into this tool, so on the phone it needs the room above the keyboard.</summary>
+    public bool HasBoxes => IsLimits || IsTest;
 
     /// <summary>The place that the tool shows a detail of, on the time axis of the plot in milliseconds. NaN when there is none.</summary>
     [ObservableProperty]

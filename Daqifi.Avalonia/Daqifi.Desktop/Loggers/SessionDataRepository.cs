@@ -927,6 +927,27 @@ public sealed class SessionDataRepository
     }
 
     /// <summary>
+    /// The read of <see cref="LoadEnvelope"/> for a part of a session, for a caller that has no connection of its own.
+    /// The times are those of the X axis, with <paramref name="firstTime"/> at 0; for the rest see
+    /// <see cref="ReadEnvelope(DbConnection, int, long, long, long, IReadOnlyDictionary{ValueTuple{string, string}, bool}, IReadOnlyDictionary{string, int}, int, CancellationToken, double, double)"/>.
+    /// </summary>
+    /// <returns>Null when the database does not hold this recording any more (<see cref="IsStillStored"/>).</returns>
+    internal SampleEnvelope? LoadRange(
+        LoggingSession session, DateTime firstTime, double from, double to,
+        IReadOnlyDictionary<(string deviceSerial, string channelName), bool> holdsValue, int parts,
+        double visibleFrom, double visibleTo, CancellationToken cancellationToken)
+    {
+        var rates = LoadSessionDeviceFrequency(session.ID);
+        using var context = _loggingContext.CreateDbContext();
+        var connection = context.Database.GetDbConnection();
+        connection.Open();
+        var range = ReadEnvelope(connection, session.ID, firstTime.Ticks + (long)Math.Floor(from * 10000.0),
+            firstTime.Ticks + (long)Math.Ceiling(to * 10000.0), firstTime.Ticks, holdsValue, rates, parts, cancellationToken,
+            visibleFrom, visibleTo);
+        return IsStillStored(session) ? range : null;
+    }
+
+    /// <summary>
     /// The read of <see cref="LoadEnvelope"/> for a part of a session, from <paramref name="fromTicks"/>
     /// to <paramref name="toTicks"/> (included). About 0.3 s for a million rows on a desktop. It holds
     /// only the reduced points in memory. A zoom also reads a little next to the visible range, for the ends
