@@ -138,6 +138,8 @@ An alarm can **start a recording**, and it can **switch a digital output**, for 
 4. **NO SIGNAL** says what the output gets when the stream stops, or is silent for 5 seconds. Choose the level at
    which nothing can go wrong. Many relay boards are on at LOW.
 
+When you switch **REC** off yourself, no alarm starts a recording again until the next **START**.
+
 The alarm works only while the app streams. If the connection breaks or the app crashes, the board keeps the last
 level. So do not use an alarm where a failure can hurt somebody or break something.
 

@@ -53,15 +53,18 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName), nameof(HasOutputProblem))]
     private string _outputProblem = string.Empty;
 
-    /// <summary>The recording could not start, and the user was told. Each alarm of this run would tell it again.</summary>
-    private bool _isRecordingRefused;
+    /// <summary>
+    /// It starts no recording until the next stream: the user switched REC off, or the recording could not start.
+    /// A signal with noise raises its alarm many times in a second, and REC would be on again at once.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    private bool _isRecordingHeld;
 
     public bool HasOutputProblem => OutputProblem.Length > 0;
 
     /// <summary>Whether it must start a recording now.</summary>
-    internal bool CanStartRecording => Definition.StartsRecording && !_isRecordingRefused;
-
-    internal void RefuseRecording() => _isRecordingRefused = true;
+    internal bool CanStartRecording => Definition.StartsRecording && !IsRecordingHeld;
 
     /// <summary>What it does besides the notice, such as "DIO3 HIGH", or an empty text.</summary>
     public string Actions
@@ -69,7 +72,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         get
         {
             var output = Definition.Output is { } o ? $"{o.Name} {(HasOutputProblem ? OutputProblem : AlarmOutputs.Written(o.IsHigh))}" : string.Empty;
-            return Definition.StartsRecording ? output.Length > 0 ? $"{output}, record" : "record" : output;
+            if (!Definition.StartsRecording) { return output; }
+            var record = IsRecordingHeld ? "record after the next START" : "record";
+            return output.Length > 0 ? $"{output}, {record}" : record;
         }
     }
 
@@ -154,7 +159,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     internal void StartRun()
     {
         _countAtNewRun = State.Count;
-        _isRecordingRefused = false;
+        IsRecordingHeld = false;
         Task?.ForgetExtreme();
     }
 
@@ -171,7 +176,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     {
         _seen = _countAtRunStart = 0;
         _countAtNewRun = null;
-        _isRecordingRefused = false;
+        IsRecordingHeld = false;
         State = AlarmState.Quiet;
     }
 
@@ -336,6 +341,12 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         Outputs.StartRun();
     }
 
+    /// <summary>The user switched REC off, so no alarm starts a recording again before the next stream.</summary>
+    public void HoldRecording()
+    {
+        foreach (var alarm in Alarms) { alarm.IsRecordingHeld = true; }
+    }
+
     /// <summary>Takes what the worker thread found.</summary>
     public void Refresh()
     {
@@ -455,6 +466,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     private void Toggle(AlarmViewModel alarm)
     {
         alarm.Definition = alarm.Definition with { IsOn = !alarm.IsOn };
+        alarm.IsRecordingHeld = false;
         if (!alarm.IsOn) { Drop(alarm); }
 
         Sync();

@@ -114,10 +114,29 @@ internal static partial class HeadlessBench
         var switches = PumpUntil(() => levels.Count >= 3, TimeSpan.FromSeconds(15));
         PumpFor(TimeSpan.FromMilliseconds(300));
         Capture(main, "plan-5-output");
+        CheckRecStaysOff(main, shell);
         PumpUntil(() => pin.IsDigitalOn, TimeSpan.FromSeconds(10));
         shell.IsLogging = false;
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "PLAN", "output", switches && !pin.IsDigitalOn, $"\"{alarm.Row}\"; DIO3 went {string.Join(", ", levels)}, and is {pin.IsDigitalOn} after the stop", shot);
+    }
+
+    /// <summary>The user switches off a recording that an alarm started. The same alarm comes again and again.</summary>
+    private static void CheckRecStaysOff(Window main, DaqifiViewModel shell)
+    {
+        var alarms = shell.SignalLab!.Alarms;
+        var alarm = alarms.Alarms[0];
+        alarms.BeginEditCommand.Execute(alarm);
+        alarms.EditStartsRecording = true;
+        alarms.SaveCommand.Execute(null);
+        var records = PumpUntil(() => shell.IsRecording, TimeSpan.FromSeconds(15));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Click(main, (global::Avalonia.Controls.Primitives.ToggleButton)ByAutomationId(main, "StartLoggingToggle")!);
+        var count = alarm.State.Count;
+        var comesAgain = PumpUntil(() => alarm.State.Count >= count + 2, TimeSpan.FromSeconds(15));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "PLAN", "rec-off", records && comesAgain && shell.IsPreviewing,
+            $"REC is off after {alarm.State.Count - count} more alarms; \"{alarm.Row}\"", Capture(main, "plan-7-rec-off"));
     }
 
     private static void CheckPhonePlan()

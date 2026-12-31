@@ -1693,6 +1693,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsRecording)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped REC off — the stream continues");
+            // The next alarm would switch it on again at once.
+            RecordingPlan.StartsOnAlarm = false;
+            SignalLab.Alarms.HoldRecording();
             StopRecordingKeepStreaming();
             return;
         }
@@ -2834,7 +2837,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // Refused, and the user was told. A signal with noise raises its alarm many times in a second.
         if (IsRecording) { return; }
         RecordingPlan.StartsOnAlarm = false;
-        alarm.RefuseRecording();
+        alarm.IsRecordingHeld = true;
     }
 
     /// <summary>

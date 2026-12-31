@@ -121,6 +121,8 @@ groups, the spectrum works better than this at the same percentage.
 - An alarm can start a recording, and it can switch a digital output (`AlarmOutputs`). The rules are in Core
   (`OutputRuleSet`): the worker thread gives them each sample, and the UI thread drives the pin, as a click in Channels
   does. So the level that the app shows, and sends again after a reconnect, is the one of the alarm.
+- When the user switches REC off during a stream, no alarm starts a recording again until the next stream: a signal with
+  noise would switch it on at once. The row of the alarm says so. A recording that ends at its planned length holds nothing.
 - What an output does when nobody looks after it:
 
   | What happens | The output |

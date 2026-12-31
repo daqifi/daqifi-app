@@ -855,7 +855,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// value that it already had, so a refused start left the switch on with nothing recording.
     /// </remarks>
     [RelayCommand]
-    private void ToggleRecording() => IsRecording = !IsRecording;
+    private void ToggleRecording() => SwitchRecording();
 
     /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
@@ -867,7 +867,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private void ToggleLogging()
     {
         _toggleLoggingKeyHeld = true;
-        IsRecording = !IsRecording;
+        SwitchRecording();
     }
 
     private bool _toggleLoggingKeyHeld;

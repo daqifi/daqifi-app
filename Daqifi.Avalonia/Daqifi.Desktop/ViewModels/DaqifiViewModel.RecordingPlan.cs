@@ -26,6 +26,18 @@ public partial class DaqifiViewModel
         IsRecording = false;
     }
 
+    /// <summary>A click on REC, or its shortcut. After the user switched it off, no alarm switches it on again by itself.</summary>
+    private void SwitchRecording()
+    {
+        if (IsRecording)
+        {
+            RecordingPlan.StartsOnAlarm = false;
+            SignalLab?.Alarms.HoldRecording();
+        }
+
+        IsRecording = !IsRecording;
+    }
+
     /// <summary>An alarm during a preview starts the recording, if the user asked for that in the plan or in the alarm.</summary>
     internal void StartRecordingAtAlarm(AlarmViewModel alarm)
     {
@@ -36,6 +48,6 @@ public partial class DaqifiViewModel
         // in a second, and each would tell it again.
         if (IsRecording || IsStartingRun) { return; }
         RecordingPlan.StartsOnAlarm = false;
-        alarm.RefuseRecording();
+        alarm.IsRecordingHeld = true;
     }
 }

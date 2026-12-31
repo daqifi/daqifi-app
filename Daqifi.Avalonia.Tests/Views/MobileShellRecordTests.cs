@@ -1880,6 +1880,39 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.IsStreaming);
     }
 
+    /// <summary>The next alarm switched REC on again at once, so the user could not switch it off.</summary>
+    [Fact]
+    public void After_the_user_switched_rec_off_no_alarm_switches_it_on_until_the_next_stream()
+    {
+        var alarms = _shell.SignalLab.Alarms;
+        var alarm = new Daqifi.SignalLab.AlarmViewModel(
+            new(new("SN-1", "AI0"), "AI0", Daqifi.SignalLab.Analysis.AlarmKind.Above, 3, StartsRecording: true));
+        alarms.Alarms.Add(alarm);
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.False(_shell.IsRecording);
+        Assert.True(_shell.IsStreaming);
+        Assert.Contains("record after the next START", alarm.Row);
+
+        // Off and on again: the user wants it now.
+        alarms.ToggleCommand.Execute(alarm);
+        alarms.ToggleCommand.Execute(alarm);
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.StreamToggleCommand.Execute(null);
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+    }
+
     /// <summary>A recording that started with the stream takes the stream with it, as Stop recording does.</summary>
     [Fact]
     public void A_recording_that_started_the_stream_stops_both_after_its_length()
