@@ -129,7 +129,7 @@ public sealed class SdCardImportReportTests : IDisposable
         { "failed", 2, "Import Stopped", $"Imported 2 of 9 files.\n\nImport stopped at c.bin: advice{TheRest}" },
         { "partial", 0, "Incomplete Recordings", "Imported 0 of 9 files." + PartialFiles },
         { "partial", 2, "Partial Import", "Imported 2 of 9 files." + PartialFiles },
-        { "notes", 2, "Import Complete",
+        { "notes", 2, "Partial Import",
             "Imported 2 of 9 files.\n\nSkipped 7 file(s). You can retry any of them on their own from the file list." +
             "\n  • s1\n  • s2\n  • s3\n  • s4\n  • s5\n  • ...and 2 more\n\nskip A\n\nskip B" +
             "\n\nnote for all\n\nnote with files\n  • n1\n  • n2\n  • n3\n  • n4\n  • n5\n  • ...and 1 more" +
@@ -141,6 +141,30 @@ public sealed class SdCardImportReportTests : IDisposable
         "\n\nSome readings were left out. Keep these original files." +
         "\n  • p1 — incomplete final record\n  • p2 — 1 unreadable row\n  • p3 — incomplete final record, 1,200 unreadable rows" +
         "\n  • p4 — 2 unreadable rows\n  • p5 — 2 unreadable rows\n  • ...and 1 more. See the app log for all affected files.";
+
+    /// <summary>
+    /// IMPORT ALL said "Import Complete" with a file skipped and another one imported only in part. A user who
+    /// reads only the title then erases the card.
+    /// </summary>
+    [Theory]
+    [InlineData(2, false, false, false, "Import Complete")]
+    [InlineData(1, true, false, false, "Partial Import")]
+    [InlineData(2, false, true, false, "Partial Import")]
+    [InlineData(1, true, false, true, "Partial Import")]
+    [InlineData(0, true, false, true, "Partial Import")]
+    [InlineData(0, true, false, false, "No Files Imported")]
+    public void The_title_is_complete_only_when_the_app_has_all_of_each_file(
+        int imported, bool skipped, bool earlierPartial, bool keptPart, string title)
+    {
+        var batch = new ImportAllOutcome
+        {
+            TotalCount = 2, ImportedCount = imported, AlreadyPartlyImported = earlierPartial ? ["cut.bin"] : [],
+        };
+        if (skipped) { batch.RecordSkip("a.bin", "advice"); }
+        if (keptPart) { batch.KeptParts.Add(("a.bin", "10 samples")); }
+
+        Assert.Equal(title, SdCardImportReport.DescribeImportAll(batch).Title);
+    }
 
     [Theory]
     [MemberData(nameof(Batches))]

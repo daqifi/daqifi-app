@@ -196,10 +196,25 @@ internal static class SdCardImportReport
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
         var title = outcome.Cancelled ? "Import Cancelled"
             : stopped ? "Import Stopped"
-            : outcome.PartialFiles.Count == 0 ? "Import Complete"
-            : outcome.ImportedCount > 0 ? "Partial Import" : "Incomplete Recordings";
+            : TitleOfAllFilesTried(outcome);
         return new SdCardOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
             IsWarning: stopped, IsCancelled: outcome.Cancelled);
+    }
+
+    /// <summary>
+    /// "Import Complete" only when the app has all of each file. With one file skipped, or with a file that was
+    /// imported only in part, now or earlier, the card still has the only copy of something.
+    /// </summary>
+    private static string TitleOfAllFilesTried(ImportAllOutcome outcome)
+    {
+        if (outcome.ImportedCount == 0 && outcome.KeptParts.Count == 0)
+        {
+            if (outcome.PartialFiles.Count > 0) { return "Incomplete Recordings"; }
+            if (outcome.SkippedFiles.Count > 0) { return "No Files Imported"; }
+        }
+
+        var hasAll = outcome is { PartialFiles.Count: 0, SkippedFiles.Count: 0, KeptParts.Count: 0, AlreadyPartlyImported.Count: 0 };
+        return hasAll ? "Import Complete" : "Partial Import";
     }
 
     /// <summary>

@@ -399,7 +399,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         await vm.ImportAllFilesCommand.ExecuteAsync(null);
 
         var dialog = Assert.Single(_dialogs.Shown);
-        Assert.Equal("Import Complete", dialog.Caption);
+        Assert.Equal("No Files Imported", dialog.Caption);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
         Assert.False(vm.ImportOutcomeIsFailure);
     }
