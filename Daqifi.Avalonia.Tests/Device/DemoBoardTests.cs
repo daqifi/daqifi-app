@@ -33,6 +33,22 @@ public sealed class DemoBoardTests
         finally { device.Disconnect(); }
     }
 
+    /// <summary>The demo board has no connection of any kind, so no page says "WiFi" (#1737).</summary>
+    [Fact]
+    public void NoPage_SaysThatItIsConnectedOverWifi()
+    {
+        var device = DemoBoard.CreateDevice();
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+
+            Assert.Equal("Demo board · Simulated signals", device.PickerLabel);
+            Assert.Equal("Simulated signals", new DeviceLogsViewModel { SelectedDevice = device }.ConnectionTypeMessage);
+            Assert.Null(WifiStatusMonitor.Describe(device));
+        }
+        finally { device.Disconnect(); }
+    }
+
     [Fact]
     public void AfterADisconnect_TheDemoConnectsAgain()
     {
