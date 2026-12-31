@@ -255,3 +255,100 @@ storyline "Import a log from the SD card" after "Record a session" {
     ui Logged Data @Experimenter
   }
 }
+
+storyline "Log to the SD card" after "Connect a board" {
+  slice "Start Card Log" {
+    ui REC Switch @Experimenter
+    command Start Card Log note "slices/start-card-log.md" {
+      boards
+      channels
+      rate
+    }
+    oneof {
+      event Card Log Started @Board {
+        boards
+        channels
+        rate
+      }
+      event Card Log Refused @Board {
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Card Log" {
+    view Card Log State from "Card Log Started", "Card Log Refused" note "slices/start-card-log.md" {
+      boards
+      channels
+      rate
+      reason
+    }
+    ui Live Graph @Experimenter
+  }
+
+  slice "Notice Card Log Ended" {
+    translation Card Log Watch
+    command Report Card Log End note "slices/start-card-log.md" {
+      cause
+    }
+    event Card Log Ended Early @Board {
+      cause
+    }
+  }
+
+  slice "Stop Card Log" {
+    ui REC Switch @Experimenter
+    command Stop Card Log note "slices/start-card-log.md"
+    oneof {
+      event Card Log Ended @Board {
+        "length at most" assigned
+      }
+      event Card Log End Not Confirmed @Board {
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Card Log Result" {
+    view Card Log Result from "Card Log Ended", "Card Log Ended Early", "Card Log End Not Confirmed" note "slices/start-card-log.md" {
+      "length at most"
+      cause
+      reason
+    }
+    ui Card Log Notice @Experimenter
+  }
+}
+
+storyline "Update the firmware" after "Connect a board" {
+  slice "Update Firmware" {
+    ui Update Question @Experimenter
+    command Update Firmware note "slices/update-firmware.md" {
+      board
+      version
+    }
+    oneof {
+      event Update Refused @Board {
+        reason assigned
+      }
+      event Firmware Installed @Board {
+        "reported version" assigned
+        "erased settings" assigned
+      }
+      event Update Failed @Board {
+        reason assigned
+        "what is on the board" assigned
+      }
+    }
+  }
+
+  slice "Show Update Result" {
+    view Update Result from "Update Refused", "Firmware Installed", "Update Failed" note "slices/update-firmware.md" {
+      "reported version"
+      "erased settings"
+      reason
+      "what is on the board"
+      "next step" derived
+    }
+    ui Update Result Dialog @Experimenter
+  }
+}

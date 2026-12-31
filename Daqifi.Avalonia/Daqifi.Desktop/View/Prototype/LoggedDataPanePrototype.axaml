@@ -1356,6 +1356,14 @@
                                                         <i:Icon Value="mdi-cog-outline" FontSize="13"
                                                                 Foreground="{DynamicResource TextTertiary}"/>
                                                     </Button>
+                                                    <Button AutomationProperties.Name="Open in spreadsheet" Theme="{StaticResource TileIconButton}"
+                                                            AutomationProperties.AutomationId="OpenInSpreadsheetButton"
+                                                            ToolTip.Tip="Open in Excel or another spreadsheet"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.OpenInSpreadsheetCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <i:Icon Value="mdi-table-large" FontSize="13"
+                                                                Foreground="{DynamicResource TextTertiary}"/>
+                                                    </Button>
                                                     <Button AutomationProperties.Name="Export session" Theme="{StaticResource TileIconButton}"
                                                             AutomationProperties.AutomationId="ExportSessionButton"
                                                             ToolTip.Tip="Export session"
