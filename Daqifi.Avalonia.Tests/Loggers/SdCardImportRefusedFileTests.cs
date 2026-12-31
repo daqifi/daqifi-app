@@ -172,8 +172,8 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
     [Fact]
     public async Task A_refused_row_after_samples_keeps_them_and_still_avoids_the_error_path()
     {
-        // Past the first commit, so the session keeps its prefix and is flagged as an incomplete
-        // import. The level of the line is the only thing this fix changes about that.
+        // Past the first commit. The session keeps all that was read, also the part of a batch that waited,
+        // and is flagged as an incomplete import. The level of the line is the only thing this fix changes about that.
         var clean = SdCardSessionImporter.BatchSize + 200;
 
         await Assert.ThrowsAsync<InvalidDataException>(() => Importer().ImportSessionAsync(
@@ -185,7 +185,19 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
 
         var session = Assert.Single(AllSessions());
         Assert.Equal(SessionStatus.ImportFailed, session.Status);
-        Assert.Equal(SdCardSessionImporter.BatchSize, SampleCountFor(session.ID));
+        Assert.Equal(clean, SampleCountFor(session.ID));
+    }
+
+    /// <summary>A slow log has few samples: 200 of one input at 1 Hz are more than three minutes.</summary>
+    [Fact]
+    public async Task A_short_log_keeps_what_was_read_before_the_damage()
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() => Importer().ImportSessionAsync(
+            Log(EntriesThenRefusal(200)), progress: null, ct: CancellationToken.None));
+
+        var session = Assert.Single(AllSessions());
+        Assert.Equal((SessionStatus.ImportFailed, 200L), (session.Status, session.SampleCount));
+        Assert.Equal(200, SampleCountFor(session.ID));
     }
 
     [Fact]
@@ -243,7 +255,7 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
 
         var session = Assert.Single(AllSessions());
         Assert.Equal(SessionStatus.ImportFailed, session.Status);
-        Assert.Equal(SdCardSessionImporter.BatchSize, SampleCountFor(session.ID));
+        Assert.Equal(SdCardSessionImporter.BatchSize + 200, SampleCountFor(session.ID)); // the test's database has room
         Assert.Empty(_log.Errors);
 
         var guidance = Daqifi.Desktop.ViewModels.SdCardFailureClassifier.Classify(thrown).Guidance;

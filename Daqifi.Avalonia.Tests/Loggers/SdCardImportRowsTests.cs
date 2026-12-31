@@ -109,10 +109,10 @@ public sealed class SdCardImportRowsTests : IDisposable
     {
         { "volts", "complete", "AB3FE9EA0AE9A45C" },
         { "volts", "cancelled", "5EDD193257B1FD00" },
-        { "volts", "bad file", "DD33A5569328306E" },
+        { "volts", "bad file", "CDE52B7383D4C8C6" },
         { "volts", "refused batch", "A8C643F1ADD37A05" },
         { "volts", "cancelled, 2nd pass", "9DB62A3CF309D10F" },
-        { "volts", "bad file, 2nd pass", "D6D42653201877CC" },
+        { "volts", "bad file, 2nd pass", "12E929684F20A3B8" },
         { "volts", "refused batch, 2nd pass", "17F3678D188830F4" },
         { "raw", "complete", "5201BBD98FD1B4E4" },
         { "raw, two units", "complete", "C8A513A2311CA139" },
@@ -121,7 +121,7 @@ public sealed class SdCardImportRowsTests : IDisposable
         { "digital only", "complete", "09DA53DA33B3182F" },
         { "digital only", "refused batch, 2nd pass", "7943CF24533D2722" },
         { "recorded digital", "complete", "BBCEA90135F5D7C9" },
-        { "recorded digital", "bad file", "0A7C78E88695CADC" },
+        { "recorded digital", "bad file", "0285787B4960D6E1" },
     };
 
     private async Task<string> LargeImport(string log, string end)

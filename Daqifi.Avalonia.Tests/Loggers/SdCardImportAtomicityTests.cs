@@ -84,14 +84,14 @@ public abstract class SdCardImportAtomicityTests : IDisposable
     }
 
     /// <summary>
-    /// The batches grow with a long import, because the commits are most of its time. A log that
-    /// stops still keeps all but a tenth, or all but one small batch.
+    /// The batches grow with a long import, because the commits are most of its time. A damaged log still
+    /// keeps all that was read: the samples that waited for a full batch are stored too.
     /// </summary>
     [Theory]
     [InlineData(2_500)]
     [InlineData(29_999)]
     [InlineData(150_000)]
-    public async Task An_import_that_throws_late_keeps_nearly_all(int readings)
+    public async Task An_import_that_throws_late_keeps_all_that_was_read(int readings)
     {
         await Assert.ThrowsAsync<InvalidDataException>(() => NewImporter().ImportSessionAsync(
             Log("log_truncated.bin", ThrowAfter(readings)),
@@ -99,9 +99,8 @@ public abstract class SdCardImportAtomicityTests : IDisposable
             ct: CancellationToken.None));
 
         var persisted = Assert.Single(AllSessions());
-        var lost = readings - SampleCountFor(persisted.ID);
-        Assert.InRange(lost, 0, Math.Max(SdCardSessionImporter.BatchSize, readings / 10));
-        Assert.Equal(readings - lost, persisted.SampleCount);
+        Assert.Equal(readings, SampleCountFor(persisted.ID));
+        Assert.Equal(readings, persisted.SampleCount);
     }
 
     [Theory]

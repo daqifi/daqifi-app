@@ -49,8 +49,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// <summary>
     /// How many samples the next batch takes. Most of the time of a long import was its commits: at 1,000 samples
     /// each, an hour of 16 inputs at 1 kHz took 120 s, of which 2 s was to read the log. So the batch grows with
-    /// the import. An import that stops loses the batch that waits, so that is never more than a tenth of what is
-    /// stored, after the first <see cref="BatchSize"/>. Past 10,000 a larger batch gains little.
+    /// the import. Only a crash, or a database that refuses the batch, loses the samples that wait: when the read
+    /// fails, they are stored too. Past 10,000 (some hundredths of a second of the import) a larger batch gains little.
     /// </summary>
     /// <param name="written">The samples that are committed.</param>
     internal static int NextBatchSize(long written) => (int)Math.Clamp(written / 10, BatchSize, 10_000);
@@ -888,6 +888,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             _sessions.Remove(session);
             return;
         }
+
+        writer.CommitAfterFailure();
 
         // The parse is lazy, so a row Core refuses arrives here, and not at the ParseAsync call that
         // built the session. That is why the level is decided here too: a refused file is the user's

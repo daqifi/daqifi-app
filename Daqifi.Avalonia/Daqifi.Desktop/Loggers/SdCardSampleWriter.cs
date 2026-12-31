@@ -88,6 +88,7 @@ internal sealed class SdCardSampleWriter(
     private bool _storedRawCounts;
 
     private readonly List<DataSample> _batch = [];
+    private bool _commitFailed;
 
     /// <summary>
     /// What to add to a UTC time of the log to get the clock reading to store. One offset for the whole
@@ -231,12 +232,36 @@ internal sealed class SdCardSampleWriter(
         // writes the list that says so, when a channel is scaled. A session whose import stops then
         // never shows scaled values as volts (#1345), as for raw counts.
         var list = _sampled.Count > _committed && _sampled.Any(channel => channel.Scaled) ? ChannelList(_sampled, 0) : null;
+        _commitFailed = true; // until it did not
         store.CommitBatch(session, _batch, ct, RawCounts == _storedRawCounts ? null : RawCounts, list);
+        _commitFailed = false;
         _storedRawCounts = RawCounts;
         _committed = _sampled.Count;
         Written += _batch.Count;
         _batch.Clear();
         progress?.Report(new ImportProgress(Written, null));
+    }
+
+    /// <summary>
+    /// Commits the samples that wait when the read of the log stopped, so that a damaged log keeps all that was
+    /// read before the damage. It does not throw: the caller reports what stopped the import. A batch that the
+    /// database refused is not tried again.
+    /// </summary>
+    internal void CommitAfterFailure()
+    {
+        if (_commitFailed)
+        {
+            return;
+        }
+
+        try
+        {
+            Commit();
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(ex, $"The last {_batch.Count} samples read from '{log.FileName}' could not be stored.");
+        }
     }
 
     /// <summary>

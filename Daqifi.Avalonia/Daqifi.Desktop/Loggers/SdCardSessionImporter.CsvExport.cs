@@ -76,6 +76,7 @@ public partial class SdCardSessionImporter
         var channelColors = new Dictionary<string, string>();
         var row = new (int Column, double Value)[file.Columns.Count];
         long written = 0;
+        var commitFailed = false;
         long readingsDropped = 0;
         var rowsSkipped = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
@@ -89,9 +90,29 @@ public partial class SdCardSessionImporter
             return ReadUsedTimes(session.ID);
         });
 
+        // As SdCardSampleWriter.CommitAfterFailure: a damaged file keeps all that was read before the damage.
+        void FlushAfterFailure()
+        {
+            if (commitFailed || batch.Count == 0 || ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                Flush();
+            }
+            catch (Exception ex)
+            {
+                _logger.Warning(ex, $"The last {batch.Count} samples read from '{fileName}' could not be stored.");
+            }
+        }
+
         void Flush()
         {
+            commitFailed = true; // until it did not
             _sessions.CommitBatch(session, batch, ct);
+            commitFailed = false;
             written += batch.Count;
             batch.Clear();
             progress?.Report(new ImportProgress(written, null));
@@ -177,7 +198,8 @@ public partial class SdCardSessionImporter
         }
         catch (Exception ex)
         {
-            // As EndUnfinished: keep what was committed and flag it, or leave nothing.
+            // As EndUnfinished: keep what was read and flag it, or leave nothing.
+            FlushAfterFailure();
             if (written == 0)
             {
                 LogImportFailure(ex, null,
