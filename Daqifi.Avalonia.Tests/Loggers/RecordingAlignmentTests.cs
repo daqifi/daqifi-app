@@ -79,6 +79,39 @@ public class RecordingAlignmentTests
         Assert.Null(Shift(5, 5, new RecordingAlignment.Pair(Start(2000, 2.8, 1), Start(1600, 2.5, 2))));
     }
 
+    /// <summary>Only the pauses have the same shape. Nobody saw when the value changed, also not with noise on it.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(0.02)]
+    public void A_change_during_a_gap_gives_no_shift(double noise)
+    {
+        var random = new Random(3);
+        List<DataPoint> Gap(double from, double to)
+        {
+            var points = Line(t => (t < from ? 0 : 1) + noise * random.NextDouble());
+            var first = points.FindIndex(point => point.X >= from * 1000);
+            points.RemoveRange(first, points.FindIndex(point => point.X >= to * 1000) - first);
+            points.Insert(first, DataPoint.Undefined);
+            return points;
+        }
+
+        var pair = new RecordingAlignment.Pair(Gap(2, 6), Gap(4, 8));
+        Assert.Null(Shift(0, 9990, pair));
+        Assert.Null(Shift(0, 9990, pair with { HoldsValue = true }));
+
+        // An event that both have still counts.
+        var shift = Shift(0, 9990, pair, new RecordingAlignment.Pair(Start(2000, 2.8, 1), Start(1600, 2.5, 2)));
+        Assert.InRange(shift!.Value, 395, 405);
+    }
+
+    /// <summary>Two ramps fit everywhere, because another level does not matter.</summary>
+    [Theory]
+    [InlineData(9990)]
+    [InlineData(7000)]
+    [InlineData(1234)]
+    public void Two_ramps_have_no_shift(double to) =>
+        Assert.Null(Shift(0, to, new RecordingAlignment.Pair(Line(t => t), Line(t => 5 + t))));
+
     /// <summary>A digital channel that has a point only where it changes keeps its value up to there.</summary>
     [Fact]
     public void Finds_the_edge_between_two_distant_points()

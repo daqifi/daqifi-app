@@ -10,7 +10,8 @@ namespace Daqifi.Desktop.Logger;
 // Downstream-only: no upstream counterpart.
 internal static class RecordingAlignment
 {
-    /// <summary>The same channel in both. The points have the time of their own recording and are sorted.</summary>
+    /// <summary>The same channel in both. The points have the time of their own recording and are sorted. An
+    /// undefined point is a break: the recording has nothing between the points next to it.</summary>
     /// <param name="HoldsValue">A digital channel: it keeps its value up to the next point.</param>
     internal readonly record struct Pair(IReadOnlyList<DataPoint> Open, IReadOnlyList<DataPoint> Other, bool HoldsValue = false);
 
@@ -63,8 +64,8 @@ internal static class RecordingAlignment
         // Each shift with at least a half of the shorter one of the two in common.
         var overlap = Math.Min(to - from, end - start) / 2;
         var around = Math.Max(1, Math.Floor((to - from) / step / QUICK_PART)) * step;
-        return Search(used, from, to, step, around, from - end + overlap, to - start - overlap, token)
-            ?? Search(used, from, to, step, 0, from - end + overlap, to - start - overlap, token);
+        return Search(used, from, to, step, around, from - end + overlap, to - start - overlap, isWhole: true, token)
+            ?? Search(used, from, to, step, 0, from - end + overlap, to - start - overlap, isWhole: true, token);
     }
 
     /// <summary>
@@ -77,7 +78,7 @@ internal static class RecordingAlignment
         var used = Used(pairs);
         for (var i = 0; i < 2 && used.Count > 0; i++)
         {
-            if (Search(used, from, to, near.Step / FINER, near.Around, near.Shift - 2 * near.Step, near.Shift + 2 * near.Step, token) is not { } finer) { break; }
+            if (Search(used, from, to, near.Step / FINER, near.Around, near.Shift - 2 * near.Step, near.Shift + 2 * near.Step, isWhole: false, token) is not { } finer) { break; }
             near = finer;
         }
 
@@ -87,8 +88,9 @@ internal static class RecordingAlignment
     private static List<Pair> Used(IReadOnlyList<Pair> pairs) =>
         [.. pairs.Where(pair => pair.Open.Count > 1 && pair.Other.Count > 1)];
 
+    /// <param name="isWhole">All shifts are searched. When all of them fit, as with two ramps, none is right.</param>
     private static Place? Search(
-        List<Pair> pairs, double from, double to, double step, double around, double lowest, double highest, CancellationToken token)
+        List<Pair> pairs, double from, double to, double step, double around, double lowest, double highest, bool isWhole, CancellationToken token)
     {
         var count = (int)((to - from) / step) + 1;
         var shifts = Math.Max(1, (int)Math.Round((highest - lowest) / step) + 1);
@@ -106,6 +108,7 @@ internal static class RecordingAlignment
 
         var best = match.Max();
         if (!(best >= LEAST_MATCH)) { return null; }
+        if (isWhole && !match.Any(value => double.IsFinite(value) && value < best * AS_GOOD)) { return null; }
         var at = Top(match, best, s => Math.Abs(lowest + s * step));
         return new(lowest + (at + Vertex(match, at)) * step, step, around);
 
@@ -119,7 +122,7 @@ internal static class RecordingAlignment
         var (first, last) = (nearest, nearest);
         while (first > 0 && match[first - 1] >= best * AS_GOOD) { first--; }
         while (last < match.Length - 1 && match[last + 1] >= best * AS_GOOD) { last++; }
-        // Two ramps fit everywhere: then only rounding makes a difference.
+        // On a flat top only rounding makes a difference.
         var top = match[first..(last + 1)].Max() - 1e-9;
         return Enumerable.Range(first, last - first + 1).Where(s => match[s] >= top).MinBy(size);
     }
@@ -133,7 +136,10 @@ internal static class RecordingAlignment
         return double.IsFinite(curve) && curve < -1e-9 ? Math.Clamp((left - right) / curve / 2, -0.5, 0.5) : 0;
     }
 
-    /// <summary>The correlation of all channels together, from -1 to 1. Not a number with too little in common.</summary>
+    /// <summary>
+    /// The correlation of all channels together, from -1 to 1. Minus infinity with too little in common. Each part without
+    /// a break counts against its own mean: another level after a gap does not say when it changed.
+    /// </summary>
     private static double Match(List<double[]> open, List<double[]> other, int offset, int least)
     {
         double both = 0, openSquares = 0, otherSquares = 0;
@@ -142,13 +148,25 @@ internal static class RecordingAlignment
         {
             var a = open[channel];
             var b = other[channel];
-            var n = 0;
+            int n = 0, known = 0;
             double sumA = 0, sumB = 0, sumAa = 0, sumBb = 0, sumAb = 0;
-            for (var i = 0; i < a.Length; i++)
+            double channelBoth = 0, channelOpen = 0, channelOther = 0;
+            for (var i = 0; i <= a.Length; i++)
             {
-                var (x, y) = (a[i], b[i + offset]);
+                var (x, y) = i < a.Length ? (a[i], b[i + offset]) : (double.NaN, double.NaN);
                 var product = x * y;
-                if (double.IsNaN(product)) { continue; }
+                if (double.IsNaN(product))
+                {
+                    if (n == 0) { continue; }
+                    known += n;
+                    channelBoth += sumAb - sumA * sumB / n;
+                    channelOpen += sumAa - sumA * sumA / n;
+                    channelOther += sumBb - sumB * sumB / n;
+                    n = 0;
+                    sumA = sumB = sumAa = sumBb = sumAb = 0;
+                    continue;
+                }
+
                 n++;
                 sumA += x;
                 sumB += y;
@@ -157,11 +175,11 @@ internal static class RecordingAlignment
                 sumAb += product;
             }
 
-            if (n < least || n == 0) { continue; }
-            most = Math.Max(most, n);
-            both += sumAb - sumA * sumB / n;
-            openSquares += sumAa - sumA * sumA / n;
-            otherSquares += sumBb - sumB * sumB / n;
+            if (known < least || known == 0) { continue; }
+            most = Math.Max(most, known);
+            both += channelBoth;
+            openSquares += channelOpen;
+            otherSquares += channelOther;
         }
 
         // Next to nothing left of a channel means that it is constant there, but for rounding.
@@ -172,30 +190,44 @@ internal static class RecordingAlignment
     /// The channel at <paramref name="count"/> times, with the mean 0 and the size 1, so that a channel of 5 V does not
     /// drown one of 5 mV. Not a number where the recording has nothing. A constant channel is 0.
     /// </summary>
-    private static double[] Normalized(IReadOnlyList<DataPoint> points, bool holdsValue, double from, double step, int count)
+    private static double[] Normalized(IReadOnlyList<DataPoint> withBreaks, bool holdsValue, double from, double step, int count)
     {
+        var points = new List<DataPoint>(withBreaks.Count);
+        // The points that a break is before.
+        var afterBreak = new HashSet<int>();
+        foreach (var point in withBreaks)
+        {
+            if (point.IsDefined()) { points.Add(point); }
+            else { afterBreak.Add(points.Count); }
+        }
+
         var values = new double[count];
+        // The mean time of the points of each step, which is not its middle.
+        var times = new double[count];
         var next = 0;
         for (var i = 0; i < count; i++)
         {
             var x = from + i * step;
             // The mean of the points in this step, or with none the line between the two next to it.
-            double sum = 0;
+            double sum = 0, sumX = 0;
             var n = 0;
             while (next < points.Count && points[next].X < x + step / 2)
             {
                 if (points[next].X >= x - step / 2 && double.IsFinite(points[next].Y))
                 {
                     sum += points[next].Y;
+                    sumX += points[next].X - x;
                     n++;
                 }
 
                 next++;
             }
 
-            values[i] = n > 1 ? sum / n : Between(points, holdsValue, next, x);
+            times[i] = n > 1 ? x + sumX / n : x;
+            values[i] = n > 1 ? sum / n : Between(points, afterBreak, holdsValue, next, x);
         }
 
+        if (!holdsValue) { values = AtTheMiddle(values, times, from, step); }
         var known = values.Where(double.IsFinite).ToList();
         if (known.Count == 0) { return values; }
         var mean = known.Average();
@@ -203,6 +235,24 @@ internal static class RecordingAlignment
         var scale = size > 1e-9 * Math.Max(1, Math.Abs(mean)) ? 1 / size : 0;
         for (var i = 0; i < count; i++) { values[i] = (values[i] - mean) * scale; }
         return values;
+    }
+
+    /// <summary>
+    /// Moves each mean along the slope to the middle of its step. Without that, a slow curve has a ripple from the number
+    /// of points in each step, which is in both recordings and gives a wrong shift.
+    /// </summary>
+    private static double[] AtTheMiddle(double[] values, double[] times, double from, double step)
+    {
+        var moved = new double[values.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            var left = i > 0 && double.IsFinite(values[i - 1]) ? i - 1 : i;
+            var right = i < values.Length - 1 && double.IsFinite(values[i + 1]) ? i + 1 : i;
+            var slope = right > left ? (values[right] - values[left]) / (times[right] - times[left]) : 0;
+            moved[i] = values[i] + slope * (from + i * step - times[i]);
+        }
+
+        return moved;
     }
 
     /// <summary>Takes away the mean of the values up to <paramref name="side"/> next to each. Not a number where one is missing.</summary>
@@ -225,13 +275,13 @@ internal static class RecordingAlignment
     }
 
     /// <param name="next">An index near <paramref name="x"/>: the first point after its step.</param>
-    private static double Between(IReadOnlyList<DataPoint> points, bool holdsValue, int next, double x)
+    private static double Between(List<DataPoint> points, HashSet<int> afterBreak, bool holdsValue, int next, double x)
     {
         var right = next;
         while (right > 0 && points[right - 1].X >= x) { right--; }
         if (right == points.Count) { return double.NaN; }
         if (points[right].X == x) { return points[right].Y; }
-        if (right == 0) { return double.NaN; }
+        if (right == 0 || afterBreak.Contains(right)) { return double.NaN; }
         var (a, b) = (points[right - 1], points[right]);
         return holdsValue ? a.Y : a.Y + (b.Y - a.Y) * ((x - a.X) / (b.X - a.X));
     }
