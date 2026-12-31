@@ -94,6 +94,12 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
+    /// <summary>The user gave the channel another name.</summary>
+    internal void TellName()
+    {
+        foreach (var text in (string[])[nameof(Name), nameof(Title), nameof(ToolTipText), nameof(RowName)]) { OnPropertyChanged(text); }
+    }
+
     internal AlarmTask? Task { get; set; }
 
     internal SignalKey TaskKey { get; set; }
@@ -277,6 +283,12 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         foreach (var alarm in Alarms) { alarm.HasFailed = alarm.Task is { HasFailed: true }; }
         if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
+    }
+
+    /// <summary>The user gave the channel of <paramref name="signal"/> another name.</summary>
+    internal void TellName(LabSignal signal)
+    {
+        foreach (var alarm in Alarms.Where(a => a.Signal == signal)) { alarm.TellName(); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>

@@ -15,13 +15,16 @@ public sealed record LabChoice<T>(T Value, string Label, string Hint = "")
 }
 
 /// <summary>A signal that the lab can show: a live analog channel, or a math channel.</summary>
-public sealed class LabSignal
+public sealed class LabSignal : ObservableObject
 {
     private readonly Func<SignalKey> _key;
     private readonly Func<string> _name;
     private readonly Func<string> _unit;
     private readonly Func<string?> _scale = static () => null;
+    private readonly Func<IBrush> _color;
     private string? _knownScale;
+    private string? _knownName;
+    private IBrush? _knownColor;
 
     public LabSignal(IChannel channel)
     {
@@ -33,7 +36,7 @@ public sealed class LabSignal
         _unit = () => channel.AppliesScaling ? channel.ScaledUnit : "V";
         _scale = () => channel.AppliesScaling ? channel.ScaleExpression : null;
         _knownScale = _scale();
-        Color = channel.ChannelColorBrush;
+        _color = () => channel.ChannelColorBrush;
     }
 
     internal LabSignal(MathChannelViewModel channel, MathTask task)
@@ -43,7 +46,7 @@ public sealed class LabSignal
         _key = () => task.Output;
         _name = () => channel.Name;
         _unit = () => string.Empty;
-        Color = channel.Color;
+        _color = () => channel.Color;
     }
 
     /// <summary>A channel of a recording. Its key is the one that the samples have.</summary>
@@ -54,7 +57,7 @@ public sealed class LabSignal
         _key = () => key;
         _name = () => key.Name;
         _unit = () => unit;
-        Color = color;
+        _color = () => color;
     }
 
     /// <summary>A signal of a capture that the user kept.</summary>
@@ -73,12 +76,26 @@ public sealed class LabSignal
 
     public string Name => _name();
 
-    public IBrush Color { get; }
+    public IBrush Color => _color();
 
     public string Unit => _unit();
 
     /// <summary>What a screen reader says for a choice of a list. It does not read the item template.</summary>
     public override string ToString() => Name;
+
+    /// <summary>
+    /// Tells the views when the user gave the channel another name or colour. True when it is another name. The channel
+    /// itself can't tell them: it lives longer than this signal, and would keep it.
+    /// </summary>
+    internal bool TakeLookChange()
+    {
+        var (oldName, oldColor) = (_knownName, _knownColor);
+        (_knownName, _knownColor) = (Name, Color);
+        if (!ReferenceEquals(oldColor, _knownColor)) { OnPropertyChanged(nameof(Color)); }
+        if (oldName == _knownName) { return false; }
+        OnPropertyChanged(nameof(Name));
+        return true;
+    }
 
     /// <summary>
     /// True one time after the user changed the scale expression, or turned it on or off. The samples from before that are
@@ -263,7 +280,11 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         for (var i = 0; i < wanted.Count; i++)
         {
             var at = Signals.ToList().FindIndex(s => s.Source == wanted[i].Source);
-            if (at < 0) { Signals.Insert(i, wanted[i]); }
+            if (at < 0)
+            {
+                wanted[i].TakeLookChange();
+                Signals.Insert(i, wanted[i]);
+            }
             else if (at != i) { Signals.Move(at, i); }
         }
 
@@ -289,6 +310,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public void Refresh()
     {
         ForgetOldScales();
+        TakeLooks();
         Current.Refresh();
     }
 
@@ -296,6 +318,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public void RefreshAlways()
     {
         ForgetOldScales();
+        TakeLooks();
         Math.Refresh();
         Alarms.CheckTasks();
     }
@@ -312,6 +335,15 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         changed.AddRange(Signals.Where(s => s.Source is MathTask && changed.Exists(c => c.Key.DeviceSerial == s.Key.DeviceSerial)));
         foreach (var signal in changed) { Engine.Forget(signal.Key); }
         foreach (var tool in Tools) { tool.StartRun(); }
+    }
+
+    /// <summary>The names and the colours of the channels, as the user changed them.</summary>
+    private void TakeLooks()
+    {
+        foreach (var signal in Signals)
+        {
+            if (signal.TakeLookChange()) { Alarms.TellName(signal); }
+        }
     }
 
     /// <summary>The stream stopped.</summary>

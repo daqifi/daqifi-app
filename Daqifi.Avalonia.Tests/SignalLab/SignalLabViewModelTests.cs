@@ -1,4 +1,5 @@
 using System.Globalization;
+using Avalonia.Media;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab;
@@ -565,6 +566,31 @@ public sealed class SignalLabViewModelTests : IDisposable
         Send(key, Signals.Sine(600, 1000, 120, 2), from: 100_000_000 + 25 * TimeSpan.TicksPerMillisecond);
         Eventually(() => _lab.Spectrum.Peaks.Count > 0);
         Assert.StartsWith("120.", Assert.Single(_lab.Spectrum.Peaks).Frequency);
+    }
+
+    /// <summary>The user can change both on the phone while the lab shows, and the live graph follows.</summary>
+    [Fact]
+    public void NewNameAndColourOfAChannel_ShowInTheLab()
+    {
+        _lab.SetChannels(_channels);
+        _lab.IsOpen = true;
+        _lab.Alarms.BeginAdd(_lab.SelectedSignal);
+        _lab.Alarms.EditLevel = "3";
+        _lab.Alarms.SaveCommand.Execute(null);
+        var (signal, alarm) = (_lab.SelectedSignal!, Assert.Single(_lab.Alarms.Alarms));
+        List<string?> told = [];
+        signal.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+        alarm.PropertyChanged += (_, e) => told.Add($"alarm {e.PropertyName}");
+        _lab.Refresh();
+        Assert.Empty(told);
+
+        _channels[0].ChannelColorBrush = Brushes.Lime;
+        _channels[0].Name = "Heart";
+        _lab.Refresh();
+
+        Assert.Same(signal, _lab.SelectedSignal);
+        Assert.Equal((Brushes.Lime, "Heart"), (signal.Color, signal.Name));
+        Assert.Equal(["Color", "Name", "alarm Name", "alarm Title", "alarm ToolTipText", "alarm RowName"], told);
     }
 
     /// <summary>A mean of volts and scaled values is no value of the signal, and the picture of the one must not get the unit of the other.</summary>
