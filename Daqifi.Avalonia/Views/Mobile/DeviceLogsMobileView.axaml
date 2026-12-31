@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
@@ -29,7 +30,7 @@
        each item with ToString(), and only DaqifiStreamingDevice (WiFi) overrides that. On
        UsbStreamingDevice the dropdown read
        "Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice". -->
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
     <!-- The result of the last import, export or delete (#521, #334, #1286).
 
          The mobile head's only report. DeviceLogsViewModel hands every outcome to both its inline
@@ -436,5 +437,5 @@
                    FontSize="{DynamicResource FontSizeBody}" />
       </Border>
     </Grid>
-  </Grid>
+  </views:CoverGrid>
 </UserControl>

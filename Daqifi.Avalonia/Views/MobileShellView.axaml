@@ -583,7 +583,7 @@
 		</Style>
 	</UserControl.Styles>
 
-	<Panel>
+	<views:CoverGrid>
 	<Border Classes="shellRoot" Classes.disconnected="{Binding !ShowsDevice}" Classes.connected="{Binding ShowsDevice}" Classes.streaming="{Binding IsStreaming}"
 	        Classes.statusUnderStart="{Binding ShowStatusUnderStart}"
 	        Background="{DynamicResource Surface}">
@@ -1295,8 +1295,8 @@
 	<!-- The Device sheet (#628): device information, logging mode, network settings and REBOOT.
 	     The device bar opens it, and it covers this tab until it closes. The wrapper carries the
 	     visibility, because the sheet's own bindings resolve against the sheet. -->
-	<Border IsVisible="{Binding IsDeviceSheetOpen}">
+	<Border IsVisible="{Binding IsDeviceSheetOpen}" views:CoverGrid.IsCover="True">
 		<mobile:DeviceMobileView DataContext="{Binding DeviceSheet}" />
 	</Border>
-	</Panel>
+	</views:CoverGrid>
 </UserControl>

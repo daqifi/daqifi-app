@@ -25,7 +25,7 @@ public class MobileLoggedDataStatusBannerTests
     private static XElement PaneGrid() =>
         (XDocument.Parse(BindingFacts.Source(View)).Root
          ?? throw new InvalidOperationException($"{View} has no root element."))
-        .Element(Avalonia + "Grid")
+        .Element(XName.Get("CoverGrid", "using:Daqifi.Avalonia.Views"))
         ?? throw new InvalidOperationException($"{View} has no root Grid.");
 
     private static bool BindsStatusMessage(XElement element) =>

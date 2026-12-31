@@ -67,7 +67,7 @@
   </UserControl.Styles>
 
   <!-- Root Grid so the confirm overlay can layer over the scrolling content. -->
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*,Auto">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="Auto,*,Auto">
 
     <!-- ========== HEADER (fixed top row) ========== -->
     <!-- A fixed Row-0 header keeps the centered empty-state in Row 1 BELOW it, so the two can't
@@ -664,5 +664,5 @@
     <!-- Spans all rows so the scrim also covers the header and bottom status bar. -->
     <mobile:ConfirmQuestion Grid.Row="0" Grid.RowSpan="3" DataContext="{Binding ConfirmOverlay}" />
 
-  </Grid>
+  </views:CoverGrid>
 </UserControl>
