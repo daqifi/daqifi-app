@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Sockets;
+using Daqifi.Avalonia.Services;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
@@ -223,6 +224,9 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
             // not select gets no command that stops its stream or changes its settings (#1190).
             ExpectedSerialNumber = _discoveredSerial
         };
+
+        // Before the socket opens, because it stays on the network it was opened on (#1281).
+        using var network = BoardNetwork.HoldFor(IpAddress);
 
         // Core 2.0 removed the blocking ConnectTcp. The connect template is synchronous, so the
         // async factory runs off the caller's context: its continuations must not need a UI
