@@ -14,8 +14,9 @@ name: App stores
 # release again, for example after a store was down. Only the latest release can be sent.
 #
 # The keys are secrets of the `stores` environment. docs/RUNBOOK-release.md says which ones and
-# how to make them. While a store has none of its secrets, its job writes a notice and succeeds, so
-# a release is never marked failed because a store is not set up.
+# how to make them. While a store has none of its secrets, its job succeeds, so a release is never
+# marked failed because a store is not set up. But a warning in the run and in its summary says that
+# the store was skipped: a green run alone looked like a release that had reached the stores.
 
 on:
   release:
@@ -98,7 +99,11 @@ jobs:
           [ -n "${KEYSTORE_PASSWORD}" ] || missing+=(ANDROID_KEYSTORE_PASSWORD)
           [ -n "${PLAY_KEY}" ] || missing+=(PLAY_SERVICE_ACCOUNT_JSON)
           if [ "${#missing[@]}" -eq 3 ]; then
-            echo "::notice::Google Play is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md."
+            echo "::warning title=Google Play skipped::Google Play is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md, 'Set up the app stores'."
+            {
+              echo "> [!WARNING]"
+              echo "> **Google Play: skipped.** It is not set up, so ${TAG} was not sent there. Its secrets are missing from the \`stores\` environment. See docs/RUNBOOK-release.md, \"Set up the app stores\"."
+            } >> "${GITHUB_STEP_SUMMARY}"
             echo "enabled=false" >> "${GITHUB_OUTPUT}"
           elif [ "${#missing[@]}" -gt 0 ]; then
             echo "::error::These secrets of the 'stores' environment are missing: ${missing[*]}"
@@ -206,7 +211,11 @@ jobs:
         run: |
           set -euo pipefail
           if [ -z "${MS_STORE_TENANT_ID}${MS_STORE_CLIENT_ID}${MS_STORE_CLIENT_SECRET}${MS_STORE_SELLER_ID}" ]; then
-            echo "::notice::The Microsoft Store is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md."
+            echo "::warning title=Microsoft Store skipped::The Microsoft Store is not set up, so ${TAG} was not sent there. See docs/RUNBOOK-release.md, 'Set up the app stores'."
+            {
+              echo "> [!WARNING]"
+              echo "> **Microsoft Store: skipped.** It is not set up, so ${TAG} was not sent there. Its secrets are missing from the \`stores\` environment. See docs/RUNBOOK-release.md, \"Set up the app stores\"."
+            } >> "${GITHUB_STEP_SUMMARY}"
             exit 0
           fi
           if [ "${DRY_RUN}" = "true" ]; then
