@@ -1,300 +1,70 @@
-# daqifi-app
+![DAQiFi App: see, record and analyze live signals on your computer, phone or tablet](.github/images/readme-banner.webp)
 
-DAQiFi is the app for [DAQiFi Nyquist](https://daqifi.com/) data-acquisition hardware.
-Connect a Nyquist over USB or WiFi, choose its channels, watch the signals live, record
-them, and export the recordings to CSV. One app runs on **Windows, macOS, Linux, Android
-and iOS** (on iPhone and iPad, over WiFi only).
+# DAQiFi App
+
+[![Release](https://img.shields.io/github/v/release/daqifi/daqifi-app?style=flat-square&label=release&color=0083B7)](https://github.com/daqifi/daqifi-app/releases/latest)
+[![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0083B7?style=flat-square)](#install)
+[![License: MIT](https://img.shields.io/badge/license-MIT-0083B7?style=flat-square)](LICENSE)
+
+**[Install](#install)** · **[First steps](#first-steps)** · **[Signal lab guide](docs/signal-lab-guide.md)** · **[Report a problem](https://github.com/daqifi/daqifi-app/issues)** · **[daqifi.com](https://daqifi.com/)**
+
+The free, open-source app for [DAQiFi Nyquist](https://daqifi.com/) data acquisition devices. Connect a
+Nyquist over USB or WiFi, choose its channels, watch the signals live, record them, and send the result
+to anyone. There is no account and no license key.
 
 ![Live Graph with three analog inputs as moving sine waves, and the value of each channel at the right](store/windows/windows-01-live-graph.png)
 
-*Live Graph on Windows. A Nyquist 1 streams its built-in test signal on three analog inputs at
-100 Hz.*
+No Nyquist yet? [Try the demo in your browser](https://live.daqifi.com/).
 
-> **To measure, this app needs a DAQiFi Nyquist.** Without one, choose **Try the demo**: a simulated
-> board shows live signals that you can record and export.
+## What you can do
 
-## Status
+- **See every channel live.** Analog and digital inputs share one graph. Zoom, pan and read values while the data arrives.
+- **Record where it suits you.** Record to the computer or phone, or to the SD card in the Nyquist, and import the card's recordings later.
+- **Find the answer in the signal.** The [signal lab](docs/signal-lab-guide.md) (Beta) has a spectrum with THD and SNR, histograms, triggered capture, cursors, math channels and alarms.
+- **Send a recording to anyone.** Export CSV, or one web page with its own graph, zoom and cursors. The other person needs only a browser.
+- **Drive outputs.** Set digital outputs and PWM from the same screen.
+- **Look after the device.** Set up its WiFi and update its firmware from the app.
 
-The current desktop release is
-[v4.0.2](https://github.com/daqifi/daqifi-app/releases/latest) (Windows MSIs for x64 and Arm64,
-macOS apps for Apple silicon and Intel, and a Linux AppImage).
+<p>
+  <img src="docs/images/signal-lab/spectrum.png" width="49%" alt="The spectrum of one input below the live graph, with its peaks marked">
+  <img src="docs/images/signal-lab/limits.png" width="49%" alt="A saved recording, with a list of each time a signal went past a limit">
+</p>
 
-Get DAQiFi 4.0.2 from:
+*The signal lab: the spectrum of a live signal, and each time a recorded signal went past a limit.*
 
-- **iPhone and iPad:** [App Store](https://apps.apple.com/us/app/daqifi/id6841559442)
-- **Android:** [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app)
-- **Windows:** [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB), or the MSI
-  from the [release](https://github.com/daqifi/daqifi-app/releases/latest)
-- **macOS:** `brew install --cask daqifi/tap/daqifi`, or the zip from the release (see
-  "Installing on macOS")
-- **Linux:** the AppImage from the release (see "Installing on Linux")
+## Install
 
-Maturity differs sharply by platform, so it is worth being specific:
+| | Get it |
+| --- | --- |
+| **Windows** | [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB), `winget install DAQiFi.DAQiFi`, or the MSI from the [latest release](https://github.com/daqifi/daqifi-app/releases/latest) (x64 and Arm64) |
+| **macOS** 14 or later | `brew install --cask daqifi/tap/daqifi`, or the zip from the [latest release](https://github.com/daqifi/daqifi-app/releases/latest) (Apple silicon and Intel) |
+| **Linux** x86-64 | The AppImage from the [latest release](https://github.com/daqifi/daqifi-app/releases/latest) |
+| **Android** 10 or later | [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app) |
+| **iPhone and iPad** | [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) (connects over WiFi) |
 
-- **Windows / Android** — the most exercised. Discovery, connection, channel
-  configuration, live plotting, and CSV recording have been run against real Nyquist
-  hardware.
-- **macOS** — serial over USB is verified against a real Nyquist board
-  (`/dev/cu.usbmodem*`): discovery, connection, streaming, SD card import and the
-  PIC32 firmware update. The WiFi module (WINC) firmware update is Windows-only.
-  When another program holds the port, the app refuses the connect and names that
-  program; close it and connect again. Known limit: a device scan can still miss a
-  board whose port another program holds (#885, waits on Core).
-- **iOS** — on the App Store since 2026-12-11 (4.0.2). Validated on a real iPhone on
-  2026-12-05 with TestFlight build 4.0.2. A scan found two Nyquist boards in about 3 s
-  after the user allowed the Local Network prompt.
-  The app connected, then streamed and recorded 16 channels at 100 Hz. One case is not
-  tested yet: a user who dismisses or denies the Local Network prompt (#104).
+On a computer, the app updates itself. [Install DAQiFi](docs/installing.md) has the details: silent
+installs, the firewall rule for IT administrators, and USB access on Linux.
 
 ## First steps
 
-On a computer:
+**On a computer**
 
-1. Install the app (see the sections below) and start it.
-2. Turn on the Nyquist and connect it to the computer with a USB cable that carries data.
-   Some cables only charge. On Linux, you may first need access to the USB port: see
-   [Installing on Linux](#installing-on-linux).
-3. On **Live Graph**, click **CONNECT A DEVICE**. On the **USB** tab, click your Nyquist, then
-   click **Connect**.
-4. Click **START WITH AI0**. The app draws analog input 0 live. This is a preview and records
-   nothing. To use other inputs, click **CHOOSE CHANNELS** instead, turn them on, then go back
-   to **Live Graph** and click **START**.
-5. To record, turn on the **REC** switch at the top right. Turn it off to end the recording.
-6. Open **Logged Data**. Your recording is in the list. Click its **Open in spreadsheet** icon
-   to see the samples in Excel, or its **Export session** icon to save it as a file.
+1. Turn on the Nyquist and connect it with a USB cable that carries data. Some cables only charge.
+   On Linux, you may first need [access to the USB port](docs/installing.md#installing-on-linux).
+2. On **Live Graph**, click **CONNECT A DEVICE**. On the **USB** tab, click your Nyquist, then **Connect**.
+3. Click **START WITH AI0** to see analog input 0 live. For other inputs, click **CHOOSE CHANNELS**.
+4. Turn on **REC** at the top right to record, and turn it off to stop.
+5. Open **Logged Data** to look at the recording. **Open in spreadsheet** shows it in Excel, and
+   **Export session** saves it.
 
-On a phone or tablet:
+**On a phone or tablet**
 
-1. Connect the phone to the same WiFi network as the Nyquist. A Nyquist with no WiFi settings
-   makes its own network, with a name that starts with `DAQiFi-`: connect the phone to that one.
-2. On **Live Graph**, tap **Scan for devices**. On an iPhone or iPad, allow the Local Network
-   prompt.
-3. Tap **Connect** next to your Nyquist, then tap **Start streaming**.
+1. Connect the phone to the WiFi network of the Nyquist. A Nyquist with no WiFi settings makes its own
+   network, with a name that starts with `DAQiFi-`.
+2. On **Live Graph**, tap **Scan for devices**. On an iPhone or iPad, allow the Local Network prompt.
+3. Tap **Connect** next to your Nyquist, then **Start streaming**.
 
 An Android device can also connect with a USB-C OTG cable.
-
-## Installing on Windows
-
-Each release carries `DAQiFi-<version>-win-x64.msi`. Run it and choose whether to install
-for everyone on the PC (the default, needs administrator rights) or only for you. After
-that, the app updates itself. Releases from the first one after #875 also carry
-`DAQiFi-<version>-win-arm64.msi` for Windows on ARM PCs; the x64 MSI also runs there, but
-under emulation, so it starts more slowly. Each copy updates only to its own CPU's build.
-
-For a silent install, `msiexec /i DAQiFi-<version>-win-x64.msi /qn ALLUSERS=1` installs for
-the whole PC, and the same command without `ALLUSERS=1` installs for the current user only.
-
-A WinGet package (`DAQiFi.DAQiFi`) is not yet in the WinGet repository. The submission for
-4.0.1 ([microsoft/winget-pkgs#496171](https://github.com/microsoft/winget-pkgs/pull/496171))
-passed validation and waits for a moderator review. See
-[installer/winget](installer/winget/README.md).
-
-### Firewall rule for device discovery (for IT administrators)
-
-WiFi discovery sends a UDP broadcast and receives the replies on local UDP port 30303. Windows
-Defender Firewall must let inbound UDP to port 30303 reach the app. A USB connection does not
-need this rule.
-
-The installer does not add a firewall rule. The app adds one only when it runs as administrator
-(`Configuration/FirewallManager.cs`). A normal start does not add it. When a normal start opens
-the WiFi scan for the first time, Windows can ask the user to allow the app. A user without
-administrator rights cannot allow it, and then Windows can add its own Block rules for the app.
-
-The rule that the app adds is:
-
-| Property | Value |
-| --- | --- |
-| Name | `DAQiFi` |
-| Direction and action | Inbound, Allow |
-| Protocol and local port | UDP, 30303 |
-| Profiles | Domain, Private and Public |
-| Program | The `Daqifi.Avalonia.Desktop.exe` of that copy (see below) |
-
-The program path depends on the install scope:
-
-| Install | Program path |
-| --- | --- |
-| For the whole PC (`ALLUSERS=1`) | `C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe` |
-| For one user | `%LOCALAPPDATA%\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe` of that user, normally `C:\Users\<user>\AppData\Local\...` |
-
-The win-arm64 MSI uses the same paths. #353 tracks a check that an in-app update keeps the path.
-
-A per-user install has a different path for each user, so each user needs a rule with the full
-path. On managed PCs, install for the whole PC and add one rule. To add the rule before the
-first start, run this in an elevated PowerShell:
-
-```powershell
-New-NetFirewallRule -DisplayName "DAQiFi" -Direction Inbound -Action Allow -Protocol UDP `
-  -LocalPort 30303 -Profile Any `
-  -Program "C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe"
-```
-
-Use the same display name and program path. An elevated start then finds this rule and does not
-add a second one. If a Group Policy does not let local rules apply, add the same rule in that
-Group Policy.
-
-If a user already opened the WiFi scan and did not allow the app, Windows can have added Block
-rules for the same program. A Block rule has priority over an Allow rule, so discovery stays
-empty after you add the rule above. To find these Block rules, run this in an elevated
-PowerShell (use the program path of that copy):
-
-```powershell
-Get-NetFirewallApplicationFilter -Program "C:\Program Files\Daqifi.App\current\Daqifi.Avalonia.Desktop.exe" |
-  Get-NetFirewallRule | Where-Object Action -eq Block |
-  Format-Table Name, DisplayName, Profile, Direction, Enabled
-```
-
-Disable or remove each Block rule that applies to inbound UDP on the active network profile
-(`Disable-NetFirewallRule -Name <Name>`). Then start a new WiFi scan.
-
-## Installing on macOS
-
-The app needs macOS 14 (Sonoma) or later, on Apple silicon or Intel. With
-[Homebrew](https://brew.sh), use our tap ([daqifi/homebrew-tap](https://github.com/daqifi/homebrew-tap)):
-
-```bash
-brew install --cask daqifi/tap/daqifi
-```
-
-Without Homebrew, download `DAQiFi-<version>-osx-arm64.zip` (Apple silicon) or
-`DAQiFi-<version>-osx-x64.zip` (Intel) from the release, unzip it and move `DAQiFi.app` to
-Applications. The app is signed with the DAQiFi, LLC Developer ID and notarized by Apple, so it
-opens with no Gatekeeper warning.
-
-After that, the app updates itself, the same as on Windows and Linux. The cask says
-`auto_updates true`, so `brew upgrade` does not replace a copy that is already installed. The tap
-moves to each new stable release within a day, so a new `brew install` gets that release. An
-update from one released macOS version to the next is not yet proven (#350).
-
-Your data is in `~/Library/Application Support/DAQiFi`. `brew uninstall --cask daqifi` removes
-the app and keeps your data. `brew uninstall --zap --cask daqifi` also moves that folder, with
-your recordings and settings, to the Trash. Back up your recordings before you use `--zap`. If you
-used `--zap` by mistake, do not empty the Trash: drag the `DAQiFi` folder from the Trash back to
-`~/Library/Application Support`.
-
-## Installing on Linux
-
-Releases built by the release workflow carry `DAQiFi-<version>-linux-x64.AppImage`.
-(`v3.3.0-beta.1` was built by hand before that workflow existed, and has no Linux file.)
-An AppImage is one file that runs on most x86-64 distributions. You do not install it,
-but the first run needs one manual step that the Windows installer does not:
-
-```bash
-chmod +x DAQiFi-*-linux-x64.AppImage
-./DAQiFi-*-linux-x64.AppImage
-```
-
-The AppImage mounts itself with FUSE, which almost every desktop distribution has. It
-does not need the older `libfuse2`. If it stops with a FUSE error, install your
-distribution's `fuse3` package, or start it with `--appimage-extract-and-run`.
-
-After that, the app updates itself. When a new version exists it tells you, and when you
-click Install it replaces the AppImage file where it is and starts the new version. If
-the file is in a folder you cannot write to, such as `/opt`, the update asks for an
-administrator password through `pkexec`. This update path is new. Each build is
-tested by updating an older copy in a folder its user owns, but an update in a folder
-such as `/opt` and an update on a real Linux desktop are not yet proven (#352).
-
-Linux lets only the members of one group open a USB serial port. On most distributions
-the group is `dialout`. On Arch it is `uucp`. A new user is not a member, so the app
-cannot open the device. The USB tab in 4.0.2 then says that another program has the port
-open. Later releases say that Linux does not let you open the port (#1240). To get access, run this command once, then log out of all sessions or restart
-the computer:
-
-```bash
-sudo usermod -aG dialout $USER   # on Arch: sudo usermod -aG uucp $USER
-```
-
-If you do not want to change your groups, a udev rule can give the user at the desktop
-access to the device instead. Put these lines in `/etc/udev/rules.d/70-daqifi.rules`, run
-`sudo udevadm control --reload && sudo udevadm trigger`, then plug the device in again.
-No new login is necessary:
-
-```text
-# DAQiFi Nyquist (USB serial) and its PIC32 bootloader (USB HID).
-SUBSYSTEM=="tty", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="f794", TAG+="uaccess", ENV{ID_MM_DEVICE_IGNORE}="1"
-SUBSYSTEM=="hidraw", ATTRS{idVendor}=="04d8", ATTRS{idProduct}=="003c", TAG+="uaccess"
-```
-
-Your data is not stored beside the AppImage. It is in `~/.local/share/DAQiFi` (or
-`$XDG_DATA_HOME/DAQiFi`), so you can move or rename the file and the app still finds
-your settings and recordings.
-
-There is no `.deb` or `.rpm`. The in-app updater (Velopack) can update only an AppImage,
-and a distribution package is updated by the package manager instead, which would be a
-second release process with updates the app does not control.
-
-## Where this fits
-
-- **[daqifi-desktop](https://github.com/daqifi/daqifi-desktop)** — the original WPF,
-  Windows-only application. This app started as a port of it and replaced it, so much of the
-  code still has its `Daqifi.Desktop.*` namespaces.
-- **[daqifi-core](https://github.com/daqifi/daqifi-core)** — device discovery,
-  transport, protobuf, and firmware-update logic all come from this NuGet package.
-  The pinned version lives in one place, `Daqifi.Avalonia/Daqifi.Avalonia.csproj`; it is
-  deliberately not repeated here, because a version restated in prose is a version that
-  goes stale on the next bump. That logic is *referenced, not ported*; bugs in device
-  communication usually belong there rather than here.
-
-## Projects
-
-The app is built on [Avalonia UI](https://avaloniaui.net/) from one codebase: a shared library
-and one head for each platform group.
-
-| Project | Target framework | Notes |
-| --- | --- | --- |
-| `Daqifi.Avalonia` | `net10.0` | Shared library — views, view models, device logic |
-| `Daqifi.Avalonia.Desktop` | `net10.0` | Windows, Linux, macOS |
-| `Daqifi.Avalonia.Android` | `net10.0-android36.0` | minSdk 29 |
-| `Daqifi.Avalonia.iOS` | `net10.0-ios` | |
-
-## Building
-
-Requires the **.NET 10 SDK**, pinned in `global.json` to `10.0.303` with
-`rollForward: disable` — the exact version matters, because the mobile heads are
-sensitive to workload versions.
-
-```bash
-dotnet build Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj
-dotnet run   --project Daqifi.Avalonia.Desktop
-```
-
-Android and iOS need their respective workloads (`dotnet workload install android ios`),
-and iOS needs macOS with Xcode. See [docs/RUNBOOK-macos-ios.md](docs/RUNBOOK-macos-ios.md)
-for the macOS and iOS specifics, including what device deployment requires.
-
-Building the Android head additionally needs an Android SDK, which the workload does not
-supply. [docs/RUNBOOK-android.md](docs/RUNBOOK-android.md) covers that, plus installing
-the app on a phone and driving it over `adb`. When the hardware rather than the app is
-the suspect, [docs/nyquist-bench-notes.md](docs/nyquist-bench-notes.md) is the faster
-place to start.
-
-Every project commits a `packages.lock.json`, and CI restores in **locked mode** — a
-lock file that has drifted from its project's dependencies fails the build rather than
-being silently regenerated. If you change a `PackageReference`, refresh the lock file in
-the same commit.
-
-## Releasing
-
-Pushing a `v*` tag builds, signs and attaches a draft release;
-[docs/RUNBOOK-release.md](docs/RUNBOOK-release.md) is the order to do the rest in, including the
-one-time state that lives outside the repository and the refusals that are deliberate.
-
-## Repository layout
-
-- `Daqifi.Avalonia/` — the shared application: views (`.axaml`), view models, and the
-  device layer that wraps Daqifi.Core
-- `Daqifi.Avalonia.Desktop/`, `.Android/`, `.iOS/` — the platform heads
-- `third_party/oxyplot-avalonia/` — a vendored build of OxyPlot's Avalonia bindings
-  (MIT; see `third_party/oxyplot-avalonia/LICENSE` and `VENDORED.md` for why it is
-  vendored rather than referenced)
-- `docs/` — runbooks and design notes. [docs/signal-lab-guide.md](docs/signal-lab-guide.md) is the user guide of the signal lab (Beta). [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) is the map of
-  the code: what runs where, on which thread, and where to start a change
-- `tools/` — build and release tooling, including the harness that takes a picture of every
-  screen and finds changed pixels (`tools/parity-audit/`)
-- `.github/` — CI workflows and the guard scripts they run. The policy directories
-  (`dependency-updates/`, `merge-queue/`) each carry a README
-  explaining what they enforce and why
 
 ## Privacy
 
@@ -310,22 +80,43 @@ serial number. The app does not add a name, email address or IP address, but a r
 includes the app's recent diagnostic messages, which can contain rejected readings and the
 names a user gave profiles or export files. Because of the ID, the App Store lists these
 reports as data linked to you. Crash reporting can be compiled out with `-p:SentryDsn=`.
-The installed Windows, macOS and Linux apps also check GitHub for updates (see "Installing on
-Linux" above), and the desktop app checks GitHub for Nyquist firmware while a device is
+The installed Windows, macOS and Linux apps also check GitHub for updates, and the desktop app checks GitHub for Nyquist firmware while a device is
 connected.
 
-## Contributing
+## Build it
 
-Issues and pull requests are welcome — see [CONTRIBUTING.md](CONTRIBUTING.md). CI builds
-every head on every pull request, so expect the build to tell you quickly if a change
-breaks a platform you did not test.
+The app is one [Avalonia UI](https://avaloniaui.net/) codebase: a shared library, and one small project
+for each kind of device. [DAQiFi Core](https://github.com/daqifi/daqifi-core) does the communication with
+the Nyquist. You need the .NET 10 SDK, in the version that [global.json](global.json) names.
 
-## License
+```bash
+dotnet run --project Daqifi.Avalonia.Desktop
+```
 
-[MIT](LICENSE) — the same license as
-[daqifi-desktop](https://github.com/daqifi/daqifi-desktop) and
-[daqifi-core](https://github.com/daqifi/daqifi-core).
+| To | Read |
+| --- | --- |
+| Send a change | [CONTRIBUTING.md](CONTRIBUTING.md) |
+| Find your way in the code | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |
+| Build for Android | [docs/RUNBOOK-android.md](docs/RUNBOOK-android.md) |
+| Build for macOS and iOS | [docs/RUNBOOK-macos-ios.md](docs/RUNBOOK-macos-ios.md) |
+| Make a release | [docs/RUNBOOK-release.md](docs/RUNBOOK-release.md) |
 
-## Support
+Until 2026, the Windows app was [daqifi-desktop](https://github.com/daqifi/daqifi-desktop). This app replaced it
+and can import its recordings and profiles.
 
-Questions about the hardware or the app: [daqifi.com/contact](https://daqifi.com/contact)
+## The DAQiFi family
+
+| Project | What it is |
+| --- | --- |
+| **DAQiFi App** (this repository) | See, record and analyze live signals on Windows, macOS, Linux, Android and iOS |
+| [DAQiFi Live](https://github.com/daqifi/daqifi-live) | The same signals in a web page, with nothing to install: [live.daqifi.com](https://live.daqifi.com/) |
+| [DAQiFi Monitor](https://github.com/daqifi/daqifi-monitor) | Long recordings on the device, collected for you and readable from anywhere (beta) |
+| [DAQiFi Core](https://github.com/daqifi/daqifi-core) | The .NET SDK, and an MCP server for AI assistants |
+| [DAQiFi Python](https://github.com/daqifi/daqifi-python-core) | The Python library, with notebooks, Home Assistant and Node-RED |
+| [DAQiFi for LabVIEW](https://github.com/daqifi/daqifi-labview) | VIs for LabVIEW |
+| [Nyquist Firmware](https://github.com/daqifi/daqifi-nyquist-firmware) | The firmware that runs on every Nyquist |
+| [Nyquist Hardware](https://github.com/daqifi/daqifi-nyquist-hardware) | Open schematics |
+
+---
+
+Made by [DAQiFi](https://daqifi.com/) · [Contact](https://daqifi.com/contact) · [MIT license](LICENSE)
