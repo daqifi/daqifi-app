@@ -2366,13 +2366,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    public void InitializeStreaming() => InitializeStreaming(static () => { });
+
+    /// <inheritdoc />
+    public void InitializeStreaming(Action waitForOthers) => StartCapture(DeviceMode.StreamToApp, () =>
     {
         RefuseStartInReconnect();
         try
         {
             if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
-            StartLiveStream();
+            StartLiveStream(waitForOthers);
         }
         catch (DeviceNotConnectedException ex)
         {
@@ -2415,7 +2418,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    private void StartLiveStream()
+    private void StartLiveStream(Action waitForOthers)
     {
         if (Mode != DeviceMode.StreamToApp)
         {
@@ -2455,6 +2458,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         {
             channel.ResetRejectedScaleResults();
         }
+
+        waitForOthers();
 
         // Again, because a drop during the preparation starts a reconnect too.
         RefuseStartInReconnect();
