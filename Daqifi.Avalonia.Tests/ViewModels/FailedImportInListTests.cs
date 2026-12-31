@@ -28,9 +28,13 @@ public sealed class FailedImportInListTests : IDisposable
     private const string FileB = "log_20261223_111500.csv";
     private const string FileC = "log_20261223_121500.csv";
 
-    /// <summary>One batch of the damaged log: 500 readings of 2 channels, 84 ms apart.</summary>
-    private const string Stored = "0:42, 1,000 samples";
+    /// <summary>The damaged log up to the damage: 700 readings of 2 channels, 84 ms apart.</summary>
+    private const string Stored = "0:59, 1,400 samples";
+
+    /// <summary>One batch, when the database refuses the next one.</summary>
+    private const string OneBatch = "0:42, 1,000 samples";
     private const string PartIsSaved = $"A part of this log is saved ({Stored}). It is in Logged Data, marked as an incomplete import.";
+    private const string OneBatchIsSaved = $"A part of this log is saved ({OneBatch}). It is in Logged Data, marked as an incomplete import.";
 
     private readonly string _directory =
         Path.Combine(Path.GetTempPath(), "daqifi-avalonia-tests", "failed-import-" + Guid.NewGuid().ToString("N"));
@@ -170,8 +174,8 @@ public sealed class FailedImportInListTests : IDisposable
 
         var outcome = await new SdCardLogFileImport(new SessionStoreGate(), _ => { }, new RecordingAppLogger()).ImportAsync(path);
 
-        AssertIncomplete(Assert.Single(Listed()));
-        Assert.StartsWith(PartIsSaved, outcome.Message, StringComparison.Ordinal);
+        AssertOneBatch(Assert.Single(Listed()));
+        Assert.StartsWith(OneBatchIsSaved, outcome.Message, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -195,9 +199,9 @@ public sealed class FailedImportInListTests : IDisposable
 
         await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
 
-        AssertIncomplete(Assert.Single(Listed()));
+        AssertOneBatch(Assert.Single(Listed()));
         var text = Assert.Single(_messages.Shown).Text;
-        Assert.StartsWith($"Could not import all of {FileA}.\n\n{PartIsSaved}\n\n{guidance[..40]}", text, StringComparison.Ordinal);
+        Assert.StartsWith($"Could not import all of {FileA}.\n\n{OneBatchIsSaved}\n\n{guidance[..40]}", text, StringComparison.Ordinal);
         Assert.EndsWith("then import the file again.", text, StringComparison.Ordinal);
         Assert.DoesNotContain("may remain", text, StringComparison.Ordinal);
     }
@@ -300,14 +304,19 @@ public sealed class FailedImportInListTests : IDisposable
         Assert.Equal(expected, new KeptImport(
             new LoggingSession { Duration = seconds is { } s ? TimeSpan.FromSeconds(s) : null }, samples).Amount);
 
-    private static void AssertIncomplete(LoggingSession session)
+    private static void AssertIncomplete(LoggingSession session) => AssertIncomplete(session, "0:59", 1400);
+
+    private static void AssertOneBatch(LoggingSession session) =>
+        AssertIncomplete(session, "0:42", SdCardSessionImporter.BatchSize);
+
+    private static void AssertIncomplete(LoggingSession session, string duration, long samples)
     {
         Assert.True(session.IsIncompleteImport);
-        Assert.Equal("0:42", session.DurationDisplay);
+        Assert.Equal(duration, session.DurationDisplay);
         using var context = Contexts.CreateDbContext();
-        Assert.Equal(SdCardSessionImporter.BatchSize, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+        Assert.Equal(samples, context.Samples.Count(s => s.LoggingSessionID == session.ID));
         var row = context.Sessions.AsNoTracking().Single(s => s.ID == session.ID);
-        Assert.Equal((SessionStatus.ImportFailed, session.RecordingId, 1000L), (row.Status, row.RecordingId, row.SampleCount));
+        Assert.Equal((SessionStatus.ImportFailed, session.RecordingId, samples), (row.Status, row.RecordingId, row.SampleCount));
     }
 
     private static IDbContextFactory<LoggingContext> Contexts =>
@@ -386,7 +395,7 @@ public sealed class FailedImportInListTests : IDisposable
 
     private static string Damaged() => Log(damagedAt: 700);
 
-    private static string DamagedAtTheStart() => Log(damagedAt: 3);
+    private static string DamagedAtTheStart() => Log(damagedAt: 0);
 
     /// <summary>A log of 2 channels. A row with volts and whole numbers is one that no board writes, and Core refuses it.</summary>
     private static string Log(int? damagedAt)
