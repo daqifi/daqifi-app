@@ -100,6 +100,7 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // reason. NEW_TASK, because the application context has no task of its own to start it in.
         WifiSettings.Open = () => StartActivity(
             new Intent(global::Android.Provider.Settings.ActionWifiSettings).AddFlags(ActivityFlags.NewTask));
+        ScreenReaderNodes.KeepNames();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia start");
         base.OnCreate();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia started");
