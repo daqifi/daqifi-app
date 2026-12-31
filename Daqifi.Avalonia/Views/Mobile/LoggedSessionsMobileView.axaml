@@ -265,7 +265,7 @@
                              the list loads again when the recording is saved. -->
                         <Border Classes="chip" IsVisible="{Binding HasDurationDisplay}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="DURATION" />
+                            <TextBlock Text="DURATION" Classes="chipLabel" />
                             <TextBlock Text="{Binding DurationDisplay}" Classes="chipValue" />
                           </StackPanel>
                         </Border>
@@ -277,7 +277,7 @@
                         </Border>
                         <Border Classes="chip" IsVisible="{Binding HasSampleCountDisplay}">
                           <StackPanel Orientation="Horizontal" Spacing="4">
-                            <TextBlock Text="SAMPLES" />
+                            <TextBlock Text="SAMPLES" Classes="chipLabel" />
                             <TextBlock Text="{Binding SampleCountDisplay}" Classes="chipValue" />
                           </StackPanel>
                         </Border>

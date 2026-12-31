@@ -53,13 +53,17 @@
         <Setter Property="Margin" Value="0,0,6,0"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <Style Selector="Border.chip > TextBlock">
+    <!-- chipLabel is the label half of a chip that has two texts. They stand in a panel, so the first
+         selector does not reach them. -->
+    <Style Selector="Border.chip > TextBlock, Border.chip TextBlock.chipLabel">
         <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
         <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
     <!-- The value half of a chip: brighter, mono. -->
     <Style Selector="Border.chip TextBlock.chipValue">
+        <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
         <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
