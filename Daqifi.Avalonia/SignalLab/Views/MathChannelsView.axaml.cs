@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Threading;
 
 namespace Daqifi.SignalLab.Views;
 
@@ -29,16 +30,17 @@ public partial class MathChannelsView : UserControl
 
     private void OnEditClick(object? sender, RoutedEventArgs e)
     {
-        if (sender is not Control { DataContext: MathChannelViewModel channel } button) { return; }
+        if (sender is not Control { DataContext: MathChannelViewModel channel }) { return; }
         Math?.BeginEdit(channel);
-        Editor.ShowAt(button);
+        // A flyout takes the data context of its button. This one belongs to the channel and not to the editor.
+        Editor.ShowAt(AddButton);
         FormulaBox.Focus();
     }
 
-    // The first push asks and the second one deletes. The command runs after this event.
+    // The first push asks and the second one deletes.
     private void OnDeleteClick(object? sender, RoutedEventArgs e)
     {
-        if (Math is { IsAskingDelete: true }) { Editor.Hide(); }
+        if (Math is { IsAskingDelete: true }) { HideAfterCommand(); }
     }
 
     // Enter in a box saves. The flyout has a window of its own, where IsDefault of the button does not get the key.
@@ -51,7 +53,10 @@ public partial class MathChannelsView : UserControl
         math.SaveCommand.Execute(null);
     }
 
-    private void OnEditorDone(object? sender, RoutedEventArgs e) => Editor.Hide();
+    private void OnEditorDone(object? sender, RoutedEventArgs e) => HideAfterCommand();
+
+    // The command of a button runs after its Click. A button in a closed flyout has lost its command by then.
+    private void HideAfterCommand() => Dispatcher.UIThread.Post(Editor.Hide);
 
     // Where the caret is, with a space before it when a name or a number is there.
     private void OnInputNameClick(object? sender, RoutedEventArgs e)
