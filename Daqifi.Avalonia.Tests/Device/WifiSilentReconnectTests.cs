@@ -412,6 +412,57 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
 public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
 {
     /// <summary>
+    /// A board keeps an output HIGH after the app is gone. The next connect showed it as LOW. An input that reads
+    /// HIGH is not an output that is on. With no answer the board must still connect.
+    /// </summary>
+    [Theory]
+    [InlineData("24\r\n", true)]
+    [InlineData("16\r\n", false)]
+    [InlineData(null, false)]
+    public void A_connect_shows_the_level_that_the_board_drives(string? answer, bool isHigh)
+    {
+        const string question = "DIO:PORt:STATe?";
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == question ? answer is null ? null : System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+
+            Assert.Equal(isHigh, Pin(device, 3).IsDigitalOn);
+            Assert.False(Pin(device, 4).IsDigitalOn);
+            Assert.Single(transport.Commands, question);
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A board with no output is not asked, so its connect takes no longer.</summary>
+    [Fact]
+    public void A_connect_to_a_board_with_no_output_does_not_ask_for_levels()
+    {
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            Assert.DoesNotContain("DIO:PORt:STATe?", transport.Commands);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
     /// The board keeps a PWM output on when it loses its console, and Core records it as off. The app
     /// showed it as off after the reconnect, and its OFF then sent nothing, while the pin was driven.
     /// </summary>

@@ -332,6 +332,10 @@ public class DigitalChannel : AbstractChannel
         OnPropertyChanged(nameof(PwmDutyCyclePercent));
     }
 
+    /// <summary>Shows the level that the board drives on this output. Sends nothing.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void ShowLevelOfBoard(bool isHigh) => HydrateIsDigitalOn(isHigh);
+
     /// <summary>
     /// Shows an output that the board now reports as an input as INPUT and LOW, which is what a
     /// restarted board has. Sends nothing: an output must not come on again without the user.

@@ -750,6 +750,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // UI, and the channel tiles read IsActive straight through to Core's IsEnabled.
             AdoptDeviceChannelSet(coreDevice);
 
+            ReadOutputLevels(coreDevice);
+
             // Notify IsConnected on connect. Core sets Status=Connected inside CreateCoreDevice/
             // InitializeAsync — the first (and possibly only) transition can fire before the
             // StatusChanged handler is attached above, so raise it explicitly here too (issue #3).
@@ -929,6 +931,29 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             AppLogger.Warning(ex,
                 $"Could not clear the device-reported enabled channels on {DisplayIdentifier}. " +
                 "Channel tiles may show as active before any channel has been selected.");
+        }
+    }
+
+    /// <summary>
+    /// Shows the level of each output that the board drives already. A board keeps its outputs on when a connection
+    /// ends, and its status gives only their direction, so the app showed LOW for a pin that was HIGH.
+    /// </summary>
+    /// <remarks>Best effort: with no answer the pins show LOW, and the connection stays.</remarks>
+    private void ReadOutputLevels(CoreStreamingDevice coreDevice)
+    {
+        // The level of a PWM pin is the one of a moment.
+        var outputs = DataChannels.OfType<DigitalChannel>()
+            .Where(pin => pin.Direction == Core.Channel.ChannelDirection.Output && !pin.IsPwmEnabled).ToList();
+        if (outputs.Count == 0) { return; }
+
+        try
+        {
+            var high = coreDevice.GetHighDigitalChannelsAsync().GetAwaiter().GetResult();
+            foreach (var pin in outputs) { pin.ShowLevelOfBoard(high.Contains(pin.Index)); }
+        }
+        catch (Exception ex) when (!IsConnectionFatal(coreDevice, ex))
+        {
+            AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}. They can show LOW and be HIGH.");
         }
     }
 
