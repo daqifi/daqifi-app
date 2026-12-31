@@ -31,7 +31,7 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
 
     // Written by the importer's threads, read on the UI thread.
     private readonly Lock _gate = new();
-    private ImportProgress _latest = ImportProgress.Downloading(0);
+    private ImportProgress _latest;
     private long _lastByteAt;
 
     private (string Message, int? Percent) _shown;
@@ -44,10 +44,13 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
     /// <param name="show">Shows a text and a percentage on the UI thread. No percentage: the bar moves.</param>
     /// <param name="postToUi">Runs an action on the UI thread.</param>
     /// <param name="clock">The time and the timer.</param>
+    /// <param name="isOnThisComputer">There is no download: the log is a file on this computer.</param>
     internal SdCardLogProgress(
         SdCardFile file, string verb, string? place,
-        Action<string, int?> show, Action<Action> postToUi, TimeProvider clock)
+        Action<string, int?> show, Action<Action> postToUi, TimeProvider clock,
+        bool isOnThisComputer = false)
     {
+        _latest = isOnThisComputer ? new ImportProgress(0, null) : ImportProgress.Downloading(0);
         _logName = file.DisplayName;
         // Unknown, or an empty log: there is no part of it to show.
         _size = file.SizeInBytes is > 0 ? file.SizeInBytes : null;
@@ -116,7 +119,9 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
         var log = _place is null ? _logName : $"{_place}: {_logName}";
         if (latest.BytesDownloaded is not { } bytes)
         {
-            return ($"{_verb} {log}...\n{latest.SamplesProcessed:N0} samples", null);
+            var part = latest.PercentRead is { } percent ? $"{percent} %, " : "";
+            return ($"{_verb} {log}...\n{(latest.IsSecondPass ? "Digital inputs: " : "")}{part}{latest.SamplesProcessed:N0} samples",
+                latest.PercentRead);
         }
 
         // The log can be longer than the card's list said (it grew after the listing). Then its size
@@ -129,7 +134,6 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
             return ($"Waiting for the SD card{(_place is null ? "" : $" ({_place})")}...{amount}", null);
         }
 
-        // The bar is a real one only while bytes arrive.
         return ($"Downloading {log}...{amount}",
             bytes > 0 && size is { } total ? (int)(100.0 * bytes / total) : null);
     }
