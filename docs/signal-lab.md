@@ -118,6 +118,21 @@ groups, the spectrum works better than this at the same percentage.
 - An alarm can also make a sound and show a notification of the operating system. Both are off by default.
   `AlarmSignals` lets out at most one sound in 5 s, and one notification for an alarm until the user closes
   its notice, only while the app is not in front. Each platform does the rest through `IAlarmSignaler`.
+- An alarm can start a recording, and it can switch a digital output (`AlarmOutputs`). The rules are in Core
+  (`OutputRuleSet`): the worker thread gives them each sample, and the UI thread drives the pin, as a click in Channels
+  does. So the level that the app shows, and sends again after a reconnect, is the one of the alarm.
+- What an output does when nobody looks after it:
+
+  | What happens | The output |
+  | --- | --- |
+  | The stream stops, the user disconnects or quits, the alarm or its channel is turned off | gets the level for **NO SIGNAL**, before the disconnect |
+  | No sample for 5 s, or an error in the alarm | the same; the next sample starts the alarm again, but not after an error |
+  | iOS suspends the app, about 30 s after the user leaves it | the same, just before |
+  | The connection breaks | keeps its last level, because no command gets there. The app tells the user which output |
+  | The app crashes, or the computer stops | keeps its last level. The next stream corrects it with its first sample |
+  | The board restarts | is an input, and the app does not make it an output |
+
+- The app never makes an input an output for an alarm. It switches an output at most two times in a second.
 
 ### A recording
 

@@ -124,6 +124,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
         SignalLab.Alarms.Raised += StartRecordingAtAlarm;
+        SignalLab.Alarms.Outputs.Pins = () => _connected?.DataChannels.ToList() ?? [];
+        AppSuspension.Suspending += SignalLab.Alarms.Outputs.Suspend;
+        AppSuspension.Resumed += SignalLab.Alarms.Outputs.Resume;
         // Static as well; Dispose unsubscribes (#1018).
         BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
@@ -2823,13 +2826,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         else { StreamToggle(); }
     }
 
-    /// <summary>An alarm during a stream starts the recording, if the user asked for that.</summary>
+    /// <summary>An alarm during a stream starts the recording, if the user asked for that in the plan or in the alarm.</summary>
     internal void StartRecordingAtAlarm(AlarmViewModel alarm)
     {
-        if (!RecordingPlan.StartsOnAlarm || !IsStreaming || IsStartingStream || IsRecording) { return; }
+        if (!(RecordingPlan.StartsOnAlarm || alarm.CanStartRecording) || !IsStreaming || IsStartingStream || IsRecording) { return; }
         ToggleRecording();
         // Refused, and the user was told. A signal with noise raises its alarm many times in a second.
-        if (!IsRecording) { RecordingPlan.StartsOnAlarm = false; }
+        if (IsRecording) { return; }
+        RecordingPlan.StartsOnAlarm = false;
+        alarm.RefuseRecording();
     }
 
     /// <summary>
@@ -3077,6 +3082,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // and through it the device — reachable.
         StopCountingSamples();
         SignalLab.Dispose();
+        AppSuspension.Suspending -= SignalLab.Alarms.Outputs.Suspend;
+        AppSuspension.Resumed -= SignalLab.Alarms.Outputs.Resume;
         SignalLab.Engine.Dispose();
         ClearChannelToggles();
         var connected = _connected;

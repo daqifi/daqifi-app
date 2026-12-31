@@ -26,14 +26,16 @@ public partial class DaqifiViewModel
         IsRecording = false;
     }
 
-    /// <summary>An alarm during a preview starts the recording, if the user asked for that.</summary>
+    /// <summary>An alarm during a preview starts the recording, if the user asked for that in the plan or in the alarm.</summary>
     internal void StartRecordingAtAlarm(AlarmViewModel alarm)
     {
-        if (!RecordingPlan.StartsOnAlarm || !IsPreviewing || !CanToggleRecording) { return; }
+        if (!(RecordingPlan.StartsOnAlarm || alarm.CanStartRecording) || !IsPreviewing || !CanToggleRecording) { return; }
         _appLogger.Information($"An alarm starts the recording: {alarm.Limit}.");
         IsRecording = true;
         // Refused, for example by a full disk, and the user was told. A signal with noise raises its alarm many times
         // in a second, and each would tell it again.
-        if (!IsRecording && !IsStartingRun) { RecordingPlan.StartsOnAlarm = false; }
+        if (IsRecording || IsStartingRun) { return; }
+        RecordingPlan.StartsOnAlarm = false;
+        alarm.RefuseRecording();
     }
 }

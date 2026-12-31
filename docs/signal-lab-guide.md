@@ -128,6 +128,22 @@ An alarm can also play a sound and show a notification of your computer or phone
 them on beside **ALARMS**. There is one notification for an alarm until you close its notice, and at most one sound
 in 5 seconds.
 
+### Let an alarm do something
+
+An alarm can **start a recording**, and it can **switch a digital output**, for example a fan at 3 V.
+
+1. In **Channels**, set the digital channel to **OUTPUT**.
+2. Open the alarm, select the channel under **SWITCH**, and its level during the alarm under **TO**.
+3. **AFTER THE ALARM** says if the output switches back.
+4. **NO SIGNAL** says what the output gets when the stream stops, or is silent for 5 seconds. Choose the level at
+   which nothing can go wrong. Many relay boards are on at LOW.
+
+The alarm works only while the app streams. If the connection breaks or the app crashes, the board keeps the last
+level. So do not use an alarm where a failure can hurt somebody or break something.
+
+For a heater, make two alarms on one sensor, both with **Keep it** after the alarm: below 2 V to HIGH, and above
+3 V to LOW.
+
 ## After the test: Logged Data
 
 Open a recording and press the same button above its plot. The lab looks at the part that the plot shows. Zoom in,

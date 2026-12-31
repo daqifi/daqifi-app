@@ -65,6 +65,8 @@ internal static partial class HeadlessBench
             var saved = PumpUntil(() => shell.IsRecordingOutcomeSaved, TimeSpan.FromSeconds(10));
             Step(1, "PLAN", "stop", stops && saved && shell.IsPreviewing,
                 $"it stopped by itself: {shell.RecordingOutcome}", Capture(main, "plan-3-stopped"));
+            plan.StartsOnAlarm = false;
+            CheckAlarmSwitchesOutput(main, shell);
         }
         finally
         {
@@ -92,6 +94,32 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(200));
     }
 
+    /// <summary>The same alarm switches DIO3 while the swing is above its level. The board says what the pin has.</summary>
+    private static void CheckAlarmSwitchesOutput(Window main, DaqifiViewModel shell)
+    {
+        var alarms = shell.SignalLab!.Alarms;
+        var pin = (Daqifi.Desktop.Channel.DigitalChannel)alarms.Outputs.Pins().First(p => p is Daqifi.Desktop.Channel.DigitalChannel { Index: 3 });
+        pin.IsOutput = true;
+        var alarm = alarms.Alarms[0];
+        var pencil = main.GetVisualDescendants().OfType<Button>().First(b => ReferenceEquals(b.Command, alarms.BeginEditCommand) && b.IsEffectivelyVisible);
+        Click(main, pencil);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(main, "plan-5-editor-no-output");
+        alarms.EditOutput = alarms.EditOutputs[1];
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        var shot = Capture(main, "plan-5-editor");
+        alarms.SaveCommand.Execute(null);
+        var levels = new List<bool>();
+        pin.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(pin.IsDigitalOn)) { levels.Add(pin.IsDigitalOn); } };
+        var switches = PumpUntil(() => levels.Count >= 3, TimeSpan.FromSeconds(15));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Capture(main, "plan-5-output");
+        PumpUntil(() => pin.IsDigitalOn, TimeSpan.FromSeconds(10));
+        shell.IsLogging = false;
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "PLAN", "output", switches && !pin.IsDigitalOn, $"\"{alarm.Row}\"; DIO3 went {string.Join(", ", levels)}, and is {pin.IsDigitalOn} after the stop", shot);
+    }
+
     private static void CheckPhonePlan()
     {
         var view = new MobileMainView();
@@ -106,6 +134,7 @@ internal static partial class HeadlessBench
             shell.ManualConnectCommand.Execute(null);
             PumpUntil(() => shell.IsConnected, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(1));
+            CapturePhoneEditor(host, shell);
             shell.RecordingPlan.Unit = RecordingPlan.Units[0];
             shell.RecordStream = true;
             Click(host, (Button)ByAutomationId(host, "RecordingPlanButton")!);
@@ -129,5 +158,30 @@ internal static partial class HeadlessBench
             host.Close();
             Pump();
         }
+    }
+
+    /// <summary>The form of an alarm with an output, upright and on its side. Its buttons must be in view.</summary>
+    private static void CapturePhoneEditor(Window host, MobileShellViewModel shell)
+    {
+        var alarms = shell.SignalLab.Alarms;
+        ((Daqifi.Desktop.Channel.DigitalChannel)alarms.Outputs.Pins().First(p => p is Daqifi.Desktop.Channel.DigitalChannel { Index: 3 })).IsOutput = true;
+        var pill = host.GetVisualDescendants().OfType<Button>().First(b => b.Name == "AlarmsPill");
+        foreach (var (width, height) in new[] { (384.0, 800.0), (360.0, 640.0), (800.0, 360.0) })
+        {
+            (host.Width, host.Height) = (width, height);
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            pill.Flyout!.ShowAt(pill);
+            alarms.BeginAdd();
+            alarms.EditOutput = alarms.EditOutputs[1];
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var save = (Button)ByAutomationId(host, "AlarmSave")!;
+            var end = save.TranslatePoint(new Point(0, save.Bounds.Height), host)!.Value.Y;
+            Step(1, "PLAN", $"phone-editor-{width:0}", end <= height, $"Save ends at {end:0} of {height:0} px", Capture(host, $"plan-6-phone-editor-{width:0}"));
+            alarms.CloseEditorCommand.Execute(null);
+            pill.Flyout.Hide();
+        }
+
+        (host.Width, host.Height) = (384, 800);
+        PumpFor(TimeSpan.FromMilliseconds(300));
     }
 }

@@ -1,0 +1,401 @@
+using System.Collections.ObjectModel;
+using System.Net;
+using System.Net.Sockets;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Demo;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.SignalLab;
+
+/// <summary>An alarm that switches an output. The rules themselves are tested in Core (OutputRuleSet).</summary>
+[Collection(Signals.SignalLabWorker)]
+public sealed class AlarmOutputTests : IDisposable
+{
+    private readonly SignalLabEngine _engine = new();
+    private readonly ObservableCollection<LabSignal> _signals = [];
+    private readonly CoreBackedBenchDevice _device = new(analogInputs: 2, digitalChannels: 4) { DeviceSerialNo = "SN-RULE" };
+    private readonly DigitalChannel _pin;
+    private readonly AlarmsViewModel _alarms;
+    private readonly List<string> _leftOn = [];
+    private long _tick = 1_000_000;
+    private bool _isConnected = true;
+
+    /// <summary>The commands of the setup.</summary>
+    private int _sentBefore;
+
+    public AlarmOutputTests() : this(TimeSpan.FromMinutes(1))
+    {
+    }
+
+    /// <param name="silence">Long, so that a slow computer does not make an alarm blind in the middle of a test.</param>
+    private AlarmOutputTests(TimeSpan silence)
+    {
+        for (var i = 0; i < 2; i++) { _signals.Add(new LabSignal(_device.AddAnalogInput(i, $"AI{i}"))); }
+        _device.AddDigitalChannel(2, "DIO2");
+        _pin = _device.AddDigitalChannel(3, "DIO3");
+        _pin.IsOutput = true;
+        // The tests take the results themselves, so nothing comes from another thread.
+        _alarms = new AlarmsViewModel(_engine, _signals, post: _ => { }, silence: silence);
+        _alarms.Outputs.Pins = () => _isConnected ? _device.DataChannels : [];
+        _alarms.Outputs.LeftOn += _leftOn.Add;
+        _sentBefore = _device.Sent.Count;
+    }
+
+    public void Dispose()
+    {
+        _engine.Dispose();
+        _device.Dispose();
+    }
+
+    [Fact]
+    public void Alarm_SwitchesTheOutput_AndBack()
+    {
+        var alarm = Add();
+        Start();
+        Send(0, 1);
+        Eventually("0");
+        Send(0, 4);
+        Eventually("0", "1");
+        Assert.True(_pin.IsDigitalOn);
+        Assert.Equal("Above 3.000 V  ·  DIO3 HIGH", alarm.Row);
+
+        Send(0, 1);
+        Eventually("0", "1", "0");
+        Assert.False(_pin.IsDigitalOn);
+    }
+
+    [Theory]
+    [InlineData(OutputAtStop.Low, "0")]
+    [InlineData(OutputAtStop.High, "1")]
+    [InlineData(OutputAtStop.Keep, null)]
+    public void StreamStops_TheOutputGetsItsLevelForThat_AndNothingComesAfterIt(OutputAtStop atStop, string? level)
+    {
+        Add(atStop: atStop);
+        Start();
+        Send(0, 4);
+        Eventually("1");
+
+        // The last samples can be past the limit too, and the worker can be in the middle of them.
+        Send(0, 1, 4, 1, 4);
+        _alarms.EndRun();
+        var atEnd = Levels();
+        Assert.Equal(level ?? atEnd[^1], atEnd[^1]);
+        Send(0, 4, 4, 4);
+        Assert.True(SpinWait.SpinUntil(() => _engine.IsAsleep, TimeSpan.FromSeconds(10)));
+        _alarms.Refresh();
+        _alarms.Outputs.Refresh();
+        Assert.Equal(atEnd, Levels());
+    }
+
+    /// <summary>A WiFi link can go silent and stay connected. No sample wakes the worker then.</summary>
+    [Fact]
+    public void SilentStream_SwitchesTheOutputOff_AndTheNextSampleStartsAgain()
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        test.Eventually("1");
+        test.Eventually("1", "0");
+        test.Send(0, 4);
+        test.Eventually("1", "0", "1");
+    }
+
+    [Fact]
+    public void WithoutAStream_NothingIsSent()
+    {
+        var alarm = Add();
+        _alarms.ToggleCommand.Execute(alarm);
+        _alarms.EndRun();
+        Assert.Empty(Levels());
+    }
+
+    /// <summary>The user turns the alarm off, changes it, deletes it, or turns its channel off: nobody looks after the output.</summary>
+    [Theory]
+    [InlineData("off")]
+    [InlineData("delete")]
+    [InlineData("channel")]
+    [InlineData("no output")]
+    [InlineData("suspend")]
+    [InlineData("disconnect")]
+    [InlineData("error")]
+    public void AlarmThatStopsLooking_LetsTheOutputGo(string how)
+    {
+        var alarm = Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        switch (how)
+        {
+            case "off": _alarms.ToggleCommand.Execute(alarm); break;
+            case "delete":
+                _alarms.BeginEditCommand.Execute(alarm);
+                _alarms.DeleteCommand.Execute(null);
+                _alarms.DeleteCommand.Execute(null);
+                break;
+            case "channel":
+                _signals.RemoveAt(0);
+                _alarms.Sync();
+                break;
+            case "no output":
+                _alarms.BeginEditCommand.Execute(alarm);
+                _alarms.EditOutput = _alarms.EditOutputs[0];
+                _alarms.SaveCommand.Execute(null);
+                break;
+            case "suspend": _alarms.Outputs.Suspend(); break;
+            case "disconnect": _alarms.Outputs.Release("SN-RULE"); break;
+            case "error":
+                _alarms.Outputs.TaskOf(AlarmOutputs.KeyOf(_pin))!.HasFailed = true;
+                _alarms.CheckTasks();
+                Assert.EndsWith("DIO3 stopped by an error", alarm.Row);
+                break;
+        }
+
+        Assert.Equal(["1", "0"], Levels());
+    }
+
+    [Fact]
+    public void AfterASuspend_TheAlarmLooksAgain()
+    {
+        Add();
+        Start();
+        _alarms.Outputs.Suspend();
+        Send(0, 4);
+        Thread.Sleep(100);
+        _alarms.Outputs.Refresh();
+        Assert.Equal(["0"], Levels());
+
+        _alarms.Outputs.Resume();
+        Send(0, 4);
+        Eventually("0", "1");
+    }
+
+    /// <summary>A second alarm that the user adds or changes must not make the output of the first one fall and rise.</summary>
+    [Fact]
+    public void ChangeOfAnotherAlarm_DoesNotTouchTheOutput()
+    {
+        Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _alarms.BeginAdd(_signals[1]);
+        _alarms.EditLevel = "2";
+        _alarms.SaveCommand.Execute(null);
+        Assert.Equal(["1"], Levels());
+    }
+
+    [Fact]
+    public void AlarmThatIsAddedDuringTheStream_WorksAtOnce()
+    {
+        Start();
+        Add();
+        Send(0, 4);
+        Eventually("1");
+    }
+
+    /// <summary>What is wired to a pin that the user did not set to output can break.</summary>
+    [Fact]
+    public void Input_IsNeverMadeAnOutput_AndTheRowSaysWhy()
+    {
+        var alarm = Add();
+        _pin.IsOutput = false;
+        _sentBefore = _device.Sent.Count;
+        Start();
+        Send(0, 4);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _alarms.Outputs.Refresh();
+            return alarm.HasOutputProblem;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal("Above 3.000 V  ·  DIO3 is an input", alarm.Row);
+        Assert.DoesNotContain(_device.Sent.Skip(_sentBefore), c => c.StartsWith("DIO:PORT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void LostConnection_TellsThatTheOutputCanBeOn()
+    {
+        Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _isConnected = false;
+        _alarms.EndRun();
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(_leftOn));
+        _alarms.EndRun();
+        Assert.Single(_leftOn);
+    }
+
+    /// <summary>
+    /// A dead WiFi link is silent before the app notices, and the level for silence goes into it without an error.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample(bool hasNewSample)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        test.Eventually("1");
+        test.Eventually("1", "0");
+        if (hasNewSample)
+        {
+            test.Send(0, 1);
+            Assert.True(SpinWait.SpinUntil(() => test._alarms.Outputs.TaskOf(AlarmOutputs.KeyOf(test._pin)) is OutputRuleTask { IsSilent: false }, TimeSpan.FromSeconds(10)));
+        }
+
+        test._isConnected = false;
+        test._alarms.EndRun();
+        Assert.Equal(hasNewSample ? 0 : 1, test._leftOn.Count);
+    }
+
+    /// <summary>The user took the pin over, so the alarm has nothing to tell.</summary>
+    [Fact]
+    public void PinThatBecameAnInput_IsNotCalledStillOn()
+    {
+        Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _pin.IsOutput = false;
+        _alarms.EndRun();
+        Assert.Empty(_leftOn);
+    }
+
+    [Fact]
+    public void Editor_HasTheOutputsOnly_AndKeepsAPinThatIsNotConnected()
+    {
+        var alarm = Add(atStop: OutputAtStop.Keep);
+        Assert.Equal(["No output", "DIO3"], _alarms.EditOutputs.Select(c => c.Label));
+
+        _isConnected = false;
+        _alarms.BeginEditCommand.Execute(alarm);
+        Assert.Equal("DIO3", _alarms.EditOutput?.Label);
+        _alarms.SaveCommand.Execute(null);
+        Assert.Equal(new AlarmOutput(new SignalKey("SN-RULE", "DIO3"), "DIO3", AtStop: OutputAtStop.Keep), alarm.Definition.Output);
+
+        _alarms.BeginAdd();
+        Assert.True(_alarms.HasNoOutputs);
+        Assert.False(_alarms.HasEditOutput);
+    }
+
+    /// <summary>The file of an app from before this has neither part, and that app must read the file of this one.</summary>
+    [Fact]
+    public void Settings_KeepTheActions_AndReadAFileWithoutThem()
+    {
+        var folder = Directory.CreateTempSubdirectory().FullName;
+        try
+        {
+            var path = Path.Combine(folder, "lab.json");
+            var store = new SignalLabSettingsStore(path);
+            var definition = new AlarmDefinition(new SignalKey("SN1", "AI3"), "Motor", AlarmKind.Above, 3,
+                Output: new AlarmOutput(new SignalKey("SN1", "DIO1"), "Fan", IsHigh: false, SwitchesBack: false, OutputAtStop.High), StartsRecording: true);
+            store.Save(new SignalLabSettings { Alarms = [definition] });
+            Assert.Equal([definition], store.Load().Alarms);
+
+            File.WriteAllText(path, """{"Alarms":[{"Signal":{"DeviceSerial":"SN1","Name":"AI3"},"Name":"Motor","Kind":"Above","Level":3}]}""");
+            Assert.Equal([new AlarmDefinition(new SignalKey("SN1", "AI3"), "Motor", AlarmKind.Above, 3)], store.Load().Alarms);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private AlarmViewModel Add(OutputAtStop atStop = OutputAtStop.Low)
+    {
+        _alarms.BeginAdd(_signals[0]);
+        _alarms.EditLevel = "3";
+        _alarms.EditOutput = _alarms.EditOutputs[1];
+        _alarms.EditOutputStop = AlarmsViewModel.StopChoices.First(c => c.Value == atStop);
+        _alarms.SaveCommand.Execute(null);
+        Assert.Equal(string.Empty, _alarms.EditError);
+        return _alarms.Alarms[^1];
+    }
+
+    private void Start()
+    {
+        _engine.StartRun();
+        _alarms.StartRun();
+    }
+
+    private void Send(int signal, params double[] values)
+    {
+        foreach (var value in values)
+        {
+            _engine.Log(new DataSample
+            {
+                DeviceSerialNo = _signals[signal].Key.DeviceSerial, ChannelName = _signals[signal].Key.Name, Value = value, TimestampTicks = _tick += 10_000,
+            });
+        }
+    }
+
+    /// <summary>The levels that went to DIO3.</summary>
+    private List<string> Levels() => LevelsIn(_device.Sent.Skip(_sentBefore), 3);
+
+    internal static List<string> LevelsIn(IEnumerable<string> commands, int pin) =>
+        [.. commands.Where(c => c.Contains("DIO:PORT:STAT", StringComparison.OrdinalIgnoreCase) && c.Split(' ')[^1].StartsWith($"{pin},", StringComparison.Ordinal))
+            .Select(c => c.Trim().Split(',')[^1])];
+
+    private void Eventually(params string[] levels) => Assert.True(SpinWait.SpinUntil(() =>
+    {
+        _alarms.Outputs.Refresh();
+        return Levels().SequenceEqual(levels);
+    }, TimeSpan.FromSeconds(10)), $"DIO3 got {string.Join(", ", Levels())}, and not {string.Join(", ", levels)}.");
+}
+
+/// <summary>The whole way, with the simulated board: what the board gets, and before what.</summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class AlarmOutputOnABoardTests
+{
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OnThePhone_TheBoardGetsTheLastLevel_BeforeTheConnectionEnds(bool isDisconnect)
+    {
+        var commands = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var behaviour = new SimulatedBoard.Behaviour(IsDemo: true);
+        new Thread(() => SimulatedBoard.Serve(listener, () => behaviour, commands.Enqueue)) { IsBackground = true }.Start();
+        using var shell = new MobileShellViewModel { PostToUiThread = action => action() };
+        shell.ManualIp = "127.0.0.1";
+        shell.ManualPort = ((IPEndPoint)listener.LocalEndpoint).Port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        await shell.ManualConnectCommand.ExecuteAsync(null);
+        await Eventually.True(() => shell.IsConnected);
+        var alarms = shell.SignalLab.Alarms;
+        var pin = (DigitalChannel)alarms.Outputs.Pins().First(p => p is DigitalChannel { Index: 3 });
+        pin.IsOutput = true;
+        await Eventually.True(() => pin.IsOutput);
+        shell.StreamToggleCommand.Execute(null);
+        await Eventually.True(() => shell.IsStreaming);
+
+        // Its heart beat is never under 3 V.
+        alarms.BeginAdd(shell.SignalLab.Signals[0]);
+        alarms.EditLevel = "3";
+        alarms.EditOutput = alarms.EditOutputs[1];
+        alarms.SaveCommand.Execute(null);
+        await Eventually.True(() =>
+        {
+            alarms.Outputs.Refresh();
+            return AlarmOutputTests.LevelsIn(commands, 3) is [.., "1"];
+        });
+
+        if (isDisconnect) { shell.DisconnectCommand.Execute(null); }
+        else { shell.StreamToggleCommand.Execute(null); }
+
+        await Eventually.True(() => AlarmOutputTests.LevelsIn(commands, 3) is [.., "0"]);
+        shell.DisconnectCommand.Execute(null);
+        await Eventually.True(() => commands.Contains("disconnected"));
+        Assert.Equal("0", AlarmOutputTests.LevelsIn(commands, 3)[^1]);
+        listener.Stop();
+    }
+}

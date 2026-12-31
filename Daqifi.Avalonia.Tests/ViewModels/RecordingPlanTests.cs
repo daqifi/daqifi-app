@@ -166,6 +166,14 @@ public sealed class RecordingPlanTests : IDisposable
     }
 
     [Fact]
+    public void An_alarm_that_records_needs_no_plan()
+    {
+        StartPreview();
+        _viewModel.StartRecordingAtAlarm(new AlarmViewModel(Alarm.Definition with { StartsRecording = true }));
+        Assert.True(_viewModel.IsRecording);
+    }
+
+    [Fact]
     public void An_alarm_without_a_stream_starts_nothing()
     {
         _viewModel.RecordingPlan.StartsOnAlarm = true;

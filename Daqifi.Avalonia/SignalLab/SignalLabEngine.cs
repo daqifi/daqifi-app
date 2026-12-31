@@ -105,6 +105,9 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         if (_rings.TryGetValue(key, out var ring)) { ring.StartRun(); }
     }
 
+    /// <summary>For a task that has work to do now, without a new sample.</summary>
+    internal void Wake() => _wake.Set();
+
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
     public void Add(LabTask task)
     {
