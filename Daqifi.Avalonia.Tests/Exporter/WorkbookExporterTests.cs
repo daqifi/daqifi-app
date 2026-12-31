@@ -104,6 +104,26 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.Contains(book["Recording"], r => r[0].Contains("“Data 3”", StringComparison.Ordinal));
     }
 
+    /// <summary>The numbers and dates in the file are for programs, so a decimal comma or another calendar must not get into them.</summary>
+    [Theory]
+    [InlineData("de-DE")]
+    [InlineData("sv-SE")]
+    [InlineData("th-TH")]
+    [InlineData("ar-SA")]
+    public async Task The_language_of_the_computer_does_not_change_the_workbook(string culture)
+    {
+        var session = Seed("Pump test", times: 40, utcOffsetMinutes: -210);
+        var expected = await ExportAsync(session, window: 3);
+
+        var before = CultureInfo.CurrentCulture;
+        try
+        {
+            CultureInfo.CurrentCulture = CultureInfo.GetCultureInfo(culture);
+            Assert.Equal(expected, await ExportAsync(session, window: 3));
+        }
+        finally { CultureInfo.CurrentCulture = before; }
+    }
+
     /// <summary>The average that the failure names must fit, and it leaves what was at the path.</summary>
     [Fact]
     public async Task A_recording_that_is_too_long_leaves_no_file_and_names_an_average_that_fits()
