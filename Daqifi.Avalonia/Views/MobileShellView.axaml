@@ -584,7 +584,7 @@
 	</UserControl.Styles>
 
 	<Panel>
-	<Border Classes="shellRoot" Classes.disconnected="{Binding !IsConnected}" Classes.connected="{Binding IsConnected}" Classes.streaming="{Binding IsStreaming}"
+	<Border Classes="shellRoot" Classes.disconnected="{Binding !ShowsDevice}" Classes.connected="{Binding ShowsDevice}" Classes.streaming="{Binding IsStreaming}"
 	        Classes.statusUnderStart="{Binding ShowStatusUnderStart}"
 	        Background="{DynamicResource Surface}">
 		<!-- Scroll so the bottom-docked connect actions (IP row + USB-OTG button) stay
@@ -626,13 +626,27 @@
 					           HorizontalAlignment="Center" />
 				</StackPanel>
 
+				<!-- The way back from ADD DEVICE to the device that is connected (#761). Android Back does the same. -->
+				<Button x:Name="CancelAddDeviceButton" Theme="{StaticResource PillButton}"
+				        IsVisible="{Binding IsAddingDevice}"
+				        Command="{Binding CancelAddDeviceCommand}"
+				        HorizontalAlignment="Left" MinHeight="44" Padding="14,0" Margin="0,8,0,8"
+				        FontSize="{DynamicResource FontSizeSmall}"
+				        AutomationProperties.Name="{Binding ConnectedDeviceName, StringFormat='Back to {0}'}">
+					<StackPanel Orientation="Horizontal" Spacing="6">
+						<i:Icon Value="mdi-arrow-left" FontSize="16" VerticalAlignment="Center" />
+						<TextBlock Text="{Binding ConnectedDeviceName, StringFormat='Back to {0}'}" VerticalAlignment="Center"
+						           TextTrimming="CharacterEllipsis" />
+					</StackPanel>
+				</Button>
+
 				<!-- Scan only while disconnected. While connected the device list is hidden, so a scan
 				     found devices that nobody could see or tap (#598); the device bar below takes
 				     this slot instead. -->
 				<Button Classes="scanToggle"
 				        Classes.scanning="{Binding IsScanning}"
 				        Command="{Binding ScanCommand}"
-				        IsVisible="{Binding !IsConnected}"
+				        IsVisible="{Binding !ShowsDevice}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
@@ -652,7 +666,7 @@
 				     shown while streaming too: DISCONNECT stops the stream first. The red pill is the
 				     DISCONNECT the desktop device drawer shows (DangerPillButton). -->
 				<Grid ColumnDefinitions="*,Auto,Auto" RowDefinitions="Auto,Auto,Auto">
-				<Border Classes="deviceBar" Classes.streaming="{Binding IsStreaming}" IsVisible="{Binding IsConnected}"
+				<Border Classes="deviceBar" Classes.streaming="{Binding IsStreaming}" IsVisible="{Binding ShowsDevice}"
 				        Background="{DynamicResource SurfaceRaised}"
 				        BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
 				        CornerRadius="12">
@@ -708,7 +722,7 @@
 				        Classes.record="{Binding ShowRecordStyle}"
 				        AutomationProperties.Name="{Binding StreamButtonText}"
 				        Command="{Binding StreamToggleCommand}"
-				        IsVisible="{Binding IsConnected}"
+				        IsVisible="{Binding ShowsDevice}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
 				        Padding="0,14"
@@ -810,6 +824,30 @@
 				</Border>
 				</Panel>
 
+				<!-- Which of several connected devices the device bar, the channel picker and the rate below are
+				     of (#761). START runs all of them. Hidden with one device, and during a run. -->
+				<ItemsControl x:Name="BoardSelector" ItemsSource="{Binding Boards}" IsVisible="{Binding ShowBoardSelector}"
+				              Margin="0,0,0,10" AutomationProperties.Name="Connected devices">
+					<ItemsControl.ItemsPanel>
+						<ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+					</ItemsControl.ItemsPanel>
+					<ItemsControl.ItemTemplate>
+						<DataTemplate x:DataType="views:MobileConnectedBoard">
+							<!-- A radio button, so that a screen reader says which device is selected. -->
+							<RadioButton GroupName="ConnectedBoards" Classes="boardChip"
+							             IsChecked="{Binding IsSelected, Mode=OneWay}"
+							             Command="{Binding SelectCommand}"
+							             AutomationProperties.Name="{Binding Name}"
+							             MinHeight="44" Margin="0,0,16,0"
+							             VerticalContentAlignment="Top" Padding="8,8,0,0"
+							             FontSize="{DynamicResource FontSizeSmall}">
+								<TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"
+								           Foreground="{DynamicResource TextPrimary}" />
+							</RadioButton>
+						</DataTemplate>
+					</ItemsControl.ItemTemplate>
+				</ItemsControl>
+
 				<!-- Channel + sample-rate picker: shown once connected, before streaming. Disabled
 				     while the device starts (#887): a change then would race the start. -->
 				<Border IsVisible="{Binding ShowChannelSelector}"
@@ -904,11 +942,26 @@
 						</ScrollViewer>
 					</StackPanel>
 				</Border>
+
+				<!-- Another device beside the connected one (#761). Under the picker, so that the picker and
+				     START stay where they are. -->
+				<Button x:Name="AddDeviceButton" Theme="{StaticResource PillButton}"
+				        IsVisible="{Binding ShowAddDevice}"
+				        Command="{Binding AddDeviceCommand}"
+				        HorizontalAlignment="Center" MinHeight="44" Padding="16,0" Margin="0,0,0,10"
+				        FontSize="{DynamicResource FontSizeSmall}"
+				        AutomationProperties.Name="Add device"
+				        AutomationProperties.HelpText="Connect another DAQiFi device and stream from both.">
+					<StackPanel Orientation="Horizontal" Spacing="6">
+						<i:Icon Value="mdi-plus" FontSize="16" VerticalAlignment="Center" />
+						<TextBlock Text="ADD DEVICE" VerticalAlignment="Center" />
+					</StackPanel>
+				</Button>
 			</StackPanel>
 
 			<!-- Keep the Live Graph placeholder (#10) unless a short screen needs its
 			     space for discovery (#1049). The live plot always shows while streaming. -->
-			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !IsConnected}" Classes.labOpen="{Binding SignalLab.IsOpen}" Classes.firstUse="{Binding IsFirstUse}">
+			<Panel x:Name="PlotArea" Classes="plotArea" Classes.noDevice="{Binding !ShowsDevice}" Classes.labOpen="{Binding SignalLab.IsOpen}" Classes.firstUse="{Binding IsFirstUse}">
 				<!-- The plot draws its own text, so it takes the sizes from the tokens that follow the
 				     Android font size (#865). -->
 				<views:LivePlot x:Name="Plot"
@@ -966,7 +1019,7 @@
 				<Panel>
 				<Panel Classes="labPillHost" Classes.on="{Binding SignalLab.IsOpen}"
 				       Classes.noData="{Binding StallWarning, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding IsConnected}" Margin="0,0,6,0"
+					<Button x:Name="AlarmsPill" Classes="plotPill alarmPill" IsVisible="{Binding ShowsDevice}" Margin="0,0,6,0"
 					        Classes.active="{Binding SignalLab.Alarms.IsAnyActive}"
 					        AutomationProperties.Name="Alarms">
 						<i:Icon Value="mdi-bell-outline" FontSize="16" />
@@ -988,7 +1041,7 @@
 						<!-- With no device only the way to the kept captures, and the way back. -->
 						<Button.IsVisible>
 							<MultiBinding Converter="{x:Static BoolConverters.Or}">
-								<Binding Path="IsConnected" />
+								<Binding Path="ShowsDevice" />
 								<Binding Path="SignalLab.IsOpen" />
 								<Binding Path="SignalLab.Capture.Kept.HasAny" />
 							</MultiBinding>
@@ -1127,7 +1180,7 @@
 				</Border>
 			</Panel>
 
-			<Grid Classes="belowPlot" Classes.noDevice="{Binding !IsConnected}" Classes.firstUse="{Binding IsFirstUse}" RowDefinitions="Auto,Auto,Auto">
+			<Grid Classes="belowPlot" Classes.noDevice="{Binding !ShowsDevice}" Classes.firstUse="{Binding IsFirstUse}" RowDefinitions="Auto,Auto,Auto">
 				<ScrollViewer Classes="results" IsVisible="{Binding ShowDeviceList}">
 					<ItemsControl ItemsSource="{Binding Devices}">
 						<ItemsControl.ItemTemplate>
@@ -1168,10 +1221,9 @@
 
 				<!-- Manual IP: AP client-isolation drops broadcast discovery
 				     on many networks; connect directly like the desktop app.
-				     Only while no device is connected (#799): the phone holds one device (#761), so
-				     a second connect has no use, and in portrait the row took about 230 px from the
-				     plot. -->
-				<StackPanel x:Name="ManualConnectRow" Margin="0,12,0,8" Spacing="8" IsVisible="{Binding !IsConnected}">
+				     Only while no device is connected (#799), or while the user adds another one (#761):
+				     in portrait the row took about 230 px from the plot. -->
+				<StackPanel x:Name="ManualConnectRow" Margin="0,12,0,8" Spacing="8" IsVisible="{Binding !ShowsDevice}">
 					<!-- The demo button is on the line of the label, and its margin takes its extra height back, so
 					     that the first-use steps keep their room. The margin of the line keeps it clear of the address box. -->
 					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,6">
@@ -1214,7 +1266,7 @@
 
 				<!-- Under the IP row on tall screens (#783), next to Scan on short screens (#1049). -->
 				<TextBlock Text="{Binding Status}"
-				           Classes="status" Classes.noDevice="{Binding !IsConnected}"
+				           Classes="status" Classes.noDevice="{Binding !ShowsDevice}"
 				           Classes.streaming="{Binding IsStreaming}"
 				           Classes.stallWarning="{Binding StatusIsStallWarning}"
 				           TextWrapping="Wrap" LineHeight="{DynamicResource LineHeightLabel}"
@@ -1229,7 +1281,7 @@
 			<Panel Grid.Row="3" Classes="usbRow" Classes.firstUse="{Binding IsFirstUse}" IsVisible="{Binding IsUsbAvailable}">
 				<Button x:Name="UsbConnectButton" Content="CONNECT VIA USB (OTG)"
 				        Command="{Binding ConnectUsbCommand}"
-				        IsVisible="{Binding !IsConnected}"
+				        IsVisible="{Binding !ShowsDevice}"
 				        HorizontalAlignment="Stretch"
 				        HorizontalContentAlignment="Center"
 				        Margin="0,10,0,0" Padding="0,12"

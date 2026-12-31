@@ -1,0 +1,328 @@
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views;
+using Daqifi.Core.Communication.Messages;
+using Daqifi.Core.Device;
+using Daqifi.Desktop;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
+using Microsoft.Extensions.Logging.Abstractions;
+using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
+using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
+
+namespace Daqifi.Avalonia.Tests.Views;
+
+/// <summary>
+/// Issue #761: a second device disconnected the first one. Here two devices, each with its own Core
+/// device on a transport that never answers, are in one shell.
+/// </summary>
+[Collection(ConnectionManagerSingletonCollection.Name)]
+public sealed class MobileShellSeveralDevicesTests : IDisposable
+{
+    private sealed class Board : IDisposable
+    {
+        public CapturingTransport Transport { get; } = new();
+        public CoreStreamingDevice Core { get; }
+        public ShellTestDevice Device { get; }
+
+        public Board(string name, string serial, string ip)
+        {
+            Core = new TestCoreDevice(name, Transport, NullLogger.Instance);
+            Core.Connect();
+            Core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 2, AnalogInRes = 65535 });
+            Device = new ShellTestDevice(name);
+            Device.Metadata = Device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
+            Device.AttachCore(Core);
+            Device.SyncFromCore(Core);
+            Device.IpAddress = ip;
+            Device.DeviceSerialNo = serial;
+            Device.FriendlyName = name;
+        }
+
+        public IChannel Input(int index) =>
+            Device.DataChannels.Single(c => c.Type == ChannelType.Analog && c.Index == index);
+
+        public void Publish(int index, double value, long ticks) => Input(index).ActiveSample = new DataSample
+        {
+            DeviceSerialNo = Device.DeviceSerialNo, ChannelName = Input(index).RecordedName, Value = value, TimestampTicks = ticks,
+        };
+
+        public void DropLink()
+        {
+            Device.Connected = false;
+            Device.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        }
+
+        public void Dispose()
+        {
+            Transport.CloseStream();
+            Core.Dispose();
+            Transport.Dispose();
+        }
+    }
+
+    private const int WatchdogPolls = 170;
+
+    private readonly Board _kiln = new("Kiln", "9090539562006014104", "192.168.4.10");
+    private readonly Board _pump = new("Pump", "9090539562006014105", "192.168.4.11");
+    private readonly ManualClock _clock = new();
+    private readonly MobileShellStartOffUiThreadTests.CountingRecorder _recorder = new();
+    private readonly MobileShellViewModel _shell = new()
+    {
+        ChannelSets = new(), StreamingFrequencyMemory = TestSettings.Private(),
+    };
+
+    public MobileShellSeveralDevicesTests()
+    {
+        _shell.WatchdogClock = _clock;
+        _shell.PostToUiThread = action => action();
+        _shell.Recorder = _recorder;
+        _kiln.Device.AdoptInto(_shell);
+        Add(_pump);
+        Assert.Equal(["Kiln", "Pump"], _shell.Boards.Select(b => b.Name));
+    }
+
+    public void Dispose()
+    {
+        _shell.Dispose();
+        _kiln.Dispose();
+        _pump.Dispose();
+    }
+
+    private void Add(Board board)
+    {
+        _shell.IsAddingDevice = true;
+        board.Device.AdoptInto(_shell);
+    }
+
+    private void Start()
+    {
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStreaming, _shell.Status);
+    }
+
+    private void Poll(int polls, Board? sends = null)
+    {
+        for (var i = 0; i < polls; i++)
+        {
+            _clock.Advance(TimeSpan.FromMilliseconds(50));
+            sends?.Publish(0, 1, i + 1);
+            _shell.PollActiveSamples();
+        }
+    }
+
+    [Fact]
+    public void A_second_device_keeps_the_first_one_and_is_selected()
+    {
+        Assert.Equal(0, _kiln.Device.DisconnectCalls);
+        Assert.Contains(_kiln.Device, ConnectionManager.Instance.ConnectedDevices);
+        Assert.Contains(_pump.Device, ConnectionManager.Instance.ConnectedDevices);
+        Assert.Equal("Pump", _shell.ConnectedDeviceName);
+        Assert.False(_shell.IsAddingDevice);
+        Assert.True(_shell.ShowBoardSelector);
+        Assert.Equal("2 devices", _shell.BackgroundActivity.DeviceName);
+    }
+
+    [Fact]
+    public void Adding_shows_the_ways_to_connect_and_back_shows_the_device_again()
+    {
+        _shell.IsAddingDevice = true;
+
+        Assert.True(_shell.IsConnected);
+        Assert.False(_shell.ShowsDevice);
+        Assert.True(_shell.ShowDeviceList);
+        Assert.False(_shell.ShowChannelSelector);
+        Assert.True(_shell.ManualConnectCommand.CanExecute(null));
+        Assert.False(_shell.StreamToggleCommand.CanExecute(null));
+
+        Assert.True(_shell.CloseAddDevice());
+
+        Assert.True(_shell.ShowsDevice);
+        Assert.False(_shell.ManualConnectCommand.CanExecute(null));
+        Assert.True(_shell.StreamToggleCommand.CanExecute(null));
+        Assert.False(_shell.CloseAddDevice());
+    }
+
+    [Fact]
+    public async Task A_connected_device_is_not_connected_a_second_time()
+    {
+        _shell.IsAddingDevice = true;
+        _shell.ManualIp = _kiln.Device.IpAddress!;
+
+        await _shell.ManualConnectCommand.ExecuteAsync(null);
+
+        Assert.Equal("Kiln is already connected.", _shell.Status);
+        Assert.Equal(2, _shell.Boards.Count);
+    }
+
+    [Fact]
+    public void The_same_board_over_another_link_is_let_go()
+    {
+        using var again = new Board("Kiln", _kiln.Device.DeviceSerialNo, "192.168.4.99");
+
+        Add(again);
+
+        Assert.Equal("Kiln is already connected.", _shell.Status);
+        Assert.Equal(2, _shell.Boards.Count);
+        Assert.Contains(ConnectionManager.Instance.ConnectedDevices, d => ReferenceEquals(d, _kiln.Device));
+    }
+
+    [Fact]
+    public void Each_device_keeps_its_own_rate_and_channels()
+    {
+        _shell.SampleRate = 500;
+        _shell.Boards[0].SelectCommand.Execute(null);
+
+        Assert.Equal("Kiln", _shell.ConnectedDeviceName);
+        Assert.Equal(AbstractStreamingDevice.DefaultStreamingFrequency, _shell.SampleRate);
+        _shell.SampleRate = 50;
+        _shell.Channels[1].IsSelected = false;
+        Start();
+
+        Assert.Equal(50, _kiln.Device.StreamingFrequency);
+        Assert.Equal(500, _pump.Device.StreamingFrequency);
+        Assert.False(_kiln.Input(1).IsActive);
+        Assert.True(_pump.Input(1).IsActive);
+        // Different rates, so the text names none. The gap rule follows the slowest device.
+        Assert.Equal("Streaming 3 channels from 2 devices", _shell.Status);
+        Assert.Equal(1.0 / 50, _shell.PlotPointPeriod, 12);
+    }
+
+    [Fact]
+    public void Start_and_stop_run_both_devices_and_the_plot_keeps_their_channels_apart()
+    {
+        Start();
+
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.True(_pump.Device.IsStreaming);
+        Assert.Equal(["AI0 Kiln", "AI1 Kiln", "AI0 Pump", "AI1 Pump"], _shell.Series.Select(s => s.Name));
+        // Both have the default colour of AI0. The first device keeps it.
+        Assert.Equal(MobileShellViewModel.SeriesColorArgb(_kiln.Input(0)), _shell.Series[0].ColorArgb);
+        Assert.Equal(4, _shell.Series.Select(s => s.ColorArgb).Distinct().Count());
+        _kiln.Publish(0, 1.5, 1_000_000);
+        _pump.Publish(0, 2.5, 1_000_000);
+        Assert.Equal(1.5, _shell.Series[0].Latest);
+        Assert.Equal(2.5, _shell.Series[2].Latest);
+        Assert.Equal(2, _shell.TotalSamples);
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_kiln.Device.IsStreaming);
+        Assert.False(_pump.Device.IsStreaming);
+        Assert.False(_shell.IsStreaming);
+        _kiln.Publish(0, 3, 2_000_000);
+        Assert.Equal(2, _shell.TotalSamples);
+    }
+
+    [Fact]
+    public void A_recording_goes_on_with_the_other_device_when_one_is_lost()
+    {
+        _shell.RecordStream = true;
+        Start();
+        _kiln.Publish(0, 1, 1);
+        _shell.PollActiveSamples();
+
+        _pump.DropLink();
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_shell.IsRecording);
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.Equal("Kiln", _shell.ConnectedDeviceName);
+        Assert.Single(_shell.Boards);
+        Assert.Equal("Lost connection to Pump. The recording goes on without it.", _shell.RecordingOutcome);
+        Assert.True(_shell.ShowRecordingWarning);
+        Assert.Equal(["AI0 Kiln", "AI1 Kiln"], _shell.Series.Select(s => s.Name));
+        Assert.DoesNotContain(_pump.Device, ConnectionManager.Instance.ConnectedDevices);
+
+        _kiln.DropLink();
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.False(_shell.IsConnected);
+        Assert.Empty(_shell.Boards);
+    }
+
+    [Fact]
+    public void Only_the_silent_device_is_dropped()
+    {
+        Start();
+
+        Poll(110, sends: _kiln);
+        Assert.Contains("Pump", _shell.StallWarning, StringComparison.Ordinal);
+        Poll(WatchdogPolls - 110, sends: _kiln);
+
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal("Kiln", Assert.Single(_shell.Boards).Name);
+        Assert.StartsWith("Lost connection to Pump.", _shell.Status, StringComparison.Ordinal);
+        Assert.Equal("", _shell.StallWarning);
+    }
+
+    [Fact]
+    public void Disconnect_lets_go_of_the_selected_device_only()
+    {
+        Start();
+
+        _shell.DisconnectCommand.Execute(null);
+
+        Assert.False(_pump.Device.IsStreaming);
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal("Kiln", _shell.ConnectedDeviceName);
+        Assert.StartsWith("Disconnected from Pump. Streaming 2 channels @", _shell.Status, StringComparison.Ordinal);
+
+        _shell.DisconnectCommand.Execute(null);
+        Assert.False(_shell.IsConnected);
+        Assert.False(_kiln.Device.IsStreaming);
+    }
+
+    [Fact]
+    public void A_device_with_no_input_on_is_not_started()
+    {
+        _shell.SelectNoChannelsCommand.Execute(null);
+
+        Start();
+
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.False(_pump.Device.IsStreaming);
+        Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
+    }
+
+    [Fact]
+    public void When_one_device_does_not_start_none_streams()
+    {
+        _pump.Device.DetachCore();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_kiln.Device.IsStreaming);
+        Assert.StartsWith("Could not start the stream.", _shell.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_channel_change_restarts_both_devices()
+    {
+        Start();
+
+        _shell.RestartPreview(() => _kiln.Device.RemoveChannel(_kiln.Input(1)));
+
+        Assert.True(_shell.IsStreaming);
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.True(_pump.Device.IsStreaming);
+        Assert.Equal(3, _shell.Series.Count);
+    }
+
+    [Fact]
+    public void Log_to_device_needs_one_device() =>
+        Assert.Equal(MobileShellViewModel.LogToDeviceNeedsOneDevice, _shell.SetLoggingMode(logToDevice: true));
+
+    [Fact]
+    public void Closing_the_app_lets_go_of_both_devices()
+    {
+        _shell.Dispose();
+
+        Assert.DoesNotContain(_kiln.Device, ConnectionManager.Instance.ConnectedDevices);
+        Assert.DoesNotContain(_pump.Device, ConnectionManager.Instance.ConnectedDevices);
+    }
+}
