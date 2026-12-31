@@ -273,7 +273,8 @@ public sealed class PlotModelFactory
         string color,
         PlotModel plotModel,
         DatabaseLogger? databaseLogger,
-        DeviceLabel? deviceLabel = null)
+        DeviceLabel? deviceLabel = null,
+        bool namesDevice = false)
     {
         var label = deviceLabel ?? DeviceLabels.ForStored(null, deviceSerialNo);
 
@@ -298,7 +299,8 @@ public sealed class PlotModelFactory
             plotModel,
             databaseLogger)
         {
-            DeviceParts = label
+            DeviceParts = label,
+            NamesDevice = namesDevice
         };
 
         newLineSeries.YAxisKey = type switch
