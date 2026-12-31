@@ -153,10 +153,13 @@ internal static partial class HeadlessBench
                 if (!control.IsEffectivelyVisible || !new Rect(host.Bounds.Size).Contains(place)) { problems.Add($"{width}x{height}: {id} is at {place}"); }
             }
 
+            var name = host.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("comparedName"));
+            if (name.TextLayout.TextLines[0].HasCollapsed) { problems.Add($"{width}x{height}: the name of the compared session is cut"); }
+
             Capture(host, $"compare-8-phone-{width}x{height}{(hasKeyboard ? "-keyboard" : "")}");
         }
 
-        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
+        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the name, the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
         KeyboardState.SetIsOpen((LoggedSessionsMobileView)host.Content!, false);
         (host.Width, host.Height) = (384, 700);
         PumpFor(TimeSpan.FromMilliseconds(300));
