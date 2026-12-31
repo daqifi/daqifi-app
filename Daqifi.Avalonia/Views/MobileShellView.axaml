@@ -907,6 +907,7 @@
 							           VerticalAlignment="Center" FontSize="{DynamicResource FontSizeBody}"
 							           Foreground="{DynamicResource TextSecondary}" Margin="0,0,10,0" />
 							<ComboBox Grid.Column="1" MinWidth="90" HorizontalAlignment="Left"
+							          AutomationProperties.Name="Rate (Hz)"
 							          ItemsSource="{Binding AvailableRates}"
 							          SelectedItem="{Binding SampleRate}" />
 						</Grid>
@@ -1227,11 +1228,11 @@
 					<!-- The demo button is on the line of the label, and its margin takes its extra height back, so
 					     that the first-use steps keep their room. The margin of the line keeps it clear of the address box. -->
 					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,6">
-						<TextBlock Text="Or connect by IP and port:" VerticalAlignment="Center"
+						<TextBlock Text="Or connect by IP:" VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeSmall}"
 						           Foreground="{DynamicResource TextTertiary}" />
 						<Button x:Name="TryDemoButton" Grid.Column="1" Content="Try the demo"
-						        Theme="{StaticResource PillButton}" Padding="14,0" MinHeight="32" Margin="0,-8"
+						        Theme="{StaticResource PillButton}" Padding="14,0" MinHeight="32" Margin="0,-8" VerticalAlignment="Center"
 						        FontSize="{DynamicResource FontSizeSmall}"
 						        AutomationProperties.HelpText="A demo board with simulated signals. No device needed."
 						        Command="{Binding TryDemoCommand}" />
@@ -1249,12 +1250,14 @@
 						     Enter (the keyboard's Go key, where it has one) connects and closes the keyboard. -->
 						<TextBox x:Name="ManualIpBox" Grid.Column="0" Text="{Binding ManualIp}"
 						         TextInputOptions.ContentType="Number"
+						         AutomationProperties.Name="IP address"
 						         TextInputOptions.ReturnKeyType="Go"
 						         KeyDown="OnManualEntryKeyDown"
 						         PlaceholderText="192.168.1.234" FontSize="{DynamicResource FontSizeBody}" />
 						<StackPanel Classes="portAndConnect" Orientation="Horizontal" Spacing="8">
 							<TextBox Width="90" Text="{Binding ManualPort}"
 							         TextInputOptions.ContentType="Digits"
+							         AutomationProperties.Name="Port"
 							         TextInputOptions.ReturnKeyType="Go"
 							         KeyDown="OnManualEntryKeyDown"
 							         FontSize="{DynamicResource FontSizeBody}" />

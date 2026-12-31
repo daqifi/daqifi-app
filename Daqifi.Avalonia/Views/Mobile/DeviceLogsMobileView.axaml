@@ -141,7 +141,7 @@
                 CornerRadius="8" Padding="14,12">
           <StackPanel Spacing="8">
             <TextBlock Text="CONNECTED DEVICE" Classes="sectionLabel" />
-            <ComboBox HorizontalAlignment="Stretch"
+            <ComboBox HorizontalAlignment="Stretch" AutomationProperties.Name="Connected device"
                       ItemsSource="{Binding ConnectedDevices}"
                       SelectedItem="{Binding SelectedDevice}">
               <ComboBox.ItemTemplate>

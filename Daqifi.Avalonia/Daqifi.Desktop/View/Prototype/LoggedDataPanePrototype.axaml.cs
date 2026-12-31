@@ -208,6 +208,12 @@ public partial class LoggedDataPanePrototype : UserControl
     /// </remarks>
     private void OnSessionListKeyDown(object? sender, KeyEventArgs e)
     {
+        if (!e.Handled && MoveInRow(e))
+        {
+            e.Handled = true;
+            return;
+        }
+
         // A row's own action buttons keep their keys: Enter on the focused cog opens the settings.
         if (e.Handled || e.KeyModifiers != KeyModifiers.None || DataContext is not DaqifiViewModel vm
             || (e.Source as Visual)?.FindAncestorOfType<Button>(includeSelf: true) is not null)
@@ -246,6 +252,52 @@ public partial class LoggedDataPanePrototype : UserControl
         }
 
         command.Execute(session);
+    }
+
+    /// <summary>The button goes away with the comparison, so the focus goes to the highlighted row.</summary>
+    private void OnStopComparing(object? sender, RoutedEventArgs e)
+    {
+        var method = FocusReturn.MethodFor(sender as Control);
+        Dispatcher.UIThread.Post(() =>
+        {
+            if (IsEffectivelyVisible && TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null)
+            {
+                FocusSessionOrSearch((DataContext as DaqifiViewModel)?.LoggedData.SelectedLoggingSession, method);
+            }
+        }, DispatcherPriority.Loaded);
+    }
+
+    /// <summary>
+    /// Moves the focus between a row and its buttons: Right or Tab to the next one, Left, Shift+Tab or Escape back.
+    /// Tab from the last button leaves the list, and Shift+Tab from the row too, as the list itself does it. Without this
+    /// no key reached the buttons, because the whole list is one stop for Tab.
+    /// </summary>
+    private static bool MoveInRow(KeyEventArgs e)
+    {
+        var isTab = e.Key == Key.Tab && e.KeyModifiers is KeyModifiers.None or KeyModifiers.Shift;
+        if ((!isTab && e.KeyModifiers != KeyModifiers.None)
+            || (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true) is not { } row)
+        {
+            return false;
+        }
+
+        var buttons = row.GetVisualDescendants().OfType<StackPanel>().FirstOrDefault(panel => panel.Classes.Contains("rowActions"))
+            ?.Children.OfType<Button>().Where(button => button is { IsVisible: true, IsEffectivelyEnabled: true }).ToList();
+        if (buttons is null) { return false; }
+
+        // -1 is the row itself.
+        var at = buttons.FindIndex(button => button.IsKeyboardFocusWithin);
+        var to = e.Key switch
+        {
+            Key.Right => Math.Min(at + 1, buttons.Count - 1),
+            Key.Left => Math.Max(at - 1, -1),
+            Key.Tab => e.KeyModifiers == KeyModifiers.Shift ? at - 1 : at + 1,
+            Key.Escape when at >= 0 => -1,
+            _ => int.MinValue,
+        };
+        if (to < -1 || to >= buttons.Count) { return false; }
+
+        return (to < 0 ? row : (InputElement)buttons[to]).Focus(isTab ? NavigationMethod.Tab : NavigationMethod.Directional);
     }
 
     private void OnDrawerKeyDown(object? sender, KeyEventArgs e)
