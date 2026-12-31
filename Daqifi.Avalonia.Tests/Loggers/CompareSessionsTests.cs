@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Reflection;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -42,11 +44,11 @@ public sealed class CompareSessionsTests : IDisposable
     {
         var open = Session(1, "After", Start + TimeSpan.TicksPerDay, ("S1", "AI0", 1), ("S1", "AI1", 2));
         var other = Session(2, "Before", Start, ("S1", "AI0", 5));
-        await _logger.CompareCommand.ExecuteAsync(other);
-        Assert.False(_logger.IsComparing); // nothing is open
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+        Assert.False(_logger.Comparison.IsComparing); // nothing is open
         _logger.DisplayLoggingSession(open);
 
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
 
         var line = Assert.Single(Compared());
         Assert.Equal("AI0 · Before", line.Title);
@@ -56,9 +58,9 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal([(0, 1), (1000, 2), (2000, 3)], Points(Item("AI0").ActualSeries));
 
         Show(-2000, 2000);
-        _logger.ComparisonShiftText = "-1.5";
+        _logger.Comparison.ComparisonShiftText = "-1.5";
         Assert.Equal([(-1500, 5), (-500, 6), (500, 7)], Points(line));
-        _logger.ComparisonShiftText = "later";
+        _logger.Comparison.ComparisonShiftText = "later";
         Assert.Equal(-1500, Points(line)[0].X);
 
         Item("AI0").IsVisible = false;
@@ -73,28 +75,28 @@ public sealed class CompareSessionsTests : IDisposable
         var open = Session(1, "After", Start, ("S1", "AI0", 1.5), ("S1", "AI1", 2));
         var other = Session(2, "Before", Start, ("S1", "AI0", 1));
         _logger.DisplayLoggingSession(open);
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
 
         Show(0, 2000);
         var change = Item("AI0").Change!;
         Assert.Equal(["+500.00 mV", "+500.00 mV", "+500.00 mV", "0.00 mV"], [change.MinText, change.MaxText, change.MeanText, change.PeakToPeakText]);
         Assert.Contains("mean 2.000 V", change.ToolTipText, StringComparison.Ordinal);
         Assert.Null(Item("AI1").Change);
-        Assert.Empty(_logger.ComparisonNote);
+        Assert.Empty(_logger.Comparison.ComparisonNote);
 
         // The shift moves the numbers too: 1 at 1 s and 2 at 2 s. The first second has only the open one, so it does not count.
-        _logger.ComparisonShiftText = "1";
+        _logger.Comparison.ComparisonShiftText = "1";
         Show(0, 2000);
         Assert.Equal("+1.500 V", Item("AI0").Change!.MeanText);
         Assert.Equal("0.000 V", Item("AI0").Change!.PeakToPeakText);
         Assert.Equal("1.500 V", Item("AI0").VisibleStats.MinText);
 
         // At no time both.
-        _logger.ComparisonShiftText = "10";
+        _logger.Comparison.ComparisonShiftText = "10";
         Show(0, 2000);
         Assert.Equal(VisibleRangeStats.NO_VALUE, Item("AI0").Change!.MeanText);
 
-        _logger.StopComparingCommand.Execute(null);
+        _logger.Comparison.StopComparingCommand.Execute(null);
         Assert.Null(Item("AI0").Change);
     }
 
@@ -106,24 +108,24 @@ public sealed class CompareSessionsTests : IDisposable
         var third = Session(3, "Third", Start, ("S1", "AI0", 9));
         _logger.DisplayLoggingSession(open);
 
-        await _logger.CompareCommand.ExecuteAsync(other);
-        await _logger.CompareCommand.ExecuteAsync(third);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(third);
         Assert.Equal(9, Points(Assert.Single(Compared()))[0].Y);
-        await _logger.CompareCommand.ExecuteAsync(third);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(third);
         AssertEnded();
 
-        await _logger.CompareCommand.ExecuteAsync(other);
-        await _logger.CompareCommand.ExecuteAsync(open);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(open);
         AssertEnded();
 
         // The list lost it: a delete, also from another window.
-        await _logger.CompareCommand.ExecuteAsync(other);
-        _logger.StopComparingWithout([open, other]);
-        Assert.True(_logger.IsComparing);
-        _logger.StopComparingWithout([open, third]);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+        _logger.Comparison.StopComparingWithout([open, other]);
+        Assert.True(_logger.Comparison.IsComparing);
+        _logger.Comparison.StopComparingWithout([open, third]);
         AssertEnded();
 
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
         _logger.DisplayLoggingSession(third);
         AssertEnded();
     }
@@ -136,11 +138,11 @@ public sealed class CompareSessionsTests : IDisposable
         _logger.DisplayLoggingSession(open);
         new SessionDataRepository(_contexts, Daqifi.Desktop.Common.Loggers.AppLogger.Instance).DeleteSession(other);
 
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
 
         Assert.Empty(Compared());
-        Assert.Equal("This session is no longer stored.", _logger.ComparisonNote);
-        Assert.False(_logger.IsReadingComparison);
+        Assert.Equal("This session is no longer stored.", _logger.Comparison.ComparisonNote);
+        Assert.False(_logger.Comparison.IsReadingComparison);
     }
 
     [Fact]
@@ -151,14 +153,14 @@ public sealed class CompareSessionsTests : IDisposable
         var twoBoards = Session(3, "Two boards", Start, ("S2", "AI0", 5), ("S3", "AI0", 7));
         _logger.DisplayLoggingSession(open);
 
-        await _logger.CompareCommand.ExecuteAsync(otherBoard);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(otherBoard);
         Assert.Single(Compared());
-        Assert.Empty(_logger.ComparisonNote);
+        Assert.Empty(_logger.Comparison.ComparisonNote);
 
-        await _logger.CompareCommand.ExecuteAsync(twoBoards);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(twoBoards);
         Assert.Empty(Compared());
-        Assert.NotEmpty(_logger.ComparisonNote);
-        Assert.True(_logger.IsComparing);
+        Assert.NotEmpty(_logger.Comparison.ComparisonNote);
+        Assert.True(_logger.Comparison.IsComparing);
     }
 
     /// <summary>A digital channel shares the lane of its channel, so there are no more lanes than channels.</summary>
@@ -170,7 +172,7 @@ public sealed class CompareSessionsTests : IDisposable
         _logger.DisplayLoggingSession(open);
         var axes = _logger.PlotModel.Axes.Count;
 
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
 
         Assert.Equal(2, Compared().Count());
         Assert.All(Compared(), line => Assert.True(line.IsDigital));
@@ -199,25 +201,25 @@ public sealed class CompareSessionsTests : IDisposable
         Units(5, new RecordedChannel("AI0", "AI0", true));
 
         _logger.DisplayLoggingSession(volts);
-        await _logger.CompareCommand.ExecuteAsync(counts);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(counts);
         Assert.Empty(Compared());
-        Assert.Contains("AI0 (V, here counts)", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.Contains("AI0 (V, here counts)", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
 
-        await _logger.CompareCommand.ExecuteAsync(celsius);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(celsius);
         Assert.Equal("AI1 · Celsius", Assert.Single(Compared()).Title);
-        Assert.Contains("AI0 (V, here °C)", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.Contains("AI0 (V, here °C)", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
         // A new shift does not take the note away.
-        _logger.ComparisonShiftText = "1";
+        _logger.Comparison.ComparisonShiftText = "1";
         Show(0, 2000);
-        Assert.Contains("AI0 (V, here °C)", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.Contains("AI0 (V, here °C)", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
 
         _logger.DisplayLoggingSession(celsius);
-        await _logger.CompareCommand.ExecuteAsync(celsius2);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(celsius2);
         Assert.Equal("AI0 · Celsius again", Assert.Single(Compared()).Title);
-        Assert.Empty(_logger.ComparisonNote);
-        await _logger.CompareCommand.ExecuteAsync(noUnit);
+        Assert.Empty(_logger.Comparison.ComparisonNote);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(noUnit);
         Assert.Empty(Compared());
-        Assert.Contains("AI0 (°C, here no unit)", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.Contains("AI0 (°C, here no unit)", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -246,7 +248,7 @@ public sealed class CompareSessionsTests : IDisposable
 
         _logger.DisplayLoggingSession(open);
         Show(0, samples);
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
 
         var line = Assert.Single(Compared());
         Assert.Contains((pulseAt, 9), Points(line));
@@ -256,18 +258,18 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.StartsWith("≈", Item("AI0").Change!.MeanText, StringComparison.Ordinal);
 
         Show(pulseAt - 50, pulseAt + 50);
-        _logger.ComparisonShiftText = "0.001"; // as a settled zoom, this reads what shows
-        await Eventually.True(() => !_logger.IsReadingComparison && Points(line).Count(point => point.X > pulseAt - 50 && point.X < pulseAt + 50) == 99);
+        _logger.Comparison.ComparisonShiftText = "0.001"; // as a settled zoom, this reads what shows
+        await Eventually.True(() => !_logger.Comparison.IsReadingComparison && Points(line).Count(point => point.X > pulseAt - 50 && point.X < pulseAt + 50) == 99);
         Assert.Contains((pulseAt + 1, 9), Points(line));
 
         // Line up finds the pulse again, from a wrong shift, although the app holds only parts of 40 ms of it.
-        _logger.ComparisonShiftText = "20";
-        await _logger.LineUpCommand.ExecuteAsync(null);
-        Assert.Equal("20", _logger.ComparisonShiftText);
-        Assert.Contains("Zoom out", _logger.ComparisonNote, StringComparison.Ordinal);
+        _logger.Comparison.ComparisonShiftText = "20";
+        await _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("20", _logger.Comparison.ComparisonShiftText);
+        Assert.Contains("Zoom out", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
         Show(pulseAt - 1000, pulseAt + 1000);
-        await _logger.LineUpCommand.ExecuteAsync(null);
-        Assert.Equal("0", _logger.ComparisonShiftText);
+        await _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0", _logger.Comparison.ComparisonShiftText);
     }
 
     [Fact]
@@ -276,21 +278,61 @@ public sealed class CompareSessionsTests : IDisposable
         var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S1", "AI1", 1));
         var other = Session(2, "Other", Start, ("S1", "AI0", 5));
         _logger.DisplayLoggingSession(open);
-        await _logger.CompareCommand.ExecuteAsync(other);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
         Show(0, 2000);
-        _logger.ComparisonShiftText = "0.7";
+        _logger.Comparison.ComparisonShiftText = "0.7";
 
-        await _logger.LineUpCommand.ExecuteAsync(null);
-        Assert.Equal("0", _logger.ComparisonShiftText); // two ramps
-        Assert.Empty(_logger.ComparisonNote);
+        await _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0", _logger.Comparison.ComparisonShiftText); // two ramps
+        Assert.Empty(_logger.Comparison.ComparisonNote);
 
         // The one line that both have is hidden, so nothing says where the event is.
-        _logger.ComparisonShiftText = "0.7";
+        _logger.Comparison.ComparisonShiftText = "0.7";
         Item("AI0").IsVisible = false;
-        await _logger.LineUpCommand.ExecuteAsync(null);
-        Assert.Equal("0.7", _logger.ComparisonShiftText);
-        Assert.Contains("No shift found", _logger.ComparisonNote, StringComparison.Ordinal);
-        Assert.False(_logger.IsReadingComparison);
+        await _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0.7", _logger.Comparison.ComparisonShiftText);
+        Assert.Contains("No shift found", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
+        Assert.False(_logger.Comparison.IsReadingComparison);
+    }
+
+    /// <summary>The session viewer of the phone draws the whole line, and its legend chips have the changes.</summary>
+    [Fact]
+    public async Task The_phone_compares_too()
+    {
+        var open = Session(1, "After", Start, ("S1", "AI0", 1.5), ("S1", "DIO0", 0));
+        var other = Session(2, "Before", Start, ("S1", "AI0", 1), ("S1", "DIO0", 0));
+        var viewer = new LoggedSessionsMobileViewModel(() => [open, other], static action => { action(); return Task.CompletedTask; });
+        var repository = new SessionDataRepository(_contexts, new RecordingAppLogger());
+        typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
+        var built = viewer.BuildSessionPlot(repository, open, CancellationToken.None)!.Value;
+        foreach (var channel in built.channels) { viewer.ViewerChannels.Add(channel); }
+        viewer.SessionPlotModel = built.model;
+        viewer.OpenForComparison(open, built.model, isExact: true);
+
+        await viewer.CompareWithCommand.ExecuteAsync(other);
+
+        var item = viewer.ViewerChannels.Single(channel => channel.ChannelName == "AI0");
+        Assert.Equal("+500.00 mV", item.Change!.MeanText);
+        var line = built.model.Series.OfType<ChannelLineSeries>().Single(series => series.Under == item.ActualSeries);
+        Assert.Equal([(0, 1), (1000, 2), (2000, 3)], Points(line));
+
+        // A tap on the chip hides both lines, and a shift moves the numbers.
+        viewer.ToggleViewerChannelCommand.Execute(item);
+        Assert.False(line.IsVisible);
+        Assert.Null(item.Change);
+        viewer.ToggleViewerChannelCommand.Execute(item);
+        viewer.Comparison.ComparisonShiftText = "1";
+        Assert.Equal((1000, 1), Points(line)[0]);
+        Assert.Equal("+1.500 V", item.Change!.MeanText);
+
+        // The picked session a second time stays, and the close of the viewer ends it.
+        await viewer.CompareWithCommand.ExecuteAsync(other);
+        Assert.True(viewer.Comparison.IsComparing);
+        viewer.PickComparisonCommand.Execute(null);
+        viewer.CloseViewerCommand.Execute(null);
+        Assert.False(viewer.Comparison.IsComparing);
+        Assert.False(viewer.IsPickingComparison);
+        Assert.Equal(2, built.model.Series.Count);
     }
 
     private LoggedSeriesLegendItem Item(string channel) => _logger.LegendItems.Single(item => item.ChannelName == channel);
@@ -317,7 +359,7 @@ public sealed class CompareSessionsTests : IDisposable
 
     private void AssertEnded()
     {
-        Assert.False(_logger.IsComparing);
+        Assert.False(_logger.Comparison.IsComparing);
         Assert.Empty(Compared());
     }
 

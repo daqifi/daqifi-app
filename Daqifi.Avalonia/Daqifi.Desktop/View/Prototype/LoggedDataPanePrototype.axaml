@@ -586,42 +586,42 @@
                                     </StackPanel>
                                 </WrapPanel>
                                 <!-- The other session, pale under this one. -->
-                                <WrapPanel x:Name="Comparison" Margin="0,5,0,0" IsVisible="{Binding DbLogger.IsComparing}">
+                                <WrapPanel x:Name="Comparison" Margin="0,5,0,0" IsVisible="{Binding DbLogger.Comparison.IsComparing}">
                                     <TextBlock Text="COMPARED WITH" FontSize="9" FontWeight="SemiBold"
                                                Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
-                                    <TextBlock Text="{Binding DbLogger.ComparedSession.Name}" FontSize="11" FontWeight="SemiBold"
-                                               ToolTip.Tip="{Binding DbLogger.ComparedSession.Name}"
+                                    <TextBlock Text="{Binding DbLogger.Comparison.ComparedSession.Name}" FontSize="11" FontWeight="SemiBold"
+                                               ToolTip.Tip="{Binding DbLogger.Comparison.ComparedSession.Name}"
                                                Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"
                                                MaxWidth="260" TextTrimming="CharacterEllipsis"/>
                                     <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="SHIFT (S)" FontSize="9" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
-                                        <TextBox Text="{Binding DbLogger.ComparisonShiftText, UpdateSourceTrigger=LostFocus}"
+                                        <TextBox Text="{Binding DbLogger.Comparison.ComparisonShiftText, UpdateSourceTrigger=LostFocus}"
                                                  lab:EnterKey.Applies="True"
-                                                 lab:EnterKey.Used="{Binding DbLogger.ComparisonShiftText, Mode=OneWay}"
+                                                 lab:EnterKey.Used="{Binding DbLogger.Comparison.ComparisonShiftText, Mode=OneWay}"
                                                  AutomationProperties.AutomationId="ComparisonShiftBox"
                                                  AutomationProperties.Name="Shift of the compared session in seconds"
                                                  ToolTip.Tip="Move the compared session to the right, in seconds. A minus moves it to the left."
                                                  FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center"/>
                                         <Button Theme="{StaticResource PlotIconButton}" Margin="4,0,0,0"
-                                                Command="{Binding DbLogger.LineUpCommand}"
+                                                Command="{Binding DbLogger.Comparison.LineUpCommand}"
                                                 AutomationProperties.AutomationId="LineUpButton"
                                                 AutomationProperties.Name="Line up the two sessions"
                                                 ToolTip.Tip="Line up: find the shift that puts what shows on top of the same event in the other session">
                                             <i:Icon Value="mdi-magnet" FontSize="13" Foreground="{DynamicResource TextSecondary}"/>
                                         </Button>
                                         <Button Theme="{StaticResource PlotIconButton}"
-                                                Command="{Binding DbLogger.StopComparingCommand}"
+                                                Command="{Binding DbLogger.Comparison.StopComparingCommand}"
                                                 AutomationProperties.AutomationId="StopComparingButton"
                                                 AutomationProperties.Name="End the comparison"
                                                 ToolTip.Tip="End the comparison">
                                             <i:Icon Value="mdi-close" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
                                         </Button>
                                     </StackPanel>
-                                    <TextBlock Text="Reading…" FontSize="11" Margin="6,0,0,0" IsVisible="{Binding DbLogger.IsReadingComparison}"
+                                    <TextBlock Text="Reading…" FontSize="11" Margin="6,0,0,0" IsVisible="{Binding DbLogger.Comparison.IsReadingComparison}"
                                                Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding DbLogger.ComparisonNote}" FontSize="11" Margin="6,0,0,0"
+                                    <TextBlock Text="{Binding DbLogger.Comparison.ComparisonNote}" FontSize="11" Margin="6,0,0,0"
                                                MaxWidth="420" TextWrapping="Wrap"
                                                Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
                                 </WrapPanel>

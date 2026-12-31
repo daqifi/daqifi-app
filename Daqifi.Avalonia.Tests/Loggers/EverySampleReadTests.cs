@@ -488,7 +488,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
         beforeRead?.Invoke();
         return (built.model, LoggedSessionsMobileViewModel.ReadEverySample(
-            repository, opened, built.sampledFrom!.Value, built.model, CancellationToken.None));
+            repository, opened, built.sampledFrom!.Value, built.model, built.model.Series.OfType<ChannelLineSeries>(), CancellationToken.None)?.Draw);
     }
 
     private static LoggingSession Stored(string path) => new LoggingSession(1, "Session 1").AsStored(path);

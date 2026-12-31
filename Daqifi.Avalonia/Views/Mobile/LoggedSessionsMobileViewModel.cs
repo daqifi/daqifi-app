@@ -372,6 +372,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _invokeOnUiAsync = invokeOnUiAsync;
         _readRecordingMode = readRecordingMode ?? (static () => null);
         _sessionStore = sessionStore ?? new SessionStoreGate();
+        Comparison = new RecordingComparison(this);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -915,6 +916,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
         ViewerRate = session.FrequencyDisplay;
+        CloseComparison();
         ViewerChannels.Clear();
         CloseLab();
         SessionPlotModel = null;
@@ -933,6 +935,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             var built = await Task.Run(() => BuildSessionPlot(repo, session, cts.Token), cts.Token);
+            // The comparison can add lines to the model once it shows, so take these before.
+            List<ChannelLineSeries> lines = built is null ? [] : [.. built.Value.model.Series.OfType<ChannelLineSeries>()];
             // Marshal the plot-model + legend assignment onto the UI thread: SessionPlotModel is
             // bound to the PlotView and ViewerChannels to the legend, and the await may not resume
             // on the UI thread.
@@ -950,6 +954,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 foreach (var channel in built.Value.channels) { ViewerChannels.Add(channel); }
                 SessionPlotModel = built.Value.model;
+                OpenForComparison(session, built.Value.model, isExact: built.Value.sampledFrom is null);
                 ShowInLab(session, built.Value.firstTime, built.Value.channels);
                 ViewerStatus = string.Empty;
                 IsViewerLoading = false;
@@ -959,13 +964,20 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (built?.sampledFrom is { } firstTime)
             {
                 var model = built.Value.model;
-                var draw = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, cts.Token), cts.Token);
+                var every = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, lines, cts.Token), cts.Token);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (token != _viewToken) { return; }
 
-                    if (draw is not null) { draw(); return; }
+                    if (every is not null)
+                    {
+                        every.Draw();
+                        _viewerMeans = every.Means;
+                        Comparison.RefreshChanges();
+                        return;
+                    }
 
+                    CloseComparison();
                     ViewerChannels.Clear();
                     CloseLab();
                     SessionPlotModel = null;
@@ -1018,24 +1030,28 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>
     /// Reads every sample of a session whose first picture holds only a part of them
     /// (<see cref="SessionDataRepository.LoadEnvelope"/>), so that a pulse of one sample shows too.
-    /// Returns the change to the plot, which the caller runs on the UI thread, or null when this recording
-    /// is not stored any more. The zoom stays as it is.
+    /// Null when this recording is not stored any more. The zoom stays as it is.
     /// </summary>
-    internal static Action? ReadEverySample(
-        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model, CancellationToken ct)
+    /// <param name="ofSession">The lines of <paramref name="model"/> that this recording has.</param>
+    internal static EverySample? ReadEverySample(
+        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model,
+        IEnumerable<ChannelLineSeries> ofSession, CancellationToken ct)
     {
-        var lines = model.Series.OfType<ChannelLineSeries>().ToDictionary(line => ((string, string))line.Tag);
+        var lines = ofSession.ToDictionary(line => ((string, string))line.Tag);
         var envelope = repo.LoadEnvelope(
             session, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct);
         if (envelope is null) { return null; }
 
         var drawn = lines.ToDictionary(line => line.Value, line => envelope.Gaps.Apply(line.Key, envelope.Points[line.Key]));
-        return () =>
+        return new(() =>
         {
             foreach (var (line, points) in drawn) { line.ItemsSource = points; }
             model.InvalidatePlot(true);
-        };
+        }, envelope.Means);
     }
+
+    /// <summary>What <see cref="ReadEverySample"/> gives: the change to the plot, for the UI thread, and the means of the parts.</summary>
+    internal sealed record EverySample(Action Draw, Dictionary<(string, string), List<PartMean>> Means);
 
     /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
     internal const string ImportedSessionGone = "That imported session is no longer on this phone.";
@@ -1139,6 +1155,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsViewerOpen = false;
         IsViewerRefining = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
+        CloseComparison();
         SessionPlotModel = null;
         CloseLab();
         ViewerChannels.Clear();
@@ -1233,11 +1250,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             model.InvalidatePlot(true);
         }
 
+        // A channel that is hidden has no change.
+        Comparison.RefreshChanges();
         OnViewerChannelVisibilityChanged();
     }
 
     private void OnViewerChannelVisibilityChanged()
     {
+        OnPropertyChanged(nameof(ViewerCanCompare));
         OnPropertyChanged(nameof(ViewerHasManyChannels));
         OnPropertyChanged(nameof(ViewerAnyChannelHidden));
         OnPropertyChanged(nameof(ViewerAllChannelsHidden));

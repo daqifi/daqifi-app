@@ -78,6 +78,12 @@ internal static class MobileBackNavigation
         if (Close(sessions.ConfirmOverlay)) { return true; }
         if (sessions.CanCancelBusy) { sessions.CancelBusyCommand.Execute(null); return true; }
         if (!sessions.IsViewerOpen) { return false; }
+        if (sessions.IsPickingComparison)
+        {
+            sessions.CancelPickComparisonCommand.Execute(null);
+            return true;
+        }
+
         sessions.CloseViewerCommand.Execute(null);
         return true;
     }

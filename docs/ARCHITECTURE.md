@@ -241,7 +241,7 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
-| Another recording under the open one, and what changed | `ComparedRecording` (the samples and the statistics), `StatsChange`, `DatabaseLogger.Compare.cs` (desktop); `RecordingAlignment` finds the shift |
+| Another recording under the open one, and what changed | `ComparedRecording` (the samples and the statistics), `StatsChange`, `RecordingComparison` (both UIs; `LoggedSessionsMobileViewModel.Compare.cs` and `DatabaseLogger.Compare.cs` connect it); `RecordingAlignment` finds the shift |
 | The markers of a recording | `SessionMark.cs`, `SessionMarksViewModel`, `DatabaseLogger.Marks.cs`; live: `DaqifiViewModel.Marks.cs` |
 | When a recording starts and stops by itself | `RecordingPlan`, `DaqifiViewModel.RecordingPlan.cs`; the phone: `MobileShellViewModel` |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
