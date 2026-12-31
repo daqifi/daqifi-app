@@ -106,7 +106,7 @@ Each input of a Nyquist 1 has about 20 kΩ to ground. That lowers the voltage of
 
 ### Digital lines
 
-A digital line is an input until you change it. In its gear, choose **OUTPUT** to switch it **LOW** or **HIGH**, or turn on **PWM OUTPUT** for a pulse with a duty cycle of 1 to 100 %. The PWM frequency, from 6 to 50,000 Hz, is the same for all lines of the device. Check what is wired to a line before you make it an output.
+A digital line is an input until you change it. In its gear, choose **OUTPUT** to switch it **LOW** or **HIGH**, or turn on **PWM OUTPUT** for a pulse with a duty cycle of 1 to 100 %. The PWM frequency is the same for all lines of the device. It goes up to 50,000 Hz, and the lowest value, which depends on the firmware, stands below its box. Check what is wired to a line before you make it an output.
 
 ## Watch the signals live
 
@@ -152,7 +152,9 @@ You need at least one alarm for this, and the stream has to run. About the first
 
 ### Record to the SD card
 
-The device can write to its own SD card, without the computer. You need a card formatted as FAT32 and a USB connection. Many cards of 64 GB and more are sold as exFAT, which the device refuses. Format such a card as FAT32 first.
+The device can write to its own SD card, without the computer. You need a card formatted as FAT32 and a USB connection. Many large cards are sold as exFAT, which the device can't read. If the device refuses your card, put it in a computer and look at its format. If it is not FAT32, copy the files on it to the computer and check that the copies open. Only then format the card as FAT32, because formatting erases everything on it.
+
+With firmware 3.10.0, a recording on the card can miss samples, be split into several files or be empty while the device's WiFi is set to join a network, even if it is not connected. Record to the computer, or set the device to its own WiFi network (**Self Hosted**) first.
 
 1. On the **Devices** tab, open the gear of the device and choose **LOG TO DEVICE**.
 2. Leave **DATA FORMAT** on **Binary**, which makes the smallest files, unless you want to read the card in another program.
@@ -161,11 +163,11 @@ The device can write to its own SD card, without the computer. You need a card f
 
 ![A device that logs to its SD card](images/user-guide/sd-logging.png)
 
-To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. An imported recording keeps the scaling of your sensors but not their units.
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. Copy your recordings off the card regularly.
+
+The card holds the voltages, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Read the notice after the import, and check the values before you use them.
 
 ![Recordings on the SD card](images/user-guide/sd-list.png)
-
-With firmware 3.10.0, a recording on the card can miss samples, be split into several files or be empty while the device's WiFi is set to join a network, even if it is not connected. Record to the computer, or set the device to its own WiFi network (**Self Hosted**) first. Copy your recordings off the card regularly.
 
 **START LIVE PREVIEW** on Live Graph sets the device back to **STREAM TO APP**.
 
@@ -193,7 +195,7 @@ Time,AI0 (bar),AI1 (V)
 
 You can export every sample or the average of several, with the time of day or the time since the start. If your spreadsheet puts everything into one column, change the **CSV DELIMITER** in **Settings** to a semicolon.
 
-A **Web page** is one file that anybody can open in a browser, without the app and without internet. The reader can zoom, measure and save the CSV from it. The name and the serial number of your device are in it only if you tick the box.
+A **Web page** is one file that anybody can open in a browser, without the app and without internet. The reader can zoom, measure and save the CSV from it. The app adds the name and the serial number of your device only if you tick the box. The name of the recording and the names of the channels are always in the file, so look at them before you share it, and rename any that tell too much.
 
 ![A recording as a web page](images/user-guide/web-page.png)
 
@@ -321,7 +323,7 @@ Measure the voltage at the input with a multimeter and compare it with the chann
 
 ### The device refuses the SD card
 
-The card has to be FAT32. The app says so when it is not. Formatting deletes everything on the card, so copy your files first.
+Put the card in a computer and look at its format. The device needs FAT32. If the card has another format, copy its files to the computer and check the copies, and then format it as FAT32. Formatting erases everything on the card. If it is FAT32 already, make sure that it has free space, or try a different card.
 
 ### The channels or the scaling can't be changed
 
