@@ -110,6 +110,26 @@ public sealed class MobileCancelExportTests : IDisposable
         Assert.False(shown);
     }
 
+    /// <summary>A picker that fails is no cancel: the user must read why nothing was exported.</summary>
+    [Theory]
+    [InlineData(false, "Couldn't open the file picker. Nothing was exported. Try again.")]
+    [InlineData(true, "Couldn't open the folder picker. Nothing was exported. Try again.")]
+    public async Task A_picker_that_fails_is_reported_and_the_pane_stays_usable(bool all, string message)
+    {
+        var session = Seed(1, "Run");
+        var appLogs = Open();
+        appLogs.Sessions.Add(session);
+        appLogs.SaveFileResolver = _ => throw new InvalidOperationException("no picker");
+        appLogs.SaveFolderResolver = () => Task.FromException<IStorageFolder?>(new InvalidOperationException("no picker"));
+
+        await Inline(() => all
+            ? appLogs.ExportAllCommand.ExecuteAsync(null)
+            : appLogs.ExportSessionCommand.ExecuteAsync(session));
+
+        Assert.Equal(message, appLogs.StatusMessage);
+        AssertIdle(appLogs);
+    }
+
     [Theory]
     [InlineData("an earlier export")]
     [InlineData("")]
