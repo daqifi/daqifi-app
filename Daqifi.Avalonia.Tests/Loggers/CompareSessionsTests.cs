@@ -229,7 +229,7 @@ public sealed class CompareSessionsTests : IDisposable
     {
         const int samples = SessionDataRepository.INITIAL_LOAD_POINTS + 20_000;
         const int pulseAt = 70_123;
-        var open = LongSession(1, 1, 1);
+        var open = LongSession(1, 1, 3);
         var other = LongSession(2, 2, 9);
 
         LoggingSession LongSession(int id, double value, double pulse)
@@ -259,6 +259,38 @@ public sealed class CompareSessionsTests : IDisposable
         _logger.ComparisonShiftText = "0.001"; // as a settled zoom, this reads what shows
         await Eventually.True(() => !_logger.IsReadingComparison && Points(line).Count(point => point.X > pulseAt - 50 && point.X < pulseAt + 50) == 99);
         Assert.Contains((pulseAt + 1, 9), Points(line));
+
+        // Line up finds the pulse again, from a wrong shift, although the app holds only parts of 40 ms of it.
+        _logger.ComparisonShiftText = "20";
+        await _logger.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("20", _logger.ComparisonShiftText);
+        Assert.Contains("Zoom out", _logger.ComparisonNote, StringComparison.Ordinal);
+        Show(pulseAt - 1000, pulseAt + 1000);
+        await _logger.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0", _logger.ComparisonShiftText);
+    }
+
+    [Fact]
+    public async Task Line_up_puts_the_same_event_on_top_and_says_when_there_is_none()
+    {
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S1", "DIO0", 0));
+        var other = Session(2, "Other", Start, ("S1", "AI0", 5), ("S1", "DIO0", 0));
+        _logger.DisplayLoggingSession(open);
+        await _logger.CompareCommand.ExecuteAsync(other);
+        Show(0, 2000);
+        _logger.ComparisonShiftText = "0.7";
+
+        await _logger.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0", _logger.ComparisonShiftText);
+        Assert.Empty(_logger.ComparisonNote);
+
+        // Without the pulse there are two ramps, which fit everywhere.
+        _logger.ComparisonShiftText = "0.7";
+        Item("DIO0").IsVisible = false;
+        await _logger.LineUpCommand.ExecuteAsync(null);
+        Assert.Equal("0.7", _logger.ComparisonShiftText);
+        Assert.Contains("No shift found", _logger.ComparisonNote, StringComparison.Ordinal);
+        Assert.False(_logger.IsReadingComparison);
     }
 
     private LoggedSeriesLegendItem Item(string channel) => _logger.LegendItems.Single(item => item.ChannelName == channel);
