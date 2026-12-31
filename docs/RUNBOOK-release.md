@@ -252,7 +252,9 @@ git tag v4.1.0 && git push origin v4.1.0
 
 Tag a commit of `main`: check with `git fetch origin main && git status` that you are on it and up to
 date. The workflow refuses any other commit, because the branch of a version bump has the right
-version number but not what was merged since. For a hotfix branch, run the workflow by hand with the tag
+version number but not what was merged since. The commit does not have to be the newest one of `main`:
+when the final commit of a release is chosen, `main` can go on, if its next merge raises
+`DaqifiAppVersion`. Then name that commit, `git tag v4.2.0 88507267`. For a hotfix branch, run the workflow by hand with the tag
 and `allow_off_main`.
 
 That is the whole trigger. To rebuild an existing tag — after fixing the workflow itself, not
