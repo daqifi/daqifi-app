@@ -142,7 +142,7 @@ public static class LoggingFleet
         // On the UI thread they start one after the other: a device can need that thread during its start.
         if (mode != DeviceMode.StreamToApp || SynchronizationContext.Current is AvaloniaSynchronizationContext)
         {
-            return Issue(fleet, appLogger, what, device => StartOne(device, mode, static _ => { }));
+            return Issue(fleet, appLogger, what, device => StartOne(device, mode, static () => false));
         }
 
         var failures = StartTogether.Run(fleet, (device, waitForOthers) => StartOne(device, mode, waitForOthers));
@@ -152,7 +152,7 @@ public static class LoggingFleet
             [.. results.Where(result => result.Second is not null).Select(result => Refuse(result.First, result.Second!, appLogger, what))]);
     }
 
-    private static void StartOne(IStreamingDevice device, DeviceMode mode, Action<Action> waitForOthers)
+    private static void StartOne(IStreamingDevice device, DeviceMode mode, Func<bool> waitForOthers)
     {
         if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
         {

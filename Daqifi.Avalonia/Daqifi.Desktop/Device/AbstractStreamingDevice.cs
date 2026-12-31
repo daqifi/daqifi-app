@@ -2366,10 +2366,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void InitializeStreaming() => InitializeStreaming(static _ => { });
+    public void InitializeStreaming() => InitializeStreaming(static () => false);
 
     /// <inheritdoc />
-    public void InitializeStreaming(Action<Action> waitForOthers) => StartCapture(DeviceMode.StreamToApp, () =>
+    public void InitializeStreaming(Func<bool> waitForOthers) => StartCapture(DeviceMode.StreamToApp, () =>
     {
         RefuseStartInReconnect();
         try
@@ -2418,7 +2418,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    private void StartLiveStream(Action<Action> waitForOthers)
+    private void StartLiveStream(Func<bool> waitForOthers)
     {
         if (Mode != DeviceMode.StreamToApp)
         {
@@ -2459,12 +2459,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             channel.ResetRejectedScaleResults();
         }
 
-        // A drop during the wait ends the start before a question that can get no answer.
-        waitForOthers(() =>
+        if (waitForOthers())
         {
+            // A drop during the wait ends the start before a question that can get no answer.
             RefuseStartInReconnect();
+            // Nothing may wait between this and the start command.
             TakeFreeBoardAgain();
-        });
+        }
 
         // Again, because a drop during the preparation starts a reconnect too.
         RefuseStartInReconnect();

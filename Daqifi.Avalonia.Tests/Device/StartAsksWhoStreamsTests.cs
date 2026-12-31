@@ -256,6 +256,31 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.Equal([bench.Board.OwnStart(OnlyAi0)], bench.EachStart(1));
     }
 
+    /// <summary>
+    /// The other device still prepares its own start then, and that must not hold up this one: another program can take the
+    /// board in each wait after the answer (review of PR #1778).
+    /// </summary>
+    [Fact]
+    public void After_the_wait_the_answer_and_the_settings_lead_straight_into_the_start()
+    {
+        var bench = NewBench(ConnectionType.Usb);
+        var waits = 0;
+        var commandsAtTheWait = 0;
+
+        bench.Device.InitializeStreaming(() =>
+        {
+            waits++;
+            commandsAtTheWait = bench.CommandsUntilNow().Count;
+            return true;
+        });
+
+        Assert.Equal(1, waits);
+        var after = bench.CommandsUntilNow().Skip(commandsAtTheWait).ToList();
+        Assert.Equal(StreamQuery, after[0]);
+        Assert.StartsWith("SYSTem:StartStreamData", after[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(after.Skip(1), command => command.Contains('?', StringComparison.Ordinal));
+    }
+
     /// <summary>Starts the device together with one that gets ready after <paramref name="meanwhile"/>, or not before the first one ended.</summary>
     private static Exception? StartWhileAnotherDevicePrepares(Bench bench, Action meanwhile, bool otherIsSilent = false)
     {
@@ -268,16 +293,16 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
                 Assert.True(isReady.Wait(HangGuard));
                 meanwhile();
                 if (otherIsSilent) { Assert.True(hasEnded.Wait(HangGuard)); }
-                waitForOthers(static () => { });
+                waitForOthers();
                 return;
             }
 
             try
             {
-                bench.Device.InitializeStreaming(askAgain =>
+                bench.Device.InitializeStreaming(() =>
                 {
                     isReady.Set();
-                    waitForOthers(askAgain);
+                    return waitForOthers();
                 });
             }
             finally { hasEnded.Set(); }
