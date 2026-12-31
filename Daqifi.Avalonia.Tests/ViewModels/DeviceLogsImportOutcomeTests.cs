@@ -402,6 +402,8 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
         Assert.Equal("No Files Imported", dialog.Caption);
         Assert.Equal(dialog.Text, vm.ImportOutcomeMessage);
         Assert.False(vm.ImportOutcomeIsFailure);
+        // Not green: the card has the only copy.
+        Assert.True(vm.ImportOutcomeIsWarning);
     }
     #endregion
 
