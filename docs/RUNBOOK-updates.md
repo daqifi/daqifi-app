@@ -31,6 +31,28 @@ flowchart LR
 
 ## Results
 
+### 2026-12-31: v4.0.2, v4.1.1 and v4.2.0-beta.3 → v4.2.0
+
+v4.2.0 is commit `d843914f`. The updater did not change since beta 3. Tested with the draft from a local feed,
+and on Windows again from GitHub after the release was published at 15:34 UTC. "Receive beta updates" was off.
+Windows was a GitHub runner with Windows Server, x64 ([how](#without-a-windows-computer)). At the Mac nobody could
+allow a test to click in the app, so the update ran from the command line, with the `UpdateMac` of the old version
+and the package of the draft. "Restart to update" starts the same program.
+
+| | Windows, per-user | macOS, arm64, command line |
+|---|---|---|
+| 4.0.2 to 4.2.0 | Pass from the draft | Pass from the draft |
+| 4.1.1 to 4.2.0 | Pass, both feeds | Pass from the draft, and with the package on GitHub |
+| 4.2.0-beta.3 to 4.2.0 | Pass, both feeds | Pass from the draft |
+| New installation, demo recording and export | Pass | Not tested |
+| After the update, 4.1.1 opens the data again | Not tested | Pass: it starts, and the data is unchanged |
+
+On Windows, pass has the same meaning as in the run of v4.1.1. On the Mac it means: `codesign`, `stapler` and `spctl`
+accept the updated app, it starts three times on the data of the old version, the database is intact, and each old
+recording is unchanged. Both Mac zips are signed and notarized. The feed files on GitHub have the digests of the
+draft. Not tested: clicks in the packaged Mac app, if an older Mac app shows that 4.2.0 is available, the Intel Mac
+version, the machine install, Windows on ARM and Linux.
+
 ### 2026-12-31: v4.2.0-beta.2 and v4.1.1 → v4.2.0-beta.3
 
 v4.2.0-beta.3 is commit `ed5ed357`. It adds a database column (`Sessions.PartialSourceLogPath`). Tested two
