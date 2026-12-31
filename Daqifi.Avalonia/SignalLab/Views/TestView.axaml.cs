@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
+using Avalonia.Threading;
 
 namespace Daqifi.SignalLab.Views;
 
@@ -15,7 +16,23 @@ public partial class TestView : UserControl
     /// <summary>With less than this, what was measured is below the limit and not beside it.</summary>
     private const double WidthForOneLine = 520;
 
-    public TestView() => InitializeComponent();
+    public TestView()
+    {
+        InitializeComponent();
+        ShowWhenWritten(ProblemNote);
+        ShowWhenWritten(SavedNote);
+    }
+
+    /// <summary>
+    /// The panel in Logged Data is low, so the place of these notes, below the button that writes them, is
+    /// often out of view: after a save, nothing seemed to happen.
+    /// </summary>
+    private static void ShowWhenWritten(TextBlock note) => note.PropertyChanged += (_, change) =>
+    {
+        if (change.Property != TextBlock.TextProperty || string.IsNullOrEmpty(note.Text)) { return; }
+        // After the layout, which gives the note its place.
+        Dispatcher.UIThread.Post(() => note.BringIntoView(), DispatcherPriority.Background);
+    };
 
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {

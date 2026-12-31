@@ -107,9 +107,9 @@
                             ToolTip.Tip="A PDF with the result, the limits and a plot of each channel"/>
                     <CheckBox IsChecked="{Binding IsSerialInReport}" IsVisible="{Binding HasVerdict}" Content="Serial number in report" FontSize="{DynamicResource FontSizeSmall}"
                               AutomationProperties.AutomationId="SerialInTestReport" ToolTip.Tip="Leave this off for a report that you send to others"/>
-                    <TextBlock Classes="note" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    <TextBlock x:Name="ProblemNote" Classes="note" Text="{Binding Problem}" IsVisible="{Binding Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                Foreground="{DynamicResource StatusAmber}" AutomationProperties.LiveSetting="Polite"/>
-                    <TextBlock Classes="note" Text="{Binding Saved}" IsVisible="{Binding Saved, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                    <TextBlock x:Name="SavedNote" Classes="note" Text="{Binding Saved}" IsVisible="{Binding Saved, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                AutomationProperties.AutomationId="TestReportSaved" AutomationProperties.LiveSetting="Polite"/>
                     <StackPanel Spacing="4" IsVisible="{Binding HasTest}">
                         <TextBlock Text="NAME" Classes="readoutLabel"/>
