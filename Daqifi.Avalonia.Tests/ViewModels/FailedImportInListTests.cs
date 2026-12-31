@@ -172,10 +172,10 @@ public sealed class FailedImportInListTests : IDisposable
             ["Time,AI0 (V)", .. Enumerable.Range(0, 1500).Select(i => $"{start.AddMilliseconds(i * 42):yyyy-MM-ddTHH:mm:ss.fffffff}+00:00,{i}")]);
         RefuseSamplesAfterTheFirstBatch();
 
-        var outcome = await new SdCardLogFileImport(new SessionStoreGate(), _ => { }, new RecordingAppLogger()).ImportAsync(path);
+        var outcome = await new SdCardLogFileImport(new SessionStoreGate(), (_, _) => { }, new RecordingAppLogger()).ImportAsync(path);
 
         AssertOneBatch(Assert.Single(Listed()));
-        Assert.StartsWith(OneBatchIsSaved, outcome.Message, StringComparison.Ordinal);
+        Assert.StartsWith(OneBatchIsSaved, outcome!.Message, StringComparison.Ordinal);
     }
 
     /// <summary>

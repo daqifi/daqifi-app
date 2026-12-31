@@ -77,6 +77,7 @@ public partial class SdCardSessionImporter
         var row = new (int Column, double Value)[file.Columns.Count];
         long written = 0;
         var commitFailed = false;
+        int? percentRead = null;
         long readingsDropped = 0;
         var rowsSkipped = 0;
         var timeline = new CsvExportFile.Timeline(LocalZone);
@@ -115,7 +116,7 @@ public partial class SdCardSessionImporter
             commitFailed = false;
             written += batch.Count;
             batch.Clear();
-            progress?.Report(new ImportProgress(written, null));
+            progress?.Report(new ImportProgress(written, null) { PercentRead = percentRead });
         }
 
         try
@@ -187,6 +188,7 @@ public partial class SdCardSessionImporter
 
                 if (batch.Count >= NextBatchSize(written))
                 {
+                    percentRead = ImportProgress.PercentOf(reader.BaseStream.Position, Math.Max(1, reader.BaseStream.Length));
                     Flush();
                 }
             }
@@ -198,9 +200,19 @@ public partial class SdCardSessionImporter
         }
         catch (Exception ex)
         {
-            // As EndUnfinished: keep what was read and flag it, or leave nothing.
+            // As EndUnfinished: keep what was read and flag it, or leave nothing. A cancel by the user leaves nothing.
             FlushAfterFailure();
-            if (written == 0)
+            if (ex is OperationCanceledException && ct.IsCancellationRequested)
+            {
+                _logger.Information(
+                    $"CSV import of '{fileName}' was cancelled after {written} samples; removing session {session.ID}");
+                if (!_sessions.Remove(session) && written > 0)
+                {
+                    StoreRates(session, fileName, clocks);
+                    KeepCancelled(ex, session, written, session.Name, RawCounts(file));
+                }
+            }
+            else if (written == 0)
             {
                 LogImportFailure(ex, null,
                     $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");

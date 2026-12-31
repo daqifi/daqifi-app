@@ -1267,10 +1267,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             // The user cancelled (#1252): the importer kept no session and no file, Core puts the
-            // board back, and the user needs no message about what they did.
+            // board back, and the user needs no message about what they did. Unless the database did not remove the session.
+            outcome = SdCardImportReport.DescribeCancelledImport(file.DisplayName, ex, UiThread, _logger);
+            importedSession = outcome?.ImportedSession;
         }
         catch (Exception ex)
         {
@@ -1408,10 +1410,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             outcome.RecordImport(file.DisplayName, result);
             return true;
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
-            // Not a skip: the file was not tried to the end. The importer kept nothing of it.
+            // Not a skip: the file was not tried to the end. The importer kept nothing of it, if the database removed it.
             outcome.Cancelled = true;
+            if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+            {
+                outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+            }
+
             return false;
         }
         catch (Exception ex)

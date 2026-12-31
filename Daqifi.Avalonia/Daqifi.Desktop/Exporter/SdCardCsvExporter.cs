@@ -88,6 +88,9 @@ internal sealed class SdCardCsvExporter
                 return result;
             }
 
+            // The log is read, and the file is not written yet: no percentage, so the bar moves.
+            progress?.Report(new ImportProgress(result.SamplesImported, null));
+
             // Read back from the database: the import updates its own copy of the session on the UI
             // thread later, and the raw-counts flag on it decides the unit in the header.
             LoggingSession session;

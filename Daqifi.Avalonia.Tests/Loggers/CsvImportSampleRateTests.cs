@@ -127,17 +127,16 @@ public sealed class CsvImportSampleRateTests : IDisposable
         Assert.Equal([-1], breaks.Values);
     }
 
-    /// <summary>An import that stops keeps the rows it committed, and their rate, as an SD import does.</summary>
+    /// <summary>An import that fails keeps the rows it read, and their rate, as an SD import does.</summary>
     [Fact]
     public async Task An_import_that_stops_keeps_the_rate()
     {
         var path = Path.Combine(_root, "source.csv");
         File.WriteAllLines(path,
             ["Time,AI0 (V)", .. Enumerable.Range(0, SdCardSessionImporter.BatchSize * 2).Select(i => $"{Start.AddMilliseconds(i * 10):O}+00:00,{i}")]);
-        using var stop = new CancellationTokenSource();
 
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(
-            () => Importer().ImportFromFileAsync(path, new InlineProgress(stop.Cancel), stop.Token));
+        await Assert.ThrowsAsync<IOException>(
+            () => Importer().ImportFromFileAsync(path, new InlineProgress(() => throw new IOException("the end of the test"))));
 
         using var context = Contexts().CreateDbContext();
         Assert.Equal(100, Assert.Single(context.SessionDeviceMetadata.AsNoTracking()).SamplingFrequencyHz);
