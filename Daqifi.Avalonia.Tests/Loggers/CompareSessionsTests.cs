@@ -164,6 +164,50 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.True(_logger.Comparison.IsComparing);
     }
 
+    /// <summary>The CSV file of a recording has the label of each board, not its serial number.</summary>
+    [Fact]
+    public async Task Several_boards_of_an_import_are_found_by_their_labels()
+    {
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S2", "AI0", 2));
+        Label(1, "S1", "Left");
+        Label(1, "S2", "Right");
+        var import = Session(2, "CSV Import", Start, ("Right", "AI0", 12), ("Left", "AI0", 11));
+        Label(2, "Left", "Left");
+        Label(2, "Right", "Right");
+        var sameLabels = Session(3, "Two with one label", Start, ("S4", "AI0", 21), ("S5", "AI0", 22));
+        Label(3, "S4", "Left");
+        Label(3, "S5", "Left");
+        _logger.DisplayLoggingSession(open);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(import);
+
+        Assert.Equal([11.0, 12.0], _logger.LegendItems.OrderBy(item => item.DeviceSerialNo)
+            .Select(item => Points(Compared().Single(line => line.Under == item.ActualSeries))[0].Y));
+        Assert.Empty(_logger.Comparison.ComparisonNote);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(sameLabels);
+        Assert.Empty(Compared());
+    }
+
+    /// <summary>S1 has the label now that S2 had. The values of S1 are still not those of S2 (review of PR #1780).</summary>
+    [Fact]
+    public async Task A_board_that_is_in_both_recordings_is_not_taken_for_another_one_with_its_label()
+    {
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S2", "AI0", 2));
+        Label(1, "S1", "Left");
+        Label(1, "S2", "Right");
+        var renamed = Session(2, "Renamed", Start, ("S1", "AI0", 11), ("S3", "AI0", 12));
+        Label(2, "S1", "Right");
+        Label(2, "S3", "Spare");
+        _logger.DisplayLoggingSession(open);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(renamed);
+
+        var line = Assert.Single(Compared());
+        Assert.Equal(11, Points(line)[0].Y);
+        Assert.Same(_logger.LegendItems.Single(item => item.DeviceSerialNo == "S1").ActualSeries, line.Under);
+    }
+
     /// <summary>A digital channel shares the lane of its channel, so there are no more lanes than channels.</summary>
     [Fact]
     public async Task A_digital_channel_is_drawn_in_its_own_lane()
@@ -407,6 +451,16 @@ public sealed class CompareSessionsTests : IDisposable
         context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
         {
             LoggingSessionID = session, DeviceSerialNo = board, DeviceName = "Nq1", Channels = SessionDeviceMetadata.SerializeChannels([.. channels]),
+        });
+        context.SaveChanges();
+    }
+
+    private void Label(int session, string board, string label)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+        {
+            LoggingSessionID = session, DeviceSerialNo = board, DeviceName = "Nq1", DeviceLabel = label,
         });
         context.SaveChanges();
     }
