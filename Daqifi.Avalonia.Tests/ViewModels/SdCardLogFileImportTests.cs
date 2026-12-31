@@ -189,7 +189,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         var import = _shell.LoggedData.ImportLogFileAsync(Path.Combine(_directory, "log.bin"));
         await Eventually.True(() => _shell.LoggedData.LoggedDataBusyPercent == 45);
 
-        Assert.Equal($"Importing log.bin...\n45 %, {2000:N0} samples", _shell.LoggedData.LoggedDataBusyReason);
+        Assert.Equal($"Importing log.bin...\n45%, {2000:N0} samples", _shell.LoggedData.LoggedDataBusyReason);
         Assert.False(_shell.LoggedData.IsLoggedDataBusyBarMoving);
 
         finish.SetException(new InvalidOperationException("the end of the test"));
