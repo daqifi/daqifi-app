@@ -608,6 +608,10 @@
                                   ItemsPanel="{StaticResource TileWrap}"
                                   Margin="0,0,0,32"/>
 
+                    <!-- ANALOG OUT, only for a board that has analog outputs -->
+                    <views:AnalogOutputsView MaxWidth="560" HorizontalAlignment="Left" Margin="0,0,0,32"
+                                             IsVisible="{Binding AnalogOutputs.Count, Converter={StaticResource IntToVisibility}}"/>
+
                 </StackPanel>
             </ScrollViewer>
 

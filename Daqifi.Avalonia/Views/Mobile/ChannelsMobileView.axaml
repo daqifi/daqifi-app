@@ -402,6 +402,9 @@
             </ItemsControl>
           </StackPanel>
 
+          <!-- ANALOG OUT  (only for a board that has analog outputs) -->
+          <views:AnalogOutputsView IsVisible="{Binding AnalogOutputs.Count, Converter={StaticResource IntToVisibility}}" />
+
           <!-- Status bar (desktop: bottom status Border) -->
           <Border Background="{DynamicResource SurfaceRaised}"
                   BorderBrush="{DynamicResource BorderDim}"
