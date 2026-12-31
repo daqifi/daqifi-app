@@ -186,7 +186,7 @@ public class LoggingSessionListViewModel
             return;
         }
 
-        _host.SelectedLoggingSession = session;
+        // Not selected (#1738): the list would highlight this row, while the plot shows another recording.
         await _host.ShowExportDialogForSessionAsync(session.ID);
     }
 
@@ -248,8 +248,7 @@ public class LoggingSessionListViewModel
                 return;
             }
 
-            _host.SelectedLoggingSession = session;
-
+            // Not selected, as for the export (#1738).
             var confirmed = await _host.ShowConfirmAsync(
                 "Delete Confirmation",
                 $"Are you sure you want to delete {session.Name}?",
@@ -316,8 +315,7 @@ public class LoggingSessionListViewModel
 
                     // The deleted session leaves the screen too, not only the list (#998). If the
                     // plot shows it, the plot, its header and its statistics go back to the empty
-                    // state. The drawer shows the selected session, which is this one (set above),
-                    // so it closes.
+                    // state. The drawer closes, because it can show this one.
                     if (_host.DisplayedSession?.ID == session.ID)
                     {
                         _host.ClearPlot();
@@ -339,8 +337,7 @@ public class LoggingSessionListViewModel
         {
             _appLogger.Error(ex, "Error initiating logging session deletion");
 
-            // Anything that throws before the delete — the confirmation dialog itself, the host's
-            // selection write — looks identical to the user: a destructive action confirmed and a
+            // Anything that throws before the delete — the confirmation dialog itself — looks identical to the user: a destructive action confirmed and a
             // row still on screen. The one case this must NOT claim is a delete that DID go through
             // and then threw while updating the list, where the data really is gone and "could not
             // be deleted" would be the opposite lie.
