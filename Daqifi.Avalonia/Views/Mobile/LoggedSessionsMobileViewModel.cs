@@ -982,7 +982,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
         var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        return Path.Combine(directory, ExportFileNamer.SafeName(session.Name, session.ID) + "." + extension);
+        return Path.Combine(directory, ExportFileNamer.SafeName(session.Name, session.ID, extension) + "." + extension);
     }
 
     internal const string WorkbookMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";

@@ -52,7 +52,7 @@ public partial class ExportDialogViewModel
     [NotifyPropertyChangedFor(nameof(PageNameWarning))]
     private bool _pageIncludesBoard;
 
-    /// <summary>True for the export of one session. Export All writes CSV files only.</summary>
+    /// <summary>True for the export of one session. Export All writes a workbook or a CSV file for each session.</summary>
     public bool CanExportAsPage => !_writesIntoFolder;
 
     /// <summary>What the file always has, one fact on a line.</summary>
@@ -120,6 +120,9 @@ public partial class ExportDialogViewModel
     /// </summary>
     private void MovePathToFileType()
     {
+        // The box has the folder, and a folder can have a name that ends in ".csv".
+        if (_writesIntoFolder) { return; }
+
         var path = ExportFilePath;
         var extension = ExportAsPage ? ExportFileNamer.PageExtension
             : ExportAsWorkbook ? ExportFileNamer.WorkbookExtension

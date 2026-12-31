@@ -25,7 +25,7 @@ public partial class ExportDialogViewModel
     /// <summary>Opens a file with the program of its type, and says whether it did. Settable for the tests.</summary>
     public Func<string, Task<bool>> OpenFile { get; init; } = ExternalLaunch.OpenFileAsync;
 
-    /// <summary>True to export one Excel workbook.</summary>
+    /// <summary>True to export an Excel workbook, one for each session.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ExportAsCsv))]
     [NotifyPropertyChangedFor(nameof(CanOpenWorkbook))]
@@ -38,7 +38,7 @@ public partial class ExportDialogViewModel
     public bool OpenWhenDone { get; private set; }
 
     /// <summary>True when the result page offers to open the workbook.</summary>
-    public bool CanOpenWorkbook => ExportAsWorkbook && ExportSucceeded;
+    public bool CanOpenWorkbook => ExportAsWorkbook && ExportSucceeded && !_writesIntoFolder;
 
     /// <summary>The workbook with all samples that was opened, so that a second click can open it again. Else null.</summary>
     internal string? OpenedWorkbook { get; private set; }
@@ -64,9 +64,17 @@ public partial class ExportDialogViewModel
     partial void OnExportSucceededChanged(bool value) => OnPropertyChanged(nameof(CanOpenWorkbook));
 
     /// <returns>Whether the workbook was written: false when the session has no samples.</returns>
-    private Task<bool> ExportWorkbookAsync(LoggingSession session, string filepath, IProgress<int> progress, CancellationToken cancellationToken) =>
+    private Task<bool> ExportWorkbookAsync(LoggingSession session, string filepath, IProgress<int> progress,
+        CancellationToken cancellationToken, int sessionIndex, int totalSessions) =>
         new WorkbookExporter(_loggingContext) { LocalZone = LocalZone, MaxCells = MaxWorkbookCells }.ExportAsync(
-            session, filepath, ExportAverageSelected ? AverageWindow : null, ReplaceConfirmed(filepath), progress, cancellationToken);
+            session, filepath, ExportAverageSelected ? AverageWindow : null, ReplaceConfirmed(filepath),
+            new PartOfAll(progress, sessionIndex, totalSessions), cancellationToken);
+
+    /// <summary>The percentage of one session as the percentage of all of them, as the CSV export reports it.</summary>
+    private sealed class PartOfAll(IProgress<int> all, int index, int count) : IProgress<int>
+    {
+        public void Report(int value) => all.Report((int)((index * 100L + value) / count));
+    }
 
     /// <summary>Opens the workbook that was exported, or says that nothing on this computer did.</summary>
     [RelayCommand]
@@ -83,9 +91,15 @@ public partial class ExportDialogViewModel
     }
 
     /// <summary>What the user is told when the length of the recording is why there is no workbook, else null.</summary>
-    private string? DescribeWorkbookFailure(Exception ex)
+    private string? DescribeWorkbookFailure(Exception ex, string filepath)
     {
         if (ex is not WorkbookTooLongException tooLong) { return null; }
+
+        if (_writesIntoFolder)
+        {
+            // An average here would be for every session, also for those that fit.
+            return $"'{Path.GetFileName(filepath)}' was not written, because its recording is too long for a spreadsheet with all samples. Export it by itself with an average, or as a CSV file.";
+        }
 
         _workbookAverage = tooLong.AverageWindow;
         return $"This recording is too long for a spreadsheet with all samples. No file was written. Press Try again to export the average of every {tooLong.AverageWindow.ToString(CultureInfo.CurrentCulture)} samples, or choose a CSV file.";

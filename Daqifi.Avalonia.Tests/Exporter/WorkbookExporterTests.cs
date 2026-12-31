@@ -222,6 +222,36 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.Null(dialog.OpenedWorkbook);
     }
 
+    /// <summary>
+    /// Export All: a workbook for each session, with no name used twice and none too long for a file system. One
+    /// recording that is too long does not stop the others.
+    /// </summary>
+    [Fact]
+    public async Task Export_all_writes_a_workbook_for_each_session()
+    {
+        var longName = new string('n', 300);
+        LoggingSession[] sessions = [Seed("Pump", times: 5), Seed("Pump", times: 6), Seed("Long", times: 100), Seed(longName, times: 7)];
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "all.csv")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "Pump.xlsx"), "keep me");
+        var dialog = new ExportDialogViewModel(_contexts, sessions) { MaxWorkbookCells = 200, ExportFilePath = folder };
+        Assert.True(dialog.ExportAsCsv);
+
+        dialog.ExportAsWorkbook = true;
+        Assert.Equal(folder, dialog.ExportFilePath);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        var names = Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["Pump (2).xlsx", "Pump (3).xlsx", "Pump.xlsx", new string('n', 250) + ".xlsx"], names);
+        Assert.Equal("keep me", await File.ReadAllTextAsync(Path.Combine(folder, "Pump.xlsx")));
+        Assert.Equal(1 + 6, Read(Path.Combine(folder, "Pump (3).xlsx"))["Data"].Count);
+        Assert.False(dialog.ExportSucceeded);
+        Assert.StartsWith("Exported 3 of 4 sessions. 'Long.xlsx' was not written", dialog.ExportResultMessage);
+
+        // Try again does not put the average that Long needs on all of them.
+        dialog.RetryExportCommand.Execute(null);
+        Assert.False(dialog.ExportAverageSelected);
+    }
+
     [Fact]
     public void The_file_type_moves_the_path_through_all_three_types()
     {

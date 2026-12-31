@@ -456,7 +456,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// its file into place with overwrite, so without this check an earlier export typed back into
     /// the box, or a file that appeared at the suggested name after the dialog opened, was replaced
     /// without a word (review of PR #722). An Export All into a folder needs no check: every file it
-    /// writes gets a name that is free in the folder (<see cref="ExportFileNamer.NextCsvPath"/>).
+    /// writes gets a name that is free in the folder (<see cref="ExportFileNamer.NextPath"/>).
     /// </summary>
     private bool IsUnconfirmedReplace(string filepath) =>
         !_writesIntoFolder && Path.Exists(filepath) && !ReplaceConfirmed(filepath);
@@ -679,7 +679,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         var wroteFile = ExportAsPage
                             ? await ExportPageAsync(session, filepath, progress, cancellationToken)
                             : ExportAsWorkbook
-                            ? await ExportWorkbookAsync(session, filepath, progress, cancellationToken)
+                            ? await ExportWorkbookAsync(session, filepath, progress, cancellationToken, i, live.Count)
                             : ExportAllSelected
                             ? ExportAllSamples(session, filepath, progress, cancellationToken, i, live.Count)
                             : ExportAverageSelected
@@ -699,7 +699,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                         // A file that appeared at the destination after the checks above, which the
                         // final move refused to replace. Said plainly, and not an error to report.
                         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-                        var pageMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex);
+                        var pageMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath);
                         failures.Add(new ExportFailure(filepath, ex, appeared ? AlreadyExistsMessage(filepath) : pageMessage));
                         if (pageMessage != null)
                         {
@@ -1013,7 +1013,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             string filepath;
             if (_writesIntoFolder)
             {
-                filepath = namer.NextCsvPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId);
+                filepath = namer.NextPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId,
+                    ExportAsWorkbook ? ExportFileNamer.WorkbookExtension : ExportFileNamer.CsvExtension);
             }
             else
             {
