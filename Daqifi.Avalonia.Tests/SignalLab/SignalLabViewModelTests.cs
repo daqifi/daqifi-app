@@ -590,7 +590,12 @@ public sealed class SignalLabViewModelTests : IDisposable
 
         Assert.Same(signal, _lab.SelectedSignal);
         Assert.Equal((Brushes.Lime, "Heart"), (signal.Color, signal.Name));
-        Assert.Equal(["Color", "Name", "alarm Name", "alarm Title", "alarm ToolTipText", "alarm RowName"], told);
+        Assert.Equal(["Color", "Name"], told.Where(name => !name!.StartsWith("alarm")));
+        Assert.Superset(new HashSet<string?> { "alarm Name", "alarm Title", "alarm ToolTipText", "alarm RowName" }, told.ToHashSet());
+
+        // The channel goes off. The alarm waits for it with the name that the user knows.
+        _lab.SetChannels(_channels[1..]);
+        Assert.Equal((true, "Heart"), (alarm.IsWaiting, alarm.Name));
     }
 
     /// <summary>A mean of volts and scaled values is no value of the signal, and the picture of the one must not get the unit of the other.</summary>

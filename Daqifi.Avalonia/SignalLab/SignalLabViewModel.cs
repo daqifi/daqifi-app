@@ -340,10 +340,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <summary>The names and the colours of the channels, as the user changed them.</summary>
     private void TakeLooks()
     {
-        foreach (var signal in Signals)
-        {
-            if (signal.TakeLookChange()) { Alarms.TellName(signal); }
-        }
+        if (Signals.Count(signal => signal.TakeLookChange()) > 0) { Alarms.TakeNames(); }
     }
 
     /// <summary>The stream stopped.</summary>

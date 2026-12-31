@@ -94,10 +94,14 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
-    /// <summary>The user gave the channel another name.</summary>
-    internal void TellName()
+    /// <summary>Keeps the name that the channel has now, for the time when the channel is off.</summary>
+    /// <returns>True when it is another name.</returns>
+    internal bool TakeName()
     {
-        foreach (var text in (string[])[nameof(Name), nameof(Title), nameof(ToolTipText), nameof(RowName)]) { OnPropertyChanged(text); }
+        if (Signal is not { } signal || signal.Name == Definition.Name) { return false; }
+        Definition = Definition with { Name = signal.Name };
+        OnPropertyChanged(nameof(Name));
+        return true;
     }
 
     internal AlarmTask? Task { get; set; }
@@ -246,6 +250,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         {
             var signal = Signals.FirstOrDefault(s => s.Identity == alarm.Definition.Signal);
             if (alarm.Signal != signal) { alarm.Signal = signal; }
+            alarm.TakeName();
             if (signal is null || !alarm.IsOn) { Stop(alarm); }
             else if (alarm.Task is null || alarm.TaskKey != signal.Key) { Start(alarm, signal.Key); }
         }
@@ -285,10 +290,10 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
     }
 
-    /// <summary>The user gave the channel of <paramref name="signal"/> another name.</summary>
-    internal void TellName(LabSignal signal)
+    /// <summary>The user gave a channel another name.</summary>
+    internal void TakeNames()
     {
-        foreach (var alarm in Alarms.Where(a => a.Signal == signal)) { alarm.TellName(); }
+        if (Alarms.Count(a => a.TakeName()) > 0) { Changed?.Invoke(); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
