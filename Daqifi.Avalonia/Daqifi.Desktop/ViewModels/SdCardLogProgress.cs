@@ -119,7 +119,7 @@ internal sealed class SdCardLogProgress : IProgress<ImportProgress>, IDisposable
         var log = _place is null ? _logName : $"{_place}: {_logName}";
         if (latest.BytesDownloaded is not { } bytes)
         {
-            var part = latest.PercentRead is { } percent ? $"{percent} %, " : "";
+            var part = latest.PercentRead is { } percent ? $"{percent}%, " : "";
             return ($"{_verb} {log}...\n{(latest.IsSecondPass ? "Digital inputs: " : "")}{part}{latest.SamplesProcessed:N0} samples",
                 latest.PercentRead);
         }

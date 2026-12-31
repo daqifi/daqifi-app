@@ -59,11 +59,11 @@ public sealed class SdCardLogProgressTests : IDisposable
         var progress = Start(Size, "Importing");
 
         progress.Report(new ImportProgress(45_360, null) { PercentRead = 12 });
-        Assert.Equal(($"Importing {Log}...\n12 %, {45_360:N0} samples", 12), Tick());
+        Assert.Equal(($"Importing {Log}...\n12%, {45_360:N0} samples", 12), Tick());
 
         // The second pass reads the log again, so its percentage starts again too.
         progress.Report(new ImportProgress(90_000, null) { PercentRead = 3, IsSecondPass = true });
-        Assert.Equal(($"Importing {Log}...\nDigital inputs: 3 %, {90_000:N0} samples", 3), Tick());
+        Assert.Equal(($"Importing {Log}...\nDigital inputs: 3%, {90_000:N0} samples", 3), Tick());
     }
 
     /// <summary>Unknown, and a log that the list shows as empty: no part of it can be shown.</summary>

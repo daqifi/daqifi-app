@@ -1648,6 +1648,7 @@
                 <!-- An import of a day of samples takes minutes. -->
                 <Button Theme="{StaticResource PillButton}"
                         AutomationProperties.AutomationId="CancelImportButton"
+                        Background="{DynamicResource Surface}"
                         Content="CANCEL"
                         IsCancel="True"
                         Command="{Binding LoggedData.CancelImportCommand}"
