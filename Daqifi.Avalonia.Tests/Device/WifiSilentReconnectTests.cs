@@ -433,7 +433,7 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
 
             Assert.Equal(isHigh, Pin(device, 3).IsDigitalOn);
             Assert.False(Pin(device, 4).IsDigitalOn);
-            Assert.Single(transport.Commands, question);
+            Assert.Equal(2, transport.Commands.Count(c => c == question));
             Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
         }
         finally
@@ -484,6 +484,40 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
             Assert.True(Pin(device, 5).IsLevelLow);
             Assert.Equal("HIGH", tile.Value);
             Assert.True(tile.ShowDriveToggle);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// Over WiFi the late answer to another question can come first, and each answer is then one question behind. A "0"
+    /// would show LOW for an output that is HIGH. Input 1 changes all the time, and that is no doubt about output 3.
+    /// </summary>
+    [Theory]
+    [InlineData("0|8|10", true)]
+    [InlineData("nonsense|8|10", true)]
+    [InlineData("8|0|2", false)]
+    [InlineData("0|8|0|8", null)]
+    public void A_late_answer_to_another_question_is_not_the_level(string answers, bool? isHigh)
+    {
+        var left = new Queue<string>(answers.Split('|'));
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == "DIO:PORt:STATe?" ? System.Text.Encoding.ASCII.GetBytes(left.Dequeue() + "\r\n") : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+
+            Assert.Equal(isHigh is null, Pin(device, 3).IsLevelUnknown);
+            Assert.Equal(isHigh is true, Pin(device, 3).IsLevelHigh);
+            Assert.Equal(isHigh is false, Pin(device, 3).IsLevelLow);
+            Assert.Empty(left);
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
         }
         finally
         {
