@@ -820,6 +820,27 @@ internal static partial class HeadlessBench
         Pump();
     }
 
+    /// <summary>In the window of the first start the list of peaks has too little room. It printed over THD and SNR.</summary>
+    private static void CheckPeaksInFirstWindow(Window main, int id)
+    {
+        var (width, height) = (main.Width, main.Height);
+        (main.Width, main.Height) = (1120, 720);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var shot = Capture(main, $"lab-12-recorded-first-window-{id}");
+        var purity = new[] { "SpectrumThd", "SpectrumSnr" }.Select(name => ShownAt(main.GetVisualDescendants().OfType<TextBlock>()
+            .First(t => t.IsEffectivelyVisible && AutomationProperties.GetAutomationId(t) == name))).ToList();
+        var peaks = main.GetVisualDescendants().OfType<ItemsControl>()
+            .First(list => list.IsEffectivelyVisible && AutomationProperties.GetName(list) == "Largest peaks")
+            .GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(ShownAt).ToList();
+        var bottom = peaks.Max(p => p.Bottom);
+        Step(1, "LAB-LOOK", $"recorded-first-window-{id}", purity.All(p => p.Height > 0 && p.Top >= bottom),
+            $"{peaks.Count} texts of peaks end at {bottom:F0}; THD is at {purity[0].Top:F0}, SNR at {purity[1].Top:F0}", shot, 0);
+        (main.Width, main.Height) = (width, height);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        static Rect ShownAt(Visual visual) => visual.GetTransformedBounds() is { } at ? at.Bounds.TransformToAABB(at.Transform).Intersect(at.Clip) : default;
+    }
+
     /// <summary>The spectrum and the histogram of a recording: of what is between the cursors, then of all of it.</summary>
     private static void CheckRecordedLab(Window main, DaqifiViewModel shell, int id)
     {
@@ -841,6 +862,7 @@ internal static partial class HeadlessBench
         var peak = lab.Spectrum.Peaks.FirstOrDefault()?.Frequency ?? "";
         Step(1, "LAB-LOOK", $"recorded-spectrum-{id}", isDone && whole.Range.StartsWith(expected.ToString("N0"), StringComparison.Ordinal) && peak.StartsWith("29.5", StringComparison.Ordinal),
             $"between the cursors {between.Range} in {between.ElapsedMilliseconds} ms; all {whole.Range} in {whole.ElapsedMilliseconds} ms; the largest peak is at {peak}", shot, 0);
+        CheckPeaksInFirstWindow(main, id);
         clock.Restart();
         Press(main, "RecordedLabPanelOverTime");
         isDone = PumpUntil(() => lab.Spectrum.OverTime is not null && !lab.IsBusy, TimeSpan.FromSeconds(30));
