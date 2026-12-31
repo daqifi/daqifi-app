@@ -1228,7 +1228,7 @@
 					<!-- The demo button is on the line of the label, and its margin takes its extra height back, so
 					     that the first-use steps keep their room. The margin of the line keeps it clear of the address box. -->
 					<Grid ColumnDefinitions="*,Auto" ColumnSpacing="12" Margin="0,0,0,6">
-						<TextBlock Text="Or connect by IP and port:" TextWrapping="Wrap" VerticalAlignment="Center"
+						<TextBlock Text="Or connect by IP:" VerticalAlignment="Center"
 						           FontSize="{DynamicResource FontSizeSmall}"
 						           Foreground="{DynamicResource TextTertiary}" />
 						<Button x:Name="TryDemoButton" Grid.Column="1" Content="Try the demo"
