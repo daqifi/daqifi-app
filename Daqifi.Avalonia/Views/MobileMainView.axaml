@@ -375,7 +375,8 @@
             </StackPanel>
             <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
-                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings" />
+                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings"
+                    views:CoverGrid.TakesFocus="True" />
           </Grid>
 
           <ScrollViewer x:Name="SettingsScroller" Grid.Row="1" Padding="24,0">
@@ -479,7 +480,7 @@
         <Border Grid.Row="0" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1"
                 Padding="8,8,16,8">
           <StackPanel Orientation="Horizontal" Spacing="4">
-            <Button Classes="topCommand" Click="OnCloseLicenses" AutomationProperties.Name="Back to Settings">
+            <Button Classes="topCommand" Click="OnCloseLicenses" AutomationProperties.Name="Back to Settings" views:CoverGrid.TakesFocus="True">
               <i:Icon Value="mdi-arrow-left" FontSize="20" />
             </Button>
             <TextBlock Text="Open-source licenses" VerticalAlignment="Center"
@@ -534,7 +535,8 @@
             </StackPanel>
             <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
-                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseNotifications" />
+                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseNotifications"
+                    views:CoverGrid.TakesFocus="True" />
           </Grid>
 
           <Rectangle Grid.Row="1" Height="1" Fill="{DynamicResource BorderDim}" Margin="0,18,0,0" />

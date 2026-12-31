@@ -398,19 +398,8 @@
         </Border.Styles>
         <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
              higher than the pane. -->
-        <DockPanel>
-          <StackPanel x:Name="DeleteQuestionButtons" DockPanel.Dock="Bottom" Orientation="Horizontal"
-                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
-            <Button Content="Cancel" Theme="{StaticResource PillButton}"
-                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
-                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
-                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
-            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
-                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Theme="{StaticResource DangerPillButton}"
-                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
-          </StackPanel>
+        <Grid RowDefinitions="*,Auto">
+          <!-- Before the buttons: a screen reader reads in this order. -->
           <ScrollViewer x:Name="DeleteQuestionScroll">
             <!-- The margin on the right is for the scroll bar, which draws over the text. -->
             <StackPanel Margin="0,0,8,0">
@@ -423,7 +412,19 @@
                          FontSize="{DynamicResource FontSizeBody}" />
             </StackPanel>
           </ScrollViewer>
-        </DockPanel>
+          <StackPanel x:Name="DeleteQuestionButtons" Grid.Row="1" Orientation="Horizontal"
+                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+            <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
+                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
+                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
+            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
+                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                    Theme="{StaticResource DangerPillButton}"
+                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
+          </StackPanel>
+        </Grid>
       </Border>
       <!-- In place of the card when its text has no room, as in the smallest pop-up window of Android
            (220x220, where this pane is 43 px high). See ShowQuestionOnlyIfReadable. A tap goes to
