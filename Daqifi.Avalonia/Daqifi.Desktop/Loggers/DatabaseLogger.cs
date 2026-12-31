@@ -330,7 +330,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 : VisibleRangeStats.Empty;
         }
 
-        RefreshChanges(xMin, xMax);
+        Comparison.RefreshChanges(xMin, xMax);
         ShowInLab();
     }
 
@@ -419,6 +419,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
         // The session read/delete path (EF/ADO queries, channel discovery, sampled loads, the
         // transactional delete) lives in SessionDataRepository, built with the same context factory.
+        Comparison = new RecordingComparison(this);
         _sessionDataRepository = new SessionDataRepository(_loggingContext, _appLogger);
 
         // The sample write path (buffer + background consumer thread + SQLite insert) lives in
@@ -476,7 +477,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             Cursors.IsOn = false;
             _labSession = null;
             Lab.SetRecording(null, []);
-            StopComparing();
+            Comparison.StopComparing();
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
@@ -987,9 +988,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         // The read of every sample holds the database open for some seconds, and the caller replaces it.
         _envelopeCts?.Cancel();
-        _compareCts?.Cancel();
-        _comparedDetailCts?.Cancel();
-        Task.WaitAll([_envelopeRead, _compareRead], TimeSpan.FromSeconds(5));
+        Comparison.CancelReads();
+        Task.WaitAll([_envelopeRead, Comparison.Reads], TimeSpan.FromSeconds(5));
         _sampleWriter.SuspendConsumer();
     }
 
@@ -1092,8 +1092,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // The points in memory draw at once, so a drag stays at 60 fps. A read of the database only
         // starts on settle (mouse up, zoom buttons), when highFidelity=true.
         UpdateSeriesFromMemory(visibleMin, visibleMax);
-        PlaceComparedLines(visibleMin, visibleMax);
-        if (highFidelity) { ReadComparedDetail(visibleMin, visibleMax); }
+        Comparison.PlaceLines(visibleMin, visibleMax);
+        if (highFidelity) { Comparison.ReadDetail(visibleMin, visibleMax); }
         _plottedMeans = _sessionMeans;
         if (!highFidelity || _sessionPointsComplete) { return; }
 
@@ -1470,8 +1470,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _fetchCts?.Cancel();
         _fetchCts?.Dispose();
         _envelopeCts?.Cancel();
-        _compareCts?.Cancel();
-        _comparedDetailCts?.Cancel();
+        Comparison.CancelReads();
 
         var timeAxis = PlotModel.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
         if (timeAxis != null)

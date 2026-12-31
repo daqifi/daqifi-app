@@ -540,7 +540,7 @@ jobs:
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
           required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
-          required["compare-sessions"] = [("COMPARE", check) for check in ("offered", "shown", "wheel", "shift", "line-up", "narrow", "ended")]
+          required["compare-sessions"] = [("COMPARE", check) for check in ("offered", "shown", "wheel", "shift", "line-up", "narrow", "ended", "phone-pick", "phone-shown", "phone-line-up", "phone-landscape", "phone-ended")]
           required["demo-board"] = [("DEMO", check) for check in (
               "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]

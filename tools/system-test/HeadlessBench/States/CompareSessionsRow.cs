@@ -1,9 +1,11 @@
-using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Controls;
 using Avalonia.VisualTree;
+using Avalonia;
+using Daqifi.Avalonia.Services;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Channel;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
@@ -63,7 +65,7 @@ internal static partial class HeadlessBench
         var shown = PumpUntil(() => item.Change is not null, TimeSpan.FromSeconds(10));
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shown", shown && shell.DbLogger.PlotModel.Series.Count == 6,
-            $"{shell.DbLogger.ComparedSession?.Name} is under {after.Name}; AI0 changed: mean {item.Change?.MeanText}", Capture(main, "compare-1-shown"));
+            $"{shell.DbLogger.Comparison.ComparedSession?.Name} is under {after.Name}; AI0 changed: mean {item.Change?.MeanText}", Capture(main, "compare-1-shown"));
 
         // One notch of the wheel stops between the two rows of a channel.
         var rows = main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "StatsScroll");
@@ -81,12 +83,12 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
 
-        shell.DbLogger.ComparisonShiftText = "0";
+        shell.DbLogger.Comparison.ComparisonShiftText = "0";
         Click(main, (Button)ByAutomationId(main, "LineUpButton")!);
-        var linedUp = PumpUntil(() => !shell.DbLogger.IsReadingComparison && shell.DbLogger.ComparisonShiftText != "0", TimeSpan.FromSeconds(10));
+        var linedUp = PumpUntil(() => !shell.DbLogger.Comparison.IsReadingComparison && shell.DbLogger.Comparison.ComparisonShiftText != "0", TimeSpan.FromSeconds(10));
         PumpFor(TimeSpan.FromMilliseconds(500));
-        Step(1, "COMPARE", "line-up", linedUp && double.Parse(shell.DbLogger.ComparisonShiftText) is > 0.39 and < 0.41,
-            $"it finds a shift of {shell.DbLogger.ComparisonShiftText} s", Capture(main, "compare-2b-line-up"));
+        Step(1, "COMPARE", "line-up", linedUp && double.Parse(shell.DbLogger.Comparison.ComparisonShiftText) is > 0.39 and < 0.41,
+            $"it finds a shift of {shell.DbLogger.Comparison.ComparisonShiftText} s", Capture(main, "compare-2b-line-up"));
 
         // The smallest window keeps the close button in reach.
         (main.Width, main.Height) = (720, 480);
@@ -99,8 +101,76 @@ internal static partial class HeadlessBench
 
         Click(main, (Button)ByAutomationId(main, "StopComparingButton")!);
         PumpFor(TimeSpan.FromMilliseconds(500));
-        Step(1, "COMPARE", "ended", shell.DbLogger.PlotModel.Series.Count == 3 && !shell.DbLogger.IsComparing && item.Change is null,
+        Step(1, "COMPARE", "ended", shell.DbLogger.PlotModel.Series.Count == 3 && !shell.DbLogger.Comparison.IsComparing && item.Change is null,
             "the close button takes it away", Capture(main, "compare-4-ended"));
+        CompareOnPhone(after, before);
+    }
+
+    /// <summary>The same in the session viewer of the phone, by touch.</summary>
+    private static void CompareOnPhone(LoggingSession after, LoggingSession before)
+    {
+        var viewer = new LoggedSessionsMobileViewModel();
+        var host = new Window { Width = 384, Height = 700, Content = new LoggedSessionsMobileView { DataContext = viewer } };
+        host.Show();
+        PumpUntil(() => viewer.Sessions.Count == 2, TimeSpan.FromSeconds(10));
+        var opening = viewer.ViewSessionCommand.ExecuteAsync(after);
+        PumpUntil(() => opening.IsCompleted, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Tap("ViewerCompareButton");
+        var choices = host.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.IsEffectivelyVisible && ReferenceEquals(b.Command, viewer.CompareWithCommand)).ToList();
+        Step(1, "COMPARE", "phone-pick", choices.Count == 1 && ((LoggingSession)choices[0].CommandParameter!).ID == before.ID,
+            $"it offers {choices.Count} session", Capture(host, "compare-5-phone-pick"));
+        if (choices.Count == 0) { host.Close(); return; }
+
+        TapOn(choices[0]);
+        var item = viewer.ViewerChannels.First(i => i.ChannelName == "AI0");
+        var shown = PumpUntil(() => item.Change is not null, TimeSpan.FromSeconds(10));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "phone-shown", shown && viewer.SessionPlotModel!.Series.Count == 6 && !viewer.IsPickingComparison,
+            $"AI0 changed: mean {item.Change?.MeanText}", Capture(host, "compare-6-phone-shown"));
+
+        Tap("ViewerLineUpButton");
+        var linedUp = PumpUntil(() => !viewer.Comparison.IsReadingComparison && viewer.Comparison.ComparisonShiftText != "0", TimeSpan.FromSeconds(10));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "phone-line-up", linedUp && double.Parse(viewer.Comparison.ComparisonShiftText) is > 0.39 and < 0.41,
+            $"it finds a shift of {viewer.Comparison.ComparisonShiftText} s; AI0 changed: mean {item.Change?.MeanText}", Capture(host, "compare-7-phone-line-up"));
+
+        // A small phone, a phone on its side, and that with the keyboard open for the shift.
+        var problems = new List<string>();
+        foreach (var (width, height, hasKeyboard) in new[] { (320, 568, false), (731, 307, false), (384, 390, true), (731, 125, true) })
+        {
+            KeyboardState.SetIsOpen((LoggedSessionsMobileView)host.Content!, hasKeyboard);
+            (host.Width, host.Height) = (width, height);
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            foreach (var id in new[] { "ViewerShiftBox", "ViewerLineUpButton", "ViewerStopComparingButton" })
+            {
+                var control = (Control)ByAutomationId(host, id)!;
+                var place = new Rect(control.Bounds.Size).TransformToAABB(control.TransformToVisual(host)!.Value);
+                if (!control.IsEffectivelyVisible || !new Rect(host.Bounds.Size).Contains(place)) { problems.Add($"{width}x{height}: {id} is at {place}"); }
+            }
+
+            Capture(host, $"compare-8-phone-{width}x{height}{(hasKeyboard ? "-keyboard" : "")}");
+        }
+
+        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
+        KeyboardState.SetIsOpen((LoggedSessionsMobileView)host.Content!, false);
+        (host.Width, host.Height) = (384, 700);
+        PumpFor(TimeSpan.FromMilliseconds(300));
+
+        Tap("ViewerStopComparingButton");
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "COMPARE", "phone-ended", viewer.SessionPlotModel!.Series.Count == 3 && item.Change is null, "the close button takes it away", null);
+        host.Close();
+
+        void Tap(string id) => TapOn((Button)ByAutomationId(host, id)!);
+
+        void TapOn(Button button)
+        {
+            var centre = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), host)!.Value;
+            host.TouchEnd(host.TouchBegin(centre), centre);
+            PumpFor(TimeSpan.FromMilliseconds(400));
+        }
     }
 
     private static IEnumerable<Button> CompareButtons(Window main) => main.GetVisualDescendants().OfType<Button>()
