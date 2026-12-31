@@ -45,7 +45,7 @@ internal sealed class SdCardLogFileImport(
     /// </summary>
     /// <param name="selectedPath">The file.</param>
     /// <param name="ct">A cancel by the user. The import then leaves nothing.</param>
-    /// <returns>What to tell the user, or null after a cancel.</returns>
+    /// <returns>What to tell the user, or null after a cancel that left nothing.</returns>
     internal async Task<SdCardOutcome?> ImportAsync(string selectedPath, CancellationToken ct = default)
     {
         // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682). Before the
@@ -83,10 +83,10 @@ internal sealed class SdCardLogFileImport(
                 ImportedSession = result.SessionPersisted ? result.Session : null,
             };
         }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
             logger.Information("The user cancelled the import of a file.");
-            return null;
+            return SdCardImportReport.DescribeCancelledImport(Path.GetFileName(selectedPath), ex, UiThread.App, logger);
         }
         catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
         {

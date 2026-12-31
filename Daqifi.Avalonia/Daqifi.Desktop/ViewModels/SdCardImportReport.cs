@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -75,6 +77,24 @@ internal static class SdCardImportReport
         ? message
         : $"A part of this log is saved ({kept.Amount}). It is in Logged Data, marked as an incomplete import.\n\n"
           + message.Replace(SdCardFailureClassifier.SAMPLES_MAY_REMAIN, string.Empty, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What to tell the user after a cancel, or <c>null</c> when nothing of the log is left, as it should be. Puts what the
+    /// database did not remove in the list of sessions, where the user can delete it.
+    /// </summary>
+    internal static SdCardOutcome? DescribeCancelledImport(string fileName, Exception cancel, UiThread uiThread, IAppLogger logger)
+    {
+        if (KeptImport.Of(cancel) is not { } kept) { return null; }
+
+        var isListed = KeptImport.AddToList(cancel, uiThread, logger) is not null;
+        var where = !isListed
+            ? "Start the app again, and then delete it in Logged Data."
+            : "It is in Logged Data, where you can delete it.";
+        return new("Import Cancelled", $"The app could not remove the part of {fileName} that was already imported ({kept.Amount}). {where}", IsFailure: true)
+        {
+            ImportedSession = isListed ? kept.Session : null,
+        };
+    }
 
     /// <summary>Words a CSV export that did not throw (#334).</summary>
     /// <param name="fileName">The log on the card.</param>

@@ -199,11 +199,15 @@ public sealed class SdCardLogFileImportTests : IDisposable
         AssertIdle();
     }
 
-    /// <summary>A log of a day takes minutes, so Cancel ends the import. It leaves no session, and no box says that it failed.</summary>
+    /// <summary>A log of a day takes minutes, so Cancel ends the import. It leaves no session, and no box says that it failed.
+    /// When the database refuses the removal, the user must learn that a part is there, and find it in the list.</summary>
     [Theory]
-    [InlineData("log_20261222_121500.csv")]
-    [InlineData("export.csv")]
-    public async Task Cancel_StopsTheImport_AndLeavesNothing(string name)
+    [InlineData("log_20261222_121500.csv", "")]
+    [InlineData("export.csv", "")]
+    [InlineData("log_20261222_121500.csv", "DELETE")]
+    [InlineData("export.csv", "DELETE")]
+    [InlineData("log_20261222_121500.csv", "DELETE,UPDATE")]
+    public async Task Cancel_StopsTheImport_AndLeavesNothing(string name, string refused)
     {
         var path = name == "export.csv" ? Path.Combine(_directory, name) : WriteLog(name, samples: 5000);
         if (name == "export.csv")
@@ -220,6 +224,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
         {
             if (first != null) { return; }
             first = at;
+            foreach (var action in refused.Split(',', StringSplitOptions.RemoveEmptyEntries)) { Sql($"CREATE TRIGGER Refuse{action} BEFORE {action} ON Sessions BEGIN SELECT RAISE(ABORT, 'refused'); END"); }
             loggedData.CancelImportCommand.Execute(null);
             Assert.True(ct.WaitHandle.WaitOne(TimeSpan.FromSeconds(30)));
         }), connected, ct);
@@ -228,6 +233,21 @@ public sealed class SdCardLogFileImportTests : IDisposable
         await loggedData.ImportLogFileAsync(path);
 
         Assert.InRange(first!.PercentRead!.Value, 1, 100);
+        Assert.False(loggedData.CanCancelImport);
+        AssertIdle();
+        if (refused.Length > 0)
+        {
+            foreach (var action in refused.Split(',')) { Sql($"DROP TRIGGER Refuse{action}"); }
+            Assert.Equal(before + 1, loggedData.LoggingSessions.Count);
+            var (title, text) = Assert.Single(_messages.Shown);
+            Assert.Equal("Import Cancelled", title);
+            Assert.StartsWith($"The app could not remove the part of {name} that was already imported (", text, StringComparison.Ordinal);
+            Assert.EndsWith("It is in Logged Data, where you can delete it.", text, StringComparison.Ordinal);
+            await RemoveImportsAsync(Path.GetFileNameWithoutExtension(name));
+            Assert.Equal(before, loggedData.LoggingSessions.Count);
+            return;
+        }
+
         Assert.Empty(_messages.Shown);
         Assert.Equal(before, loggedData.LoggingSessions.Count);
         using (var context = Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>().CreateDbContext())
@@ -235,8 +255,11 @@ public sealed class SdCardLogFileImportTests : IDisposable
             Assert.DoesNotContain(context.Sessions.AsEnumerable(), s => s.Name.Contains(Path.GetFileNameWithoutExtension(name), StringComparison.Ordinal));
         }
 
-        Assert.False(loggedData.CanCancelImport);
-        AssertIdle();
+        static void Sql(string sql)
+        {
+            using var context = Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>().CreateDbContext();
+            context.Database.ExecuteSqlRaw(sql);
+        }
     }
 
     private sealed class Inline(Action<ImportProgress> report) : IProgress<ImportProgress>

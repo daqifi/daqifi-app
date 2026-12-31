@@ -890,7 +890,12 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             _logger.Information(
                 $"SD card import of '{logSession.FileName}' was cancelled after {writer.Written} samples; " +
                 $"removing session {session.ID}");
-            _sessions.Remove(session);
+            if (!_sessions.Remove(session) && writer.Written > 0)
+            {
+                writer.ListChannels(RateOf(logSession, rate));
+                KeepCancelled(ex, session, writer.Written, SessionNameFor(session, writer.AnalogSource), writer.RawCounts);
+            }
+
             return;
         }
 
@@ -920,6 +925,16 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         {
             KeptImport.Record(ex, session, writer.Written);
         }
+    }
+
+    /// <summary>
+    /// For a cancelled import whose rows the database did not remove: marks the session, and gives it to the caller, who tells
+    /// the user (<see cref="KeptImport"/>). Also when the mark fails, because the rows are there.
+    /// </summary>
+    private void KeepCancelled(Exception cancel, LoggingSession session, long samples, string name, bool rawCounts)
+    {
+        _sessions.Finish(session, samples, SessionStatus.ImportFailed, name, rawCounts);
+        KeptImport.Record(cancel, session, samples);
     }
 
     /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>

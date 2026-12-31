@@ -206,7 +206,11 @@ public partial class SdCardSessionImporter
             {
                 _logger.Information(
                     $"CSV import of '{fileName}' was cancelled after {written} samples; removing session {session.ID}");
-                _sessions.Remove(session);
+                if (!_sessions.Remove(session) && written > 0)
+                {
+                    StoreRates(session, fileName, clocks);
+                    KeepCancelled(ex, session, written, session.Name, RawCounts(file));
+                }
             }
             else if (written == 0)
             {
