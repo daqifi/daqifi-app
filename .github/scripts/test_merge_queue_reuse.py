@@ -64,10 +64,11 @@ def make_api(world: dict):
     return api
 
 
-def decide(world: dict, tree: str = TREE, required=None, sleeps=None):
+def decide(world: dict, tree: str = TREE, required=None, sleeps=None, may_skip=()):
     return mqr.decide(make_api(world), REPO, tree, workflow_path=WORKFLOW,
                       required=REQUIRED if required is None else required,
                       skip_job=SKIP, now=NOW, max_age=timedelta(hours=24),
+                      may_skip=frozenset(may_skip),
                       sleep=(sleeps.append if sleeps is not None else lambda s: None))
 
 
@@ -124,6 +125,16 @@ def main() -> int:
         if j["name"] == "Desktop head on macOS":
             j["conclusion"] = "skipped"
     check("a required job that was skipped", False, decide(w), "'Desktop head on macOS'")
+    check("a job that may be skipped, and was", True,
+          decide(w, may_skip=["Desktop head on macOS", "iOS head"]), "run 100")
+    check("another job may be skipped, not this one", False,
+          decide(w, may_skip=["iOS head"]), "'Desktop head on macOS'")
+
+    w = good_world()
+    for j in w["jobs"][100]:
+        if j["name"] == "iOS head":
+            j["conclusion"] = "failure"
+    check("a job that may be skipped, but failed", False, decide(w, may_skip=["iOS head"]), "'iOS head'")
 
     w = good_world(); w["jobs"][100].append({"name": "Some new job", "conclusion": "skipped"})
     check("an unlisted job that was skipped", False, decide(w), "'Some new job'")
