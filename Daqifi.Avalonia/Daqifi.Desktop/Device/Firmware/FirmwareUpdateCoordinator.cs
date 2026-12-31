@@ -105,6 +105,9 @@ public class FirmwareUpdateCoordinator
     /// <summary>The policy this instance uses. Tests take the pause out.</summary>
     internal WifiChipInfoRetryOptions ChipInfoRetry { get; init; } = WifiChipInfoRetryOptions;
 
+    /// <summary>The pause while a WiFi module restarts. Tests take it out.</summary>
+    internal TimeSpan ModuleRestartPause { get; init; } = WifiModuleVersionCheck.DefaultPause;
+
     /// <summary>
     /// Whether the device streams or logs for another program. A test whose device answers nothing
     /// replaces it, so that it does not wait for the answer.
@@ -1421,8 +1424,19 @@ public class FirmwareUpdateCoordinator
             // Keep the whole probe result, not just .ChipInfo: when nothing was read, the result
             // is the only record of WHY, and this outcome line is the only one that survives the
             // app's Information+ log floor (see DescribeUnreadableModule).
-            var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
-                ChipInfoRetry with { Progress = retryProgress }, _firmwareLogger, cancellationToken);
+            var probe = await WifiModuleVersionCheck.ReadAsync(
+                serialStreamingDevice,
+                lanChipProvider,
+                ChipInfoRetry with { Progress = retryProgress },
+                _firmwareLogger,
+                ModuleRestartPause,
+                () =>
+                {
+                    _appLogger.Information("The WiFi module is restarting; waiting for it before its version is checked.");
+                    _host.FirmwareUpdateStatusText =
+                        "The WiFi module is restarting. Waiting for it, for up to 3 minutes...";
+                },
+                cancellationToken);
             var chipInfo = probe.ChipInfo;
 
             if (chipInfo == null)

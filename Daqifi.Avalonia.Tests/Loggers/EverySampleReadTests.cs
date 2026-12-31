@@ -56,6 +56,48 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         }
     }
 
+    /// <summary>
+    /// The phone lines up with a pulse that its first picture misses. It does so only after the read of every sample,
+    /// and to the millisecond, although it draws parts of 200 ms.
+    /// </summary>
+    [Fact]
+    public async Task The_phone_lines_up_only_after_the_read_of_every_sample()
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "test.db");
+            File.Copy(session.Database, path);
+            Insert(path, 2, 1000, Enumerable.Range(0, 5000).Select(i => (Analog, Start + i * 10_000L, i == 3000 ? 6.0 : 1.01 + i % 9 * 0.01)));
+            var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
+            var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
+            typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
+            var opened = Stored(path);
+            var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
+            foreach (var channel in built.channels) { viewer.ViewerChannels.Add(channel); }
+            viewer.SessionPlotModel = built.model;
+            typeof(LoggedSessionsMobileViewModel).GetField("_viewerOrigin", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, built.firstTime);
+            viewer.OpenForComparison(opened, built.model, isExact: false);
+            viewer.IsViewerRefining = true;
+            await viewer.CompareWithCommand.ExecuteAsync(new LoggingSession(2, "Session 2").AsStored(path));
+            built.model.Axes.First(axis => axis.Key == PlotModelFactory.TIME_AXIS_KEY).Zoom(5000, 10_000);
+            ((IPlotModel)built.model).Update(true);
+            Assert.False(viewer.Comparison.LineUpCommand.CanExecute(null));
+
+            LoggedSessionsMobileViewModel.ReadEverySample(repository, opened, built.sampledFrom!.Value, built.model,
+                built.model.Series.OfType<ChannelLineSeries>().Where(line => line.Under is null), CancellationToken.None)!.Draw();
+            viewer.IsViewerRefining = false;
+
+            Assert.True(viewer.Comparison.LineUpCommand.CanExecute(null));
+            await viewer.Comparison.LineUpCommand.ExecuteAsync(null);
+            Assert.Equal(4.075, double.Parse(viewer.Comparison.ComparisonShiftText, System.Globalization.CultureInfo.CurrentCulture), 0.002);
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+    }
+
     [Fact]
     public async Task The_desktop_plot_shows_each_pulse_after_the_read_of_every_sample()
     {
@@ -64,10 +106,13 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: false);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: false);
         Assert.True(logger.IsRefiningData);
+        // Nothing lines up with a pulse that the plot does not show yet.
+        Assert.False(logger.Comparison.LineUpCommand.CanExecute(null));
 
         contexts.LetGo();
         await ReadEnds(logger);
 
+        Assert.True(logger.Comparison.LineUpCommand.CanExecute(null));
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Analog), shown: true);
         AssertPulses(LongSession.Pulses, Points(logger.PlotModel, Digital), shown: true);
         AssertPulses(LongSession.Pulses, Drawn(logger.MinimapPlotModel.Series.OfType<LineSeries>().First()), shown: true);
@@ -488,7 +533,7 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
         beforeRead?.Invoke();
         return (built.model, LoggedSessionsMobileViewModel.ReadEverySample(
-            repository, opened, built.sampledFrom!.Value, built.model, CancellationToken.None));
+            repository, opened, built.sampledFrom!.Value, built.model, built.model.Series.OfType<ChannelLineSeries>(), CancellationToken.None)?.Draw);
     }
 
     private static LoggingSession Stored(string path) => new LoggingSession(1, "Session 1").AsStored(path);

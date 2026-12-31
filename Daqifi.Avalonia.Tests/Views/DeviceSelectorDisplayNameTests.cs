@@ -225,7 +225,7 @@ public class DeviceSelectorDisplayNameTests
 
     /// <summary>The connection word a row ends with.</summary>
     private static string ConnectionText(IStreamingDevice device) =>
-        device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi";
+        device is Daqifi.Demo.DemoDevice ? "Simulated signals" : device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi";
 
     /// <summary>The one ComboBox in a view that is handed the connected-device list.</summary>
     private static XElement DeviceCombo(string view)

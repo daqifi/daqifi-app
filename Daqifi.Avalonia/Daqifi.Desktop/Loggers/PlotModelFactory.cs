@@ -148,6 +148,11 @@ public sealed class PlotModelFactory
     /// <param name="plotModel">A model from this factory, or the live plot.</param>
     public static void LayOutValueAxes(PlotModel plotModel)
     {
+        foreach (var other in plotModel.Series.OfType<ChannelLineSeries>())
+        {
+            if (other.Under is { } line) { other.IsVisible = line.IsVisible; }
+        }
+
         // Not the echo of the last sweep: it repeats a channel, and it hides later than its channel.
         var visible = plotModel.Series
             .OfType<XYAxisSeries>()
@@ -155,10 +160,10 @@ public sealed class PlotModelFactory
             .ToList();
         var digital = visible
             .OfType<ChannelLineSeries>()
-            .Where(series => series.IsDigital)
+            .Where(series => series is { IsDigital: true, Under: null })
             .OrderBy(series => series.LaneOrder)
             .ToList();
-        var analogUsed = visible.Count > digital.Count;
+        var analogUsed = visible.Any(series => series is not ChannelLineSeries { IsDigital: true });
 
         var band = DigitalLanes.Band(digital.Count, analogUsed);
 
@@ -200,6 +205,11 @@ public sealed class PlotModelFactory
                 StartPosition = band * (digital.Count - lane - 1) / digital.Count,
                 EndPosition = band * (digital.Count - lane) / digital.Count
             });
+        }
+
+        foreach (var other in plotModel.Series.OfType<ChannelLineSeries>())
+        {
+            if (other.Under is { } line) { other.YAxisKey = line.YAxisKey; }
         }
     }
 

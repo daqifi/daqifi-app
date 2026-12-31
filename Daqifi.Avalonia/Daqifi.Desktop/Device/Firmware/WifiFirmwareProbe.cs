@@ -69,6 +69,9 @@ public sealed class WifiFirmwareProbe
     /// <summary>The policy of the coordinator, so the two probes try equally hard. Tests take the pause out.</summary>
     internal WifiChipInfoRetryOptions ChipInfoRetry { get; set; } = FirmwareUpdateCoordinator.WifiChipInfoRetryOptions;
 
+    /// <summary>The pause while a WiFi module restarts. Tests take it out.</summary>
+    internal TimeSpan ModuleRestartPause { get; set; } = WifiModuleVersionCheck.DefaultPause;
+
     /// <param name="connectionManager">Where the connected devices, and the device being updated, are read.</param>
     /// <param name="notifications">The shell's notification list, which holds the WiFi module notices.</param>
     /// <param name="isDebugModeEnabled">The probe is debug-gated: it does nothing while this is false.</param>
@@ -237,9 +240,13 @@ public sealed class WifiFirmwareProbe
                 // Keep the whole probe result, not just .ChipInfo: when nothing was read, the
                 // result is the only record of WHY, and the outcome line below is the only one
                 // that survives the app's Information+ log floor (see DescribeUnreadableModule).
-                var probe = await lanChipProvider.GetWifiChipInfoWithRetryAsync(
+                var probe = await WifiModuleVersionCheck.ReadAsync(
+                    device,
+                    lanChipProvider,
                     ChipInfoRetry,
                     _firmwareLogger,
+                    ModuleRestartPause,
+                    () => _appLogger.Information($"The WiFi module of {key} is restarting; waiting for it."),
                     wifiCheckToken);
                 var chipInfo = probe.ChipInfo;
                 var needsFlash = FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(chipInfo, out var reportedVersion);

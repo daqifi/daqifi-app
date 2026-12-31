@@ -85,6 +85,7 @@ internal sealed class DiscoverySweep(
             // Held for the whole sweep: on Android this is the WifiManager MulticastLock that lets
             // the UDP and mDNS replies through the WiFi power-save filter.
             using var scope = NetworkDiscoveryScope.Enter();
+            using var network = BoardNetwork.Current?.Hold();
             try
             {
                 using var finder = new RecentWifiDeviceFinder(createFinder(), recentDevices, createMdnsFinder());

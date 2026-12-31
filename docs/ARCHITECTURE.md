@@ -96,7 +96,8 @@ All device classes use `AbstractStreamingDevice.Connect`. It makes the Core devi
   the rate, the channels (`ChannelSetMemory`, only for this run of the app) and the name, scaling and
   colour of each channel (`DaqifiSettings`).
 - **Phone:** `MobileShellViewModel` connects the device and then calls
-  `ConnectionManager.RegisterConnectedDevice`. `ConnectDefault` turns the channels on.
+  `ConnectionManager.RegisterConnectedDevice`. `ConnectDefault` turns the channels on. The shell can
+  hold several devices (`MobileShellViewModel.Boards.cs`): one is selected, and a stream runs on all.
 - **Both:** active profiles are applied after this (`ProfilesPaneViewModel.ReapplyActiveProfiles`),
   so a profile wins.
 
@@ -106,7 +107,8 @@ When a connection is lost:
   (`AbstractStreamingDevice.SilentReconnect.cs`).
 - **Other losses on the desktop:** `ConnectionManager` removes the device and the bell tells the user.
   For USB, `UsbReplugReconnector` then connects the same board again if its cable comes back.
-- **Other losses on the phone:** `MobileShellViewModel` closes the device. The user connects again.
+- **Other losses on the phone:** `MobileShellViewModel` closes the device, and a run goes on with the
+  other devices. The user connects again.
 - **The link is open but no data arrives:** `StreamStallWatch` (desktop) and `StreamSilenceWatchdog`
   (phone) decide when this is a loss.
 
@@ -242,6 +244,7 @@ missing part is there:
 | X | Start here |
 | --- | --- |
 | The live graph | `PlotLogger`, `LiveGraphPane.axaml` (desktop), `LivePlot`, `ChannelSeries` (phone) |
+| Another recording under the open one, and what changed | `ComparedRecording` (the samples and the statistics), `StatsChange`, `RecordingComparison` (both UIs; `LoggedSessionsMobileViewModel.Compare.cs` and `DatabaseLogger.Compare.cs` connect it); `RecordingAlignment` finds the shift |
 | The markers of a recording | `SessionMark.cs`, `SessionMarksViewModel`, `DatabaseLogger.Marks.cs`; live: `DaqifiViewModel.Marks.cs` |
 | When a recording starts and stops by itself | `RecordingPlan`, `DaqifiViewModel.RecordingPlan.cs`; the phone: `MobileShellViewModel` |
 | A tool of the signal lab | `LabToolViewModel` and its two subclasses, `LabTask`, `LabPlot`; design in `docs/signal-lab.md` |
@@ -257,12 +260,14 @@ missing part is there:
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
 | The sensor setup, which writes the scale expression and the unit | `SensorKind` (the formulas), `SensorSetupViewModel`, `SensorSetupView` |
 | Digital outputs and PWM | `DigitalOutputs`, `DigitalChannel` |
+| Analog outputs (Nyquist 3) | `AnalogOutputViewModel`, `AnalogOutputsView`, `AbstractStreamingDevice.SetAnalogOutput` |
 | Profiles | `ProfilesPaneViewModel`, `ProfileLibrary`, `ProfileXmlStore` |
 | The search for a board | `ConnectionDialogViewModel`, `DiscoveryScan` (desktop), `DiscoverySweep` (phone) |
 | What happens on a lost connection | `ConnectionManager`, `UsbReplugReconnector`, `StreamStallWatch` |
 | WiFi settings of the board, and whether it joined the network | `NetworkSettingsEditor`, `WifiSettingsRule`, `WifiStatusMonitor` |
 | SD card import and texts | `SdCardSessionImporter`, `SdCardLogPart`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardLogFileImport`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
+| The Excel workbook, and the button that opens a session in a spreadsheet | `WorkbookExporter` (what is in it), `WorkbookFile` (the file format), `ExportDialogViewModel.Workbook.cs`, `LoggedSessionsMobileViewModel` (phone) |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `CalibrationKeeper` (saves the calibration, restores it), `AppUpdateViewModel`, `VelopackAppUpdateService` |
 | Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |

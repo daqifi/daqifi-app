@@ -24,7 +24,7 @@ It does not repeat what is already written down:
 | **Android** | Not in the GitHub release (#341). When a stable release is published, the [App stores workflow](../.github/workflows/stores.yml) builds the bundle from the tag, signs it and sends it to production on Google Play. Google reviews it before users get it. |
 | **Microsoft Store** | The same workflow submits the x64 and ARM64 MSIs, after `downloads.daqifi.com` has them. Microsoft certifies them before the Store changes. |
 | **iOS** | Out of scope (#341). By hand, after step 1b. |
-| **WinGet** | Manifests are built and checked on every stable release, with the MSI from `downloads.daqifi.com` (4.0.2 and later), after a wait of up to 30 minutes for the host to copy it. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The workflow does **not** check that `DAQiFi.DAQiFi` is already in winget-pkgs, so the order is an operator step: leave `WINGET_TOKEN` unset until the first submission, made by hand, is merged. |
+| **WinGet** | Manifests are built and checked on every stable release, with the MSI from `downloads.daqifi.com` (4.0.2 and later), after a wait of up to 30 minutes for the host to copy it. The workflow opens the winget-pkgs pull request whenever `WINGET_TOKEN` exists; without it the job writes a notice and succeeds. The first submission, 4.0.1, made by hand, is in winget-pkgs since December 2026, so the token can be set now. 4.0.2 to 4.1.1 were not submitted. |
 | **Homebrew** | Nothing to do in this repository. [daqifi/homebrew-tap](https://github.com/daqifi/homebrew-tap) checks for a new stable release every day at 14:17 UTC. When the release has both macOS zips, it changes the cask to that version and the SHA-256 digests that GitHub records. It commits only after `brew audit --online`, an install and a Gatekeeper check pass. A prerelease does not move the cask. To move it at once, start the tap's `Bump cask` workflow by hand. |
 
 ## One-time state, and who holds it
@@ -252,8 +252,20 @@ git tag v4.1.0 && git push origin v4.1.0
 
 Tag a commit of `main`: check with `git fetch origin main && git status` that you are on it and up to
 date. The workflow refuses any other commit, because the branch of a version bump has the right
-version number but not what was merged since. For a hotfix branch, run the workflow by hand with the tag
-and `allow_off_main`.
+version number but not what was merged since. The commit does not have to be the newest one of `main`:
+when the final commit of a release is chosen, `main` can go on, if its next merge raises
+`DaqifiAppVersion`. Then name that commit: `git tag v4.2.0 88507267`.
+
+For a hotfix, make a branch such as `release/4.2` from the final commit, and merge each fix into `main` too.
+The rules of `main` don't protect that branch, so check its CI yourself. The run that the tag starts
+refuses the commit and builds nothing. Start the workflow again by hand, from the tag:
+
+```
+gh workflow run release.yml --ref v4.2.0 -f tag=v4.2.0 -f allow_off_main=true
+```
+
+Not from `main`, because its workflow file can be a newer one, and not from the hotfix branch, because the
+`release` environment gives it no signing keys.
 
 That is the whole trigger. To rebuild an existing tag — after fixing the workflow itself, not
 the app — use the workflow's `workflow_dispatch` with that tag instead; it checks out the tag,
@@ -424,9 +436,10 @@ v4.0.1 (2026-12-02) was the first stable release with the production signature, 
 `RUNBOOK-updates.md` has its update test. These points are open:
 
 - [ ] `RUNBOOK-updates.md`: the rows that no run has passed yet (#352)
-- [ ] WinGet: the first submission, made by hand, is not merged yet
+- [ ] WinGet: 4.0.1 is in winget-pkgs
       ([winget-pkgs#496171](https://github.com/microsoft/winget-pkgs/pull/496171)). Set
-      `WINGET_TOKEN` only after that (installer/winget/README.md)
+      `WINGET_TOKEN` before the next stable release, and it goes there by itself (step 5 of
+      installer/winget/README.md)
 - [ ] macOS: a downloaded zip that opens on a clean Mac with no right-click → Open, and an update
       from one tagged release to the next one (#350)
 

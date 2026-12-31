@@ -32,6 +32,13 @@ public class ChannelLineSeries : LineSeries
     /// </summary>
     public int LaneOrder { get; set; }
 
+    /// <summary>
+    /// The line of the open recording that this one, of another recording, is drawn under. It then has the lane of
+    /// that line, and shows only while that line does (<see cref="PlotModelFactory.LayOutValueAxes"/>). Null for a
+    /// line of the open recording.
+    /// </summary>
+    public LineSeries? Under { get; init; }
+
     /// <inheritdoc />
     protected override void RenderLine(IRenderContext rc, IList<ScreenPoint> pointsToRender)
     {

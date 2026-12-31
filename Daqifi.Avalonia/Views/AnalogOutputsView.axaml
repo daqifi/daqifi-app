@@ -1,0 +1,107 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:Daqifi.Desktop.ViewModels"
+             xmlns:views="using:Daqifi.Avalonia.Views"
+             x:Class="Daqifi.Avalonia.Views.AnalogOutputsView"
+             x:DataType="vm:ChannelsPaneViewModel"
+             x:CompileBindings="True">
+  <!-- The analog outputs of the connected boards (#1629). The desktop and the phone Channels pane
+       both show it below the channel tiles. -->
+  <StackPanel Spacing="8">
+    <TextBlock Text="ANALOG OUT" Classes="sectionLabel" />
+    <Rectangle Height="1" Fill="{DynamicResource BorderDim}" />
+    <ItemsControl ItemsSource="{Binding AnalogOutputs}">
+      <ItemsControl.ItemTemplate>
+        <DataTemplate x:DataType="vm:AnalogOutputViewModel">
+          <Border Background="{DynamicResource SurfaceRaised}"
+                  BorderBrush="{DynamicResource BorderDim}"
+                  BorderThickness="1"
+                  CornerRadius="8"
+                  Padding="14,10"
+                  Margin="0,0,0,8">
+            <StackPanel Spacing="4">
+              <Grid ColumnDefinitions="*,Auto,Auto">
+                <StackPanel VerticalAlignment="Center" Spacing="2" Margin="0,0,12,0">
+                  <TextBlock Text="{Binding Name}"
+                             FontSize="{DynamicResource FontSizeLabel}"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource TextPrimary}" />
+                  <views:DeviceNameText Label="{Binding DeviceParts}"
+                                        IsVisible="{Binding ShowDeviceLabel}"
+                                        TextElement.FontSize="{DynamicResource FontSizeSmall}"
+                                        TextElement.Foreground="{DynamicResource TextPrimary}" />
+                  <TextBlock Text="{Binding LastSetText}"
+                             TextWrapping="Wrap"
+                             FontSize="{DynamicResource FontSizeSmall}"
+                             Foreground="{DynamicResource TextSecondary}" />
+                </StackPanel>
+                <Border Grid.Column="1"
+                        Background="{DynamicResource Surface}"
+                        BorderBrush="{DynamicResource BorderDim}"
+                        BorderThickness="1"
+                        CornerRadius="6"
+                        Padding="10,0"
+                        VerticalAlignment="Center">
+                  <StackPanel Orientation="Horizontal">
+                    <TextBox Text="{Binding Entry}"
+                             PlaceholderText="0"
+                             AutomationProperties.Name="{Binding EntryName}"
+                             AutomationProperties.AutomationId="AnalogOutputEntry"
+                             Width="76"
+                             MaxLength="10"
+                             MinHeight="42"
+                             Background="Transparent"
+                             BorderThickness="0"
+                             Foreground="{DynamicResource TextPrimary}"
+                             FontFamily="{DynamicResource MonoFontFamily}"
+                             VerticalContentAlignment="Center"
+                             CaretBrush="{DynamicResource TextPrimary}">
+                      <TextBox.KeyBindings>
+                        <KeyBinding Gesture="Enter" Command="{Binding SetCommand}" />
+                      </TextBox.KeyBindings>
+                    </TextBox>
+                    <TextBlock Text="V"
+                               VerticalAlignment="Center"
+                               FontSize="{DynamicResource FontSizeSmall}"
+                               Foreground="{DynamicResource TextTertiary}" />
+                  </StackPanel>
+                </Border>
+                <Button Grid.Column="2"
+                        Classes="rowAction"
+                        MinHeight="44"
+                        MinWidth="56"
+                        Margin="8,0,0,0"
+                        CornerRadius="6"
+                        BorderThickness="1"
+                        BorderBrush="{DynamicResource BorderDim}"
+                        VerticalAlignment="Center"
+                        HorizontalContentAlignment="Center"
+                        VerticalContentAlignment="Center"
+                        AutomationProperties.Name="{Binding SetName}"
+                        AutomationProperties.AutomationId="AnalogOutputSet"
+                        Command="{Binding SetCommand}">
+                  <TextBlock Text="SET"
+                             FontSize="{DynamicResource FontSizeSmall}"
+                             FontWeight="SemiBold"
+                             Foreground="{DynamicResource TextPrimary}" />
+                </Button>
+              </Grid>
+              <TextBlock Text="{Binding RangeText}"
+                         HorizontalAlignment="Right"
+                         IsVisible="{Binding !HasError}"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         Foreground="{DynamicResource TextTertiary}" />
+              <TextBlock Text="{Binding Error}"
+                         AutomationProperties.LiveSetting="Polite"
+                         HorizontalAlignment="Right"
+                         IsVisible="{Binding HasError}"
+                         TextWrapping="Wrap"
+                         FontSize="{DynamicResource FontSizeSmall}"
+                         Foreground="{DynamicResource StatusRed}" />
+            </StackPanel>
+          </Border>
+        </DataTemplate>
+      </ItemsControl.ItemTemplate>
+    </ItemsControl>
+  </StackPanel>
+</UserControl>

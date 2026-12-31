@@ -244,7 +244,8 @@ flowchart LR
 
    Or add the folder to the fork by hand under `manifests/d/DAQiFi/DAQiFi/<version>/` and open
    the pull request.
-5. After it is merged, add the `WINGET_TOKEN` secret. The workflow sets
+5. After it is merged (4.0.1 is), add the `WINGET_TOKEN` secret to the repository: a classic
+   personal access token with only the `public_repo` scope. The workflow sets
    `KOMAC_FORK_OWNER: daqifi`, so Komac opens each pull request from `daqifi/winget-pkgs`.
    The token's account must be able to push to that fork, and it shows as the author of each
    pull request. Later stable releases then go out automatically (see
@@ -252,7 +253,7 @@ flowchart LR
 
 The first submission is 4.0.1: microsoft/winget-pkgs#496171 (2026-12-03), from the branch
 `DAQiFi.DAQiFi-4.0.1` of `daqifi/winget-pkgs`, with the three files of the tested 4.0.1 folder
-unchanged.
+unchanged. It is merged. On 2026-12-31, 4.0.1 was the only version in winget-pkgs.
 
 ## Which release goes first
 

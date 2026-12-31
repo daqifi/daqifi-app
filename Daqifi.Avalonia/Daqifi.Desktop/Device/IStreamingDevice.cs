@@ -280,6 +280,23 @@ public interface IStreamingDevice : IDevice
     // Downstream-only: no upstream counterpart.
     int PwmFrequencyFloorHz { get; }
 
+    /// <summary>
+    /// The analog outputs of the board, in the order of their numbers. Empty for a board that has
+    /// none, such as the Nyquist 1. They are not in <see cref="DataChannels"/>, because they give no
+    /// samples to plot or record.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    IReadOnlyList<Daqifi.Core.Channel.IAnalogOutputChannel> AnalogOutputs => [];
+
+    /// <summary>
+    /// Sets the voltage of an analog output. Returns false, and logs why, when the device is not
+    /// connected or refuses the voltage. True does not mean that the command has gone out: Core can
+    /// hold it until another operation ends, and then updates
+    /// <see cref="Daqifi.Core.Channel.IAnalogOutputChannel.OutputVoltage"/>.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool SetAnalogOutput(Daqifi.Core.Channel.IAnalogOutputChannel output, double voltage) => false;
+
     Task UpdateNetworkConfiguration();
 
     /// <summary>
