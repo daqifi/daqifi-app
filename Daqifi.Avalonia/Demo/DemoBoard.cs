@@ -13,6 +13,9 @@ public static class DemoBoard
     /// <summary>The name that the app shows wherever it names the board, also in a recording and in its CSV file.</summary>
     public const string Name = "Demo board";
 
+    /// <summary>What the app shows in the place of a connection or an address.</summary>
+    public const string Signals = "Simulated signals";
+
     /// <summary>The inputs that TRY THE DEMO turns on. The signals of the others lie on top of each other.</summary>
     internal const int FirstInputs = 3;
 
@@ -61,5 +64,5 @@ public sealed class DemoDevice : DaqifiStreamingDevice
     }
 
     /// <summary>In the place of 127.0.0.1, which tells a user nothing.</summary>
-    public override string DisplayIdentifier => "Simulated signals";
+    public override string DisplayIdentifier => DemoBoard.Signals;
 }

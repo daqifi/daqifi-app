@@ -43,6 +43,10 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal(expected == TestVerdict.Incomplete, result.Channels[0].Problem.Length > 0);
     }
 
+    /// <summary>A screen reader reads this text for the test in the closed list. It read "LimitSet { Id = …".</summary>
+    [Fact]
+    public void A_test_reads_as_its_name() => Assert.Equal("Pump", new LimitSet(Guid.NewGuid(), "Pump", []).ToString());
+
     [Fact]
     public void OneSampleOfMany_FailsTheTest_AndTheResultSaysWhereItIs()
     {
