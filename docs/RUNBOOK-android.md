@@ -263,6 +263,12 @@ adb shell dumpsys wifi | grep -E "mMulticastEnabled|mMulticastDisabled"
 #   counters should end up equal after you stop scanning
 ```
 
+**A board's own WiFi with mobile data on** (#1281). That network has no internet, so Android keeps
+mobile data as the default network. The app then binds itself to WiFi while it scans, connects, or has a
+WiFi board in the list. Join the network of a board with mobile data on, scan and connect. The app log
+must say "Mobile data is the default network: connections use WiFi while the app talks to a board", and
+after the disconnect "Connections use the network that the phone chooses".
+
 **Streaming holds a WiFi lock and runs a foreground service:**
 
 ```bash
