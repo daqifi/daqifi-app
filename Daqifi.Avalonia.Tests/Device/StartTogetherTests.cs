@@ -21,35 +21,43 @@ public class StartTogetherTests
             if (device == "slow") { Assert.True(othersAreReady.Wait(HangGuard)); }
             log.Enqueue("ready");
             if (device != "slow") { othersAreReady.Signal(); }
-            waitForOthers();
+            waitForOthers(() => log.Enqueue("asked again"));
             log.Enqueue("start");
         });
 
         Assert.All(failures, Assert.Null);
-        Assert.Equal(["ready", "ready", "ready", "start", "start", "start"], log);
+        Assert.Equal(["ready", "ready", "ready", "asked again", "asked again", "asked again", "start", "start", "start"], log);
     }
 
-    /// <summary>A device that fails before or after the wait is named, and the others start at once.</summary>
+    [Fact]
+    public void A_single_device_does_not_ask_again()
+    {
+        var failures = StartTogether.Run(["only"], (_, waitForOthers) => waitForOthers(() => Assert.Fail("It waited for nobody.")));
+
+        Assert.All(failures, Assert.Null);
+    }
+
+    /// <summary>A device that fails before, during or after the wait is named, and the others start at once.</summary>
     [Fact]
     public void A_device_that_fails_does_not_hold_up_the_others()
     {
         var started = new ConcurrentBag<string>();
         var clock = Stopwatch.StartNew();
 
-        var failures = StartTogether.Run(["early", "good", "late"], (device, waitForOthers) =>
+        var failures = StartTogether.Run(["early", "taken", "good", "late"], (device, waitForOthers) =>
         {
             if (device == "early") { throw new InvalidOperationException(device); }
-            waitForOthers();
+            waitForOthers(() => { if (device == "taken") { throw new InvalidOperationException(device); } });
             if (device == "late") { throw new InvalidOperationException(device); }
             started.Add(device);
         });
 
-        Assert.Equal(["early", null, "late"], failures.Select(failure => failure?.Message));
+        Assert.Equal(["early", "taken", null, "late"], failures.Select(failure => failure?.Message));
         Assert.Equal(["good"], started);
         Assert.True(clock.Elapsed < StartTogether.LongestWait, $"It took {clock.Elapsed}.");
     }
 
-    /// <summary>A device that gives no answer holds its start for seconds. The others go on without it.</summary>
+    /// <summary>A device that gives no answer fails after seconds. The others start before that, and only it is refused.</summary>
     [Fact]
     public void A_ready_device_does_not_wait_forever()
     {
@@ -57,11 +65,16 @@ public class StartTogetherTests
 
         var failures = StartTogether.Run(["silent", "good"], (device, waitForOthers) =>
         {
-            if (device == "silent") { Assert.True(isStarted.Wait(HangGuard)); }
-            waitForOthers();
-            if (device == "good") { isStarted.Set(); }
+            if (device == "silent")
+            {
+                Assert.True(isStarted.Wait(HangGuard));
+                throw new TimeoutException(device);
+            }
+
+            waitForOthers(static () => { });
+            isStarted.Set();
         });
 
-        Assert.All(failures, Assert.Null);
+        Assert.Equal(["silent", null], failures.Select(failure => failure?.Message));
     }
 }

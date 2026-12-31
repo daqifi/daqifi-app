@@ -79,6 +79,19 @@ public abstract partial class AbstractStreamingDevice
     }
 
     /// <summary>
+    /// As <see cref="TakeFreeBoard"/>, after a wait for other devices. Another program can have used the board during the
+    /// wait, and also have ended, so what the board said and has from before does not count.
+    /// </summary>
+    /// <inheritdoc cref="TakeFreeBoard" path="/exception"/>
+    private void TakeFreeBoardAgain()
+    {
+        if (CoreDevice is not { IsConnected: true, IsStreaming: false } coreDevice) { return; }
+
+        MakeSureBoardIsFree(coreDevice);
+        SetUpLiveStream(coreDevice);
+    }
+
+    /// <summary>
     /// Refuses the start unless the board says that no other program uses it. Stops a stream that was
     /// left on this connection.
     /// </summary>

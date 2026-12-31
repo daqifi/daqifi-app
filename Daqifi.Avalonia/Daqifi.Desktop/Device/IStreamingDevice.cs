@@ -203,10 +203,10 @@ public interface IStreamingDevice : IDevice
     void InitializeStreaming();
 
     /// <summary>As <see cref="InitializeStreaming()"/>, and calls <paramref name="waitForOthers"/> when only the start command
-    /// is left to send (<see cref="StartTogether"/>).</summary>
-    void InitializeStreaming(Action waitForOthers)
+    /// is left to send (<see cref="StartTogether"/>). Its argument makes sure again that the device is free, after a wait.</summary>
+    void InitializeStreaming(Action<Action> waitForOthers)
     {
-        waitForOthers();
+        waitForOthers(static () => { });
         InitializeStreaming();
     }
 
