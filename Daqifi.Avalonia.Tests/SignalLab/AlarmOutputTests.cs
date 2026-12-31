@@ -104,8 +104,11 @@ public sealed class AlarmOutputTests : IDisposable
         test.Send(0, 4);
         test.Eventually("1");
         test.Eventually("1", "0");
+        // The board can get the LOW only now, so the HIGH must not follow at once.
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         test.Send(0, 4);
         test.Eventually("1", "0", "1");
+        Assert.True(clock.Elapsed >= TimeSpan.FromMilliseconds(490), $"HIGH came after {clock.Elapsed}.");
     }
 
     [Fact]
@@ -236,9 +239,11 @@ public sealed class AlarmOutputTests : IDisposable
     /// A dead WiFi link is silent before the app notices, and the level for silence goes into it without an error.
     /// </summary>
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public void SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample(bool hasNewSample)
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample(bool hasNewSample, bool saysItIsConnected)
     {
         using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
         test.Add();
@@ -252,7 +257,8 @@ public sealed class AlarmOutputTests : IDisposable
             Assert.True(SpinWait.SpinUntil(() => test._alarms.Outputs.TaskOf(AlarmOutputs.KeyOf(test._pin)) is OutputRuleTask { IsSilent: false }, TimeSpan.FromSeconds(10)));
         }
 
-        test._isConnected = false;
+        // A device that the app gives up can still say that it is connected (seen on a board).
+        test._isConnected = saysItIsConnected;
         test._alarms.EndRun();
         Assert.Equal(hasNewSample ? 0 : 1, test._leftOn.Count);
     }

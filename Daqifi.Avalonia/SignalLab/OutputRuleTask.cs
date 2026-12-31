@@ -26,6 +26,9 @@ internal sealed class OutputRuleTask(
     private OutputRuleSet? _run;
     private bool? _level;
 
+    /// <summary>The time stamp before which no level comes out.</summary>
+    private long _heldUntil;
+
     /// <summary>
     /// No sample came since the last level for silence. The link is possibly dead, so nobody knows if the board got it.
     /// </summary>
@@ -40,6 +43,7 @@ internal sealed class OutputRuleTask(
             _run = new OutputRuleSet(rules.Select(r => r.Rule), silence);
             _level = null;
             IsSilent = false;
+            _heldUntil = 0;
             KeepWorkerAwake();
         }
 
@@ -77,7 +81,16 @@ internal sealed class OutputRuleTask(
             if (_run is not { } run) { return; }
             var hasSamples = AddSamples(engine, run);
             KeepWorkerAwake();
-            if (hasSamples) { IsSilent = false; }
+            var now = Stopwatch.GetTimestamp();
+            if (hasSamples && IsSilent)
+            {
+                // A WiFi link that was dead gives the board the level for silence only now, together with these samples.
+                // The next one at once would be a pulse of some milliseconds, which is bad for a relay.
+                IsSilent = false;
+                _heldUntil = now + (long)(OutputRuleSet.MinimumSwitchInterval.TotalSeconds * Stopwatch.Frequency);
+            }
+
+            if (now < _heldUntil) { return; }
             if (run.TakeLevel() is not { } level) { return; }
             _level = level;
             IsSilent = !hasSamples;

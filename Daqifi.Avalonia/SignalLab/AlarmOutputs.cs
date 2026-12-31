@@ -165,14 +165,15 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     {
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
-        // A dead WiFi link is silent first, and takes commands without an error until the app notices. So the board
-        // possibly has the level from before the silence.
-        var known = line.Task.IsSilent && line.BeforeSilence is { } before ? before : line.Sent;
-        if (problem == NotConnected && known is { } last && last != level)
+        // A dead link is silent first, and takes commands without an error, also while the app gives the device up. So
+        // after a silence that never ended, the last sure level is the one from before it.
+        var last = line.Task.IsSilent && line.BeforeSilence is { } before ? before
+            : problem == NotConnected ? line.Sent : null;
+        if (problem is "" or NotConnected && last is { } isHigh && isHigh != level)
         {
             // One time: the stop of the run, which comes after this, must not tell it again.
             (line.Sent, line.BeforeSilence) = (null, null);
-            LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(last)}: the app could not set it to {Written(level)}. "
+            LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(isHigh)}: the device did not answer when the app set it to {Written(level)}. "
                 + "Check what is connected to it.");
         }
 
