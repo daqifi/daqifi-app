@@ -96,7 +96,8 @@ All device classes use `AbstractStreamingDevice.Connect`. It makes the Core devi
   the rate, the channels (`ChannelSetMemory`, only for this run of the app) and the name, scaling and
   colour of each channel (`DaqifiSettings`).
 - **Phone:** `MobileShellViewModel` connects the device and then calls
-  `ConnectionManager.RegisterConnectedDevice`. `ConnectDefault` turns the channels on.
+  `ConnectionManager.RegisterConnectedDevice`. `ConnectDefault` turns the channels on. The shell can
+  hold several devices (`MobileShellViewModel.Boards.cs`): one is selected, and a stream runs on all.
 - **Both:** active profiles are applied after this (`ProfilesPaneViewModel.ReapplyActiveProfiles`),
   so a profile wins.
 
@@ -106,7 +107,8 @@ When a connection is lost:
   (`AbstractStreamingDevice.SilentReconnect.cs`).
 - **Other losses on the desktop:** `ConnectionManager` removes the device and the bell tells the user.
   For USB, `UsbReplugReconnector` then connects the same board again if its cable comes back.
-- **Other losses on the phone:** `MobileShellViewModel` closes the device. The user connects again.
+- **Other losses on the phone:** `MobileShellViewModel` closes the device, and a run goes on with the
+  other devices. The user connects again.
 - **The link is open but no data arrives:** `StreamStallWatch` (desktop) and `StreamSilenceWatchdog`
   (phone) decide when this is a loss.
 
