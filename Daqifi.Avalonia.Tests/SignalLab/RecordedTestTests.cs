@@ -14,7 +14,19 @@ public sealed class RecordedTestTests : IDisposable
     private static readonly long T0 = ArrayRecording.T0;
     private readonly string _folder = Directory.CreateTempSubdirectory().FullName;
 
-    public void Dispose() => Directory.Delete(_folder, recursive: true);
+    private readonly List<RecordedLabViewModel> _labs = [];
+
+    public void Dispose()
+    {
+        foreach (var lab in _labs)
+        {
+            // The lab writes its settings to the folder half a second after a change. The close writes them now.
+            lab.IsOpen = false;
+            lab.Saving.Wait();
+        }
+
+        Directory.Delete(_folder, recursive: true);
+    }
 
     [Theory]
     [InlineData(1.0, 3.0, TestVerdict.Pass)] // A value that is equal to its limit is not past it.
@@ -30,6 +42,10 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal((expected, expected), (result.Verdict, result.Channels[0].Verdict));
         Assert.Equal(expected == TestVerdict.Incomplete, result.Channels[0].Problem.Length > 0);
     }
+
+    /// <summary>A screen reader reads this text for the test in the closed list. It read "LimitSet { Id = …".</summary>
+    [Fact]
+    public void A_test_reads_as_its_name() => Assert.Equal("Pump", new LimitSet(Guid.NewGuid(), "Pump", []).ToString());
 
     [Fact]
     public void OneSampleOfMany_FailsTheTest_AndTheResultSaysWhereItIs()
@@ -335,8 +351,13 @@ public sealed class RecordedTestTests : IDisposable
 
     private static LabSignal[] Signals => [new(new SignalKey(Serial, "AI0"), Brushes.Red, "V")];
 
-    private RecordedLabViewModel NewLab() => new(
-        action => action(), new CaptureLibrary(_folder), _ => null, new RecordedLabStore(Path.Combine(_folder, "states.json")), new LimitSetStore(Path.Combine(_folder, "tests.json")));
+    private RecordedLabViewModel NewLab()
+    {
+        var lab = new RecordedLabViewModel(
+            action => action(), new CaptureLibrary(_folder), _ => null, new RecordedLabStore(Path.Combine(_folder, "states.json")), new LimitSetStore(Path.Combine(_folder, "tests.json")));
+        _labs.Add(lab);
+        return lab;
+    }
 
     private static void Open(RecordedLabViewModel lab, IRecording recording)
     {

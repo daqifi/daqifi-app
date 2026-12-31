@@ -58,11 +58,14 @@
         </Style>
         <Style Selector="StackPanel.measured">
             <Setter Property="Grid.Column" Value="3"/>
+            <!-- Room for the longest text. With the width of its text it moved the boxes while the user typed (#1736). -->
+            <Setter Property="Width" Value="230"/>
         </Style>
         <Style Selector="labviews|TestView.narrow StackPanel.measured">
             <Setter Property="Grid.Row" Value="1"/>
             <Setter Property="Grid.Column" Value="0"/>
             <Setter Property="Grid.ColumnSpan" Value="5"/>
+            <Setter Property="Width" Value="NaN"/>
             <Setter Property="Margin" Value="0,6,0,0"/>
         </Style>
     </UserControl.Styles>
@@ -121,7 +124,7 @@
 
             <StackPanel Margin="16,10,20,12" Spacing="10" MaxWidth="640" HorizontalAlignment="Stretch" x:Name="Body">
                 <TextBlock Text="{Binding Hint}" IsVisible="{Binding Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" Classes="note" MaxWidth="460" HorizontalAlignment="Left"/>
-                <ItemsControl ItemsSource="{Binding Rows}" Grid.IsSharedSizeScope="True" AutomationProperties.AutomationId="TestRows" AutomationProperties.Name="Limits">
+                <ItemsControl ItemsSource="{Binding Rows}" AutomationProperties.AutomationId="TestRows" AutomationProperties.Name="Limits">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="lab:TestLimitViewModel">
                             <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1" Padding="0,8">
@@ -130,8 +133,7 @@
                                         <ColumnDefinition Width="*"/>
                                         <ColumnDefinition Width="80"/>
                                         <ColumnDefinition Width="80"/>
-                                        <!-- As wide as the widest one of all the rows, so that the boxes are in line. -->
-                                        <ColumnDefinition Width="Auto" SharedSizeGroup="Measured"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel VerticalAlignment="Center">

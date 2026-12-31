@@ -25,7 +25,7 @@
     <MultiBinding Converter="{x:Static BoolConverters.And}">
       <Binding Path="(mobile:KeyboardState.IsOpen)" RelativeSource="{RelativeSource Self}" />
       <Binding Path="Lab.IsOpen" FallbackValue="False" />
-      <Binding Path="Lab.IsLimits" FallbackValue="False" />
+      <Binding Path="Lab.HasBoxes" FallbackValue="False" />
     </MultiBinding>
   </mobile:LoggedSessionsMobileView.IsTypingLimit>
   <UserControl.Styles>
@@ -50,16 +50,21 @@
     </Style>
     <Style Selector="TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
     <Style Selector="Border.viewerRate">
-      <Setter Property="Grid.Row" Value="1"/>
-      <Setter Property="HorizontalAlignment" Value="Left"/>
-      <Setter Property="Margin" Value="0,4,8,0"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <!-- Centred: in portrait the rate line under the name makes the header taller than the
-         buttons, which keep their own height (review of PR #1229). -->
+    <!-- Portrait: the name and the rate have a line of their own, above the buttons. -->
+    <Style Selector="Grid.viewerName">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
     <Style Selector="StackPanel.viewerActions">
       <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Margin" Value="0,8,0,0"/>
     </Style>
     <Style Selector="StackPanel.viewerActions > Button">
       <Setter Property="MinHeight" Value="36"/>
@@ -95,13 +100,16 @@
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
-      <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate">
-      <Setter Property="Grid.Row" Value="0"/>
-      <Setter Property="Grid.Column" Value="1"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerName">
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
     </Style>
     <!-- A 44 dp touch target on a phone in landscape (#1201). -->
     <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions > Button">
@@ -382,12 +390,12 @@
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
         <!-- Header: session name + Reset zoom + Share (#1019) + Close. The buttons' MinHeight is in
              the styles: 44 in landscape (#1201). -->
-        <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto">
-          <!-- The session's rate (review of PR #1229: the viewer covers the row's rate chip). In
-               portrait it is under the name: the buttons leave the name little room on a 384 dp
-               phone. Wide, it is right after the name and stays whole, and a long name is cut
-               instead. Left-aligned, so a short name keeps the chip beside it. -->
-          <Grid Grid.Column="0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
+        <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+          <!-- The session's rate (review of PR #1229: the viewer covers the row's rate chip) is right
+               after the name and stays whole, and a long name is cut instead. Left-aligned, so a
+               short name keeps the chip beside it. In portrait both are above the buttons: beside
+               the four buttons, a 360 dp phone showed "Sessio…". -->
+          <Grid Grid.Column="0" Classes="viewerName" ColumnDefinitions="*,Auto"
                 HorizontalAlignment="Left" VerticalAlignment="Center">
             <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
                        FontWeight="Bold"

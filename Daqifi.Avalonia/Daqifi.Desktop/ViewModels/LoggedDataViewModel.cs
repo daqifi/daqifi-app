@@ -213,6 +213,10 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     [RelayCommand]
     private Task DisplayLoggingSession(LoggingSession? session) => _list.DisplaySessionAsync(session);
 
+    /// <summary>The compare button of a row: shows that session pale under the open one, and a second click ends it.</summary>
+    [RelayCommand]
+    private Task CompareLoggingSession(LoggingSession? session) => _host.DbLogger.CompareCommand.ExecuteAsync(session);
+
     internal Task WhenLoggedDataIdleAsync()
     {
         var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -303,6 +307,7 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     {
         OnPropertyChanged(nameof(LoggingSessions));
         OnPropertyChanged(nameof(HasLoggingSessions));
+        _host.DbLogger?.StopComparingWithout(LoggingSessions);
         // A session added or deleted while the user searches joins or leaves the matches.
         RefreshSessionSearch();
         DeleteAllLoggingSessionCommand.NotifyCanExecuteChanged();
