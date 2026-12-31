@@ -135,7 +135,7 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
     [Fact]
     public void A_chunk_that_gets_damaged_during_a_recording_costs_only_its_samples()
     {
-        using var writer = new SessionSampleWriter(_contexts, _logger, () => true);
+        using var writer = new SessionSampleWriter(_contexts, _logger, () => true, pollMilliseconds: 10);
         Add(writer, 1, 100);
         using var context = _contexts.CreateDbContext();
         context.Database.ExecuteSqlRaw("UPDATE SampleChunks SET Data = zeroblob(length(Data))");

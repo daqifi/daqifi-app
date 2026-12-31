@@ -29,17 +29,23 @@ def check(name: str, ok: bool) -> None:
 
 
 def selects(chosen: str, test: str) -> bool:
-    """What `dotnet test --filter` does with the two operators that the groups use."""
-    terms = re.findall(r"FullyQualifiedName(!?)~([^&]+)", chosen)
-    return bool(terms) and all((text in test) != bool(negated) for negated, text in terms)
+    """What `dotnet test --filter` does with the operators that the groups use. "&" binds before "|"."""
+    def every(part: str) -> bool:
+        terms = re.findall(r"FullyQualifiedName(!?)~([^&]+)", part)
+        return bool(terms) and all((text in test) != bool(negated) for negated, text in terms)
+
+    return any(every(part) for part in chosen.split("|"))
 
 
 TESTS = {
-    "Daqifi.Avalonia.Tests.Device.WifiTests.A": "Device",
-    "Daqifi.Avalonia.Tests.Device.Firmware.FlashTests.A": "Device",
+    "Daqifi.Avalonia.Tests.Device.BoardTests.A": "Device",
+    "Daqifi.Avalonia.Tests.Device.StartTests.A": "Device S",
+    "Daqifi.Avalonia.Tests.Device.WifiTests.A": "Device F, T, U, W",
+    "Daqifi.Avalonia.Tests.Device.Firmware.FlashTests.A": "Device F, T, U, W",
     "Daqifi.Avalonia.Tests.Views.MobileTests.A": "Views",
     "Daqifi.Avalonia.Tests.ViewModels.ExportTests.A": "ViewModels",
-    "Daqifi.Avalonia.Tests.Loggers.PlotTests.A": "the rest",
+    "Daqifi.Avalonia.Tests.Loggers.PlotTests.A": "Loggers",
+    "Daqifi.Avalonia.Tests.SignalLab.LabTests.A": "the rest",
     "Daqifi.Avalonia.Tests.DeviceNameTests.A": "the rest",
     "Daqifi.Avalonia.Tests.AppHostCollectionTests.A": "the rest",
 }

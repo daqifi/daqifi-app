@@ -3,7 +3,8 @@
 
 Many test classes share a static of the app, such as ConnectionManager.Instance, so xUnit runs
 them one after the other, and most of them wait for a simulated board. Another process has
-statics of its own. In one process the suite took 18 minutes on GitHub, in four about 5.
+statics of its own. In one process the suite took 18 minutes on GitHub, in four about 4 and a half.
+More processes than cores are fine, because a test that waits needs no core.
 
 A test is always in one group: the last group takes everything that the others leave out.
 The exit code alone is not trusted. A project whose tests are not DISCOVERED also reports
@@ -27,15 +28,34 @@ import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 PROJECT = "Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj"
-NAMESPACES = ["Device", "Views", "ViewModels"]
+# The start of the test names of each group, after "Daqifi.Avalonia.Tests.". The names of the Device tests are
+# split by their first letter, so that each part takes about as long as the other groups.
+GROUPS = {
+    "Device S": ["Device.S"],
+    "Device F, T, U, W": ["Device.F", "Device.T", "Device.U", "Device.W"],
+    "Device": ["Device."],
+    "Views": ["Views."],
+    "ViewModels": ["ViewModels."],
+    "Loggers": ["Loggers."],
+}
 TRX = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
 
 
 def groups() -> dict[str, str]:
     """The filter of each group. Together they select each test one time."""
-    name = "FullyQualifiedName{}Daqifi.Avalonia.Tests.{}."
-    chosen = {space: name.format("~", space) for space in NAMESPACES}
-    chosen["the rest"] = "&".join(name.format("!~", space) for space in NAMESPACES)
+    name = "FullyQualifiedName{}Daqifi.Avalonia.Tests.{}"
+    starts = [start for group in GROUPS.values() for start in group]
+
+    def without(longer: list[str]) -> str:
+        return "".join("&" + name.format("!~", start) for start in longer)
+
+    # "&" binds before "|". A longer start of another group takes its tests away from this one.
+    chosen = {
+        group: "|".join(
+            name.format("~", start) + without([s for s in starts if s != start and s.startswith(start)])
+            for start in own)
+        for group, own in GROUPS.items()}
+    chosen["the rest"] = without(starts)[1:]
     return chosen
 
 

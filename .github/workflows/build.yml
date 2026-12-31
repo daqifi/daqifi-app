@@ -482,23 +482,23 @@ jobs:
       # only states of the fifteen with a timing threshold (grep the rig for one before adding a
       # state here), so they are the only ones kept off a contended CPU.
       #
-      # session-marks, recording-plan and sensor-setup run alone for another reason: like simulated-board, they need TCP port 9760
-      # for their board, and two states cannot have that port at the same time.
+      # Several states connect the app to a simulated board. They share the CPU like the others: on
+      # Linux each process has its board at a loopback address of its own (States/SimulatedBoardLink.cs).
       - name: Run the HeadlessBench --scripted states
         env:
           OUT: ${{ runner.temp }}/headlessbench
           LOGS: ${{ runner.temp }}/headlessbench-logs
         run: |
           set -euo pipefail
-          # Longest first (durations from the serial run above).
-          parallel_states=(mode-change-mid-session session-list-keys session-10h
-                           rec-refused simulated-board demo-board compare-sessions
+          # Longest first, so that no long state is left for the end (times of 2026-12-31).
+          parallel_states=(number-box-kept-value legend-chip-trim recording-plan
+                           session-list-keys export-readonly demo-board session-marks
+                           sensor-setup mode-change-mid-session session-10h
+                           rec-refused simulated-board compare-sessions
                            first-live-trace session-id-reuse disconnect-mid-stream
-                           phone-pwm-frequency
-                           drop-mid-stream legend-chip-trim name-refused sd-empty
-                           number-box-kept-value
-                           sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box pending-drawer-value session-marks recording-plan sensor-setup)
+                           phone-pwm-frequency drop-mid-stream name-refused sd-empty
+                           sessions-500 profile-names)
+          solo_states=(session-name-box pending-drawer-value)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
