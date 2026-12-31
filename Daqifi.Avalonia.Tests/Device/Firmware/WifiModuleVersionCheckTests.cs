@@ -33,6 +33,23 @@ public class WifiModuleVersionCheckTests
 
         Assert.Null(probe.ChipInfo);
         Assert.Equal(WifiModuleVersionCheck.MAX_QUESTIONS, board.StateQuestions);
+        Assert.True(board.VersionQuestionsAfterTheLastState > 0);
+    }
+
+    [Fact]
+    public async Task A_module_that_answers_only_after_the_last_question_is_not_flashed()
+    {
+        // The state can be behind: the last one still says that the module starts.
+        var board = new RestartingBoard(WifiLinkState.Initializing)
+        {
+            StartsAfterQuestions = WifiModuleVersionCheck.MAX_QUESTIONS,
+        };
+
+        var probe = await ReadAsync(board);
+
+        Assert.Equal(WifiModuleVersionCheck.MAX_QUESTIONS, board.StateQuestions);
+        Assert.Equal("19.7.7", probe.ChipInfo?.FirmwareVersion);
+        Assert.False(FirmwareUpdateCoordinator.WifiFirmwareNeedsFlash(probe.ChipInfo, out _));
     }
 
     [Theory]
@@ -91,18 +108,26 @@ public class WifiModuleVersionCheckTests
 
         public int StateQuestions { get; private set; }
 
+        public int VersionQuestionsAfterTheLastState { get; private set; }
+
+        public int StartsAfterQuestions { get; init; } = int.MaxValue;
+
         public int Waits { get; set; }
 
         protected override Task<WifiLinkState?> ReadWifiLinkStateAsync(CancellationToken cancellationToken)
         {
             var state = states[Math.Min(StateQuestions++, states.Length - 1)];
-            HasStarted = state == Daqifi.Core.Device.Network.WifiLinkState.NoLink;
+            HasStarted = state == Daqifi.Core.Device.Network.WifiLinkState.NoLink || StateQuestions >= StartsAfterQuestions;
+            VersionQuestionsAfterTheLastState = 0;
             return Task.FromResult(state);
         }
 
-        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default) =>
-            Task.FromResult(HasStarted
+        public new Task<WifiChipInfo?> GetWifiChipInfoAsync(CancellationToken cancellationToken = default)
+        {
+            VersionQuestionsAfterTheLastState++;
+            return Task.FromResult(HasStarted
                 ? new WifiChipInfo { ChipId = 0x1503A0, FirmwareVersion = "19.7.7", BuildDate = "2020-01-01" }
                 : null);
+        }
     }
 }

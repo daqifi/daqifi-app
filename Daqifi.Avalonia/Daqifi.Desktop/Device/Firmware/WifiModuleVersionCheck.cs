@@ -26,7 +26,8 @@ internal static class WifiModuleVersionCheck
 
     /// <summary>
     /// Reads the version with <paramref name="retry"/>. When nothing was read and the board says that
-    /// the module is starting or failed to start, waits for it and reads one more time.
+    /// the module is starting or failed to start, waits for it and reads one more time, also when it
+    /// has not started by then.
     /// </summary>
     /// <param name="device">The board, for the state of its module. Firmware before 3.9.0 does not
     /// report one, and the board is then not waited for.</param>
@@ -55,13 +56,12 @@ internal static class WifiModuleVersionCheck
         for (var question = 1; question < MAX_QUESTIONS; question++)
         {
             await Task.Delay(pause, cancellationToken);
-            if (!await IsRestartingAsync(device, cancellationToken))
-            {
-                return await module.GetWifiChipInfoWithRetryAsync(retry, logger, cancellationToken);
-            }
+            if (!await IsRestartingAsync(device, cancellationToken)) { break; }
         }
 
-        return probe;
+        // Also when the time is up: the first answer is minutes old, and a module that starts now does
+        // not need a flash.
+        return await module.GetWifiChipInfoWithRetryAsync(retry, logger, cancellationToken);
     }
 
     private static async Task<bool> IsRestartingAsync(IStreamingDevice device, CancellationToken cancellationToken)
