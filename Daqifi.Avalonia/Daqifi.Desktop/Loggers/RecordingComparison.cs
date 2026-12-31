@@ -32,6 +32,18 @@ internal interface IComparedPlot
     /// </summary>
     int? Buckets { get; }
 
+    /// <summary>
+    /// True while the plot shows only a part of the samples and the app reads the others. A pulse can be missing then, so
+    /// nothing lines up on it. Call <see cref="RecordingComparison.OnReadingOpenChanged"/> after a change.
+    /// </summary>
+    bool IsReadingOpen { get; }
+
+    /// <summary>
+    /// A read of every sample of the open recording from <paramref name="from"/> to <paramref name="to"/>, for the
+    /// background. Null when the plot shows this range as well as <paramref name="parts"/> parts can.
+    /// </summary>
+    Func<CancellationToken, SessionDataRepository.SampleEnvelope?>? OpenReader(double from, double to, int parts);
+
     /// <summary>The time from the first to the last sample of the open recording, or null without one.</summary>
     (double From, double To)? OpenTime { get; }
 
@@ -247,7 +259,7 @@ public sealed partial class RecordingComparison : ObservableObject
     /// Finds the shift by itself: the place where the other recording has the shape of what shows of the open one. So the
     /// user can zoom to one event first, and that event is on top of the same event then.
     /// </summary>
-    [RelayCommand(AllowConcurrentExecutions = true)]
+    [RelayCommand(AllowConcurrentExecutions = true, CanExecute = nameof(CanLineUp))]
     private async Task LineUpAsync()
     {
         if (_compared is not { } compared || _plot.Repository is not { } repository) { return; }
@@ -268,13 +280,17 @@ public sealed partial class RecordingComparison : ObservableObject
             return;
         }
 
+        var readOpen = _plot.OpenReader(from, to, DETAIL_PARTS);
         ForgetComparedDetail();
         var cts = _comparedDetailCts = new CancellationTokenSource();
         IsReadingComparison = true;
         var (found, isFailed) = await ReadCompared(cts, token =>
         {
+            var every = readOpen?.Invoke(token);
+            var open = lines.ConvertAll(line => every?.Points.GetValueOrDefault(line.Key) is { Count: > 0 } points
+                ? every.Gaps.Apply(line.Key, points) : line.Open);
             List<RecordingAlignment.Pair> Pairs(ComparedRecording.Detail? detail) =>
-                lines.ConvertAll(line => new RecordingAlignment.Pair(line.Open, compared.Points(line.Key, detail), line.IsDigital));
+                [.. lines.Select((line, i) => new RecordingAlignment.Pair(open[i], compared.Points(line.Key, detail), line.IsDigital))];
             if (RecordingAlignment.Find(Pairs(null), from, to, part, token) is not { } near) { return null; }
 
             // A long recording is held as parts. For the exact shift, read every sample of the place that was found.
@@ -295,6 +311,11 @@ public sealed partial class RecordingComparison : ObservableObject
             else { ComparisonShiftText = found; }
         });
     }
+
+    private bool CanLineUp() => !_plot.IsReadingOpen;
+
+    /// <summary>The plot started or ended to read the samples that it does not show yet.</summary>
+    internal void OnReadingOpenChanged() => LineUpCommand.NotifyCanExecuteChanged();
 
     /// <summary>Milliseconds as the text of the shift, with the digits that the search can tell.</summary>
     private static string ShiftText(RecordingAlignment.Place place)

@@ -23,6 +23,13 @@ public partial class DatabaseLogger : IComparedPlot
 
     int? IComparedPlot.Buckets => MAIN_PLOT_BUCKET_COUNT;
 
+    bool IComparedPlot.IsReadingOpen => IsRefiningData;
+
+    // A zoom into a long recording already reads every sample.
+    Func<CancellationToken, SessionDataRepository.SampleEnvelope?>? IComparedPlot.OpenReader(double from, double to, int parts) => null;
+
+    partial void OnIsRefiningDataChanged(bool value) => Comparison.OnReadingOpenChanged();
+
     (double From, double To)? IComparedPlot.OpenTime =>
         _allSessionPoints.Values.Where(points => points.Count > 0).ToList() is { Count: > 0 } open
             ? (open.Min(points => points[0].X), open.Max(points => points[^1].X))

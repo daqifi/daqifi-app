@@ -111,6 +111,24 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
     // As the lines of the viewed session: a zoom reads nothing.
     int? IComparedPlot.Buckets => null;
 
+    bool IComparedPlot.IsReadingOpen => IsViewerRefining;
+
+    partial void OnIsViewerRefiningChanged(bool value) => Comparison.OnReadingOpenChanged();
+
+    Func<CancellationToken, SessionDataRepository.SampleEnvelope?>? IComparedPlot.OpenReader(double from, double to, int parts)
+    {
+        // The plot has the parts of the whole session, also after a zoom.
+        if (_viewerIsExact || _viewedSession is not { } session || _viewerOrigin is not { } origin || Repo() is not { } repository
+            || ((IComparedPlot)this).OpenTime is not { } all || (to - from) / (all.To - all.From) * VIEWER_PARTS >= parts / 2)
+        {
+            return null;
+        }
+
+        var holdsValue = ViewerChannels.Where(item => item.IsVisible).ToDictionary(
+            item => (item.DeviceSerialNo, item.ChannelName), item => item.ActualSeries is ChannelLineSeries { IsDigital: true });
+        return token => repository.LoadRange(session, origin, from, to, holdsValue, parts, from, to, token);
+    }
+
     (double From, double To)? IComparedPlot.OpenTime
     {
         get
