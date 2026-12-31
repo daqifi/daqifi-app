@@ -90,8 +90,9 @@
                             <TextBlock Grid.Row="2" Grid.Column="1" Text="{Binding SignalToNoise}" Classes="readoutValue" AutomationProperties.AutomationId="SpectrumSnr"/>
                         </Grid>
                     </Border>
-                    <ScrollViewer AutomationProperties.AutomationId="SpectrumPeakScroll">
-                        <StackPanel Spacing="6">
+                    <!-- The two margins put the scroll bar beside the values and not over their unit. -->
+                    <ScrollViewer AutomationProperties.AutomationId="SpectrumPeakScroll" Margin="0,0,-16,0">
+                        <StackPanel Spacing="6" Margin="0,0,16,0">
                             <TextBlock Text="PEAKS" Classes="readoutLabel"/>
                             <ItemsControl ItemsSource="{Binding Peaks}" AutomationProperties.Name="Largest peaks">
                                 <ItemsControl.ItemTemplate>
