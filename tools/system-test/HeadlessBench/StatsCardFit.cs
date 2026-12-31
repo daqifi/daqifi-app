@@ -158,8 +158,8 @@ internal static partial class HeadlessBench
 
     private static (bool Pass, string Evidence) ReadStatsCard(ScrollViewer scroll, HashSet<string> seen)
     {
-        // Each row is the DataTemplate's Grid; a hidden channel's row has no height.
-        var rows = scroll.GetVisualDescendants().OfType<Grid>()
+        // Each row is the DataTemplate's panel; a hidden channel's row has no height.
+        var rows = scroll.GetVisualDescendants().OfType<StackPanel>()
             .Where(g => g.DataContext is LoggedSeriesLegendItem && g.Bounds.Height > 0 && g.GetVisualParent() is ContentPresenter)
             .ToList();
         var view = scroll.Viewport.Height;

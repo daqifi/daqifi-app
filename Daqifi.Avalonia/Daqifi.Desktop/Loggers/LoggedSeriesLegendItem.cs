@@ -60,6 +60,14 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     private VisibleRangeStats _visibleStats = VisibleRangeStats.Pending;
 
     /// <summary>
+    /// What is different in the open recording from the compared one, in the range that shows. Null without a
+    /// comparison, for a hidden channel, and for a channel that the other recording does not have.
+    /// </summary>
+    // Downstream-only.
+    [ObservableProperty]
+    private StatsChange? _change;
+
+    /// <summary>
     /// The tooltip of the statistics row: the full channel name and device label, which a narrow
     /// row cuts off, then what the numbers were computed from.
     /// </summary>

@@ -1,0 +1,101 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Daqifi.Core.Channel;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
+
+// --scripted compare-sessions: no board. Two seeded recordings of one start-up, the older one pale under the newer one.
+
+internal static partial class HeadlessBench
+{
+    private const int CompareRateHz = 100;
+    private const int CompareSamples = 10 * CompareRateHz;
+
+    /// <summary>Both runs switch on after some time and then settle. In the second one it is 0.4 s later, and 0.3 V higher.</summary>
+    private static (int Sessions, long Samples) SeedCompareSessions(LoggingContext db, DateTime start)
+    {
+        var runs = new[] { (Id: 1, Name: "Before", OnAt: 1.6, Top: 2.5), (Id: 2, Name: "After", OnAt: 2.0, Top: 2.8) };
+        foreach (var run in runs)
+        {
+            db.Sessions.Add(NewSession(run.Id, start.AddHours(run.Id), run.Name, CompareSamples * 3));
+            db.SessionDeviceMetadata.Add(NewMetadata(run.Id, CompareRateHz));
+        }
+
+        db.SaveChanges();
+        SeedSamples(runs.SelectMany(run => Enumerable.Range(0, CompareSamples).SelectMany(i =>
+        {
+            var t = i / (double)CompareRateHz;
+            var on = t - run.OnAt;
+            var at = start.AddHours(run.Id).AddSeconds(t);
+            return new[]
+            {
+                NewSample(run.Id, at, on < 0 ? 0.2 : run.Top - (run.Top - 0.2) * Math.Exp(-on) * Math.Cos(4 * on), "AI0"),
+                NewSample(run.Id, at, 1.2 + 0.2 * Math.Sin(t), "AI1", color: "#FFFFB300"),
+                NewSample(run.Id, at, on < 0 ? 0 : 1, "DIO0", ChannelType.Digital, "#FF43A047"),
+            };
+        })));
+        return (runs.Length, runs.Length * CompareSamples * 3L);
+    }
+
+    private static void RunCompareSessionsRow(Window main, DaqifiViewModel shell)
+    {
+        shell.SelectedIndex = LoggedDataTabIndex;
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var before = shell.LoggedData.LoggingSessions.First(s => s.ID == 1);
+        var after = shell.LoggedData.LoggingSessions.First(s => s.ID == 2);
+        var offeredWithNoneOpen = CompareButtons(main).Any();
+        shell.LoggedData.DisplayLoggingSessionCommand.Execute(after);
+        PumpUntil(() => shell.DbLogger.HasSessionData, TimeSpan.FromSeconds(10));
+        PumpFor(TimeSpan.FromSeconds(1));
+
+        var buttons = CompareButtons(main).ToList();
+        Step(1, "COMPARE", "offered", !offeredWithNoneOpen && buttons.Count == 1 && ReferenceEquals(buttons[0].CommandParameter, before),
+            $"{buttons.Count} row has the button, and none did before a session was open", null);
+        if (buttons.Count == 0) { return; }
+
+        Click(main, buttons[0]);
+        var item = shell.DbLogger.LegendItems.First(i => i.ChannelName == "AI0");
+        var shown = PumpUntil(() => item.Change is not null, TimeSpan.FromSeconds(10));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "shown", shown && shell.DbLogger.PlotModel.Series.Count == 6,
+            $"{shell.DbLogger.ComparedSession?.Name} is under {after.Name}; AI0 changed: mean {item.Change?.MeanText}", Capture(main, "compare-1-shown"));
+
+        // One notch of the wheel stops between the two rows of a channel.
+        var rows = main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "StatsScroll");
+        main.MouseWheel(rows.TranslatePoint(new Point(40, 9), main)!.Value, new Vector(0, -1));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18, $"the statistics are at {rows.Offset.Y} px after one notch", null);
+
+        var box = (TextBox)ByAutomationId(main, "ComparisonShiftBox")!;
+        box.Focus();
+        box.SelectAll();
+        main.KeyTextInput("0.4");
+        main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        var meanBefore = item.Change?.MeanText;
+        var moved = PumpUntil(() => item.Change?.MeanText != meanBefore, TimeSpan.FromSeconds(5));
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
+
+        // The smallest window keeps the close button in reach.
+        (main.Width, main.Height) = (720, 480);
+        PumpFor(TimeSpan.FromMilliseconds(700));
+        var close = (Button)ByAutomationId(main, "StopComparingButton")!;
+        var right = close.TranslatePoint(new Point(close.Bounds.Width, 0), main)?.X ?? double.NaN;
+        Step(1, "COMPARE", "narrow", close.IsEffectivelyVisible && right <= 720, $"the close button ends at {right:F0} of 720 px", Capture(main, "compare-3-narrow"));
+        (main.Width, main.Height) = (1440, 900);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+
+        Click(main, (Button)ByAutomationId(main, "StopComparingButton")!);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        Step(1, "COMPARE", "ended", shell.DbLogger.PlotModel.Series.Count == 3 && !shell.DbLogger.IsComparing && item.Change is null,
+            "the close button takes it away", Capture(main, "compare-4-ended"));
+    }
+
+    private static IEnumerable<Button> CompareButtons(Window main) => main.GetVisualDescendants().OfType<Button>()
+        .Where(b => b.IsEffectivelyVisible && AutomationProperties.GetAutomationId(b) == "CompareSessionButton");
+}

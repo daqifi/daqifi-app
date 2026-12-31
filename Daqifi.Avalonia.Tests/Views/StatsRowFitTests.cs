@@ -18,9 +18,12 @@ public class StatsRowFitTests
     public void Every_stats_box_is_a_whole_number_of_rows()
     {
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
-        var rowGrid = root.Descendants().Single(e => e.Name.LocalName == "Grid"
-            && (string?)e.Attribute("ToolTip.Tip") == "{Binding StatsToolTipText}");
-        Assert.Equal(Row, double.Parse((string)rowGrid.Attribute("Height")!, CultureInfo.InvariantCulture));
+        // The row of the numbers, and the one under it that says what changed from a compared session.
+        foreach (var toolTip in new[] { "{Binding StatsToolTipText}", "{Binding Change.ToolTipText}" })
+        {
+            var rowGrid = root.Descendants().Single(e => e.Name.LocalName == "Grid" && (string?)e.Attribute("ToolTip.Tip") == toolTip);
+            Assert.Equal(Row, double.Parse((string)rowGrid.Attribute("Height")!, CultureInfo.InvariantCulture));
+        }
 
         var heights = root.Descendants()
             .Where(e => e.Name.LocalName == "Style" && (string?)e.Attribute("Selector") == "ScrollViewer#StatsScroll")
@@ -45,7 +48,7 @@ public class StatsRowFitTests
 
         var tables = card.Descendants().Where(e => e.Name.LocalName == "Grid"
             && e.Elements().Any(t => ((string?)t.Attribute("Classes"))?.StartsWith("stat", StringComparison.Ordinal) == true)).ToList();
-        Assert.Equal(2, tables.Count);
+        Assert.Equal(3, tables.Count);
         Assert.All(tables, t => Assert.Equal("*,Auto,Auto,Auto,Auto", (string?)t.Attribute("ColumnDefinitions")));
 
         var name = card.Descendants().Single(e => (string?)e.Attribute("Text") == "{Binding ChannelName}");

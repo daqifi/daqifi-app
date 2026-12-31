@@ -305,6 +305,9 @@
             <Setter Property="TextAlignment" Value="Right"/>
             <Setter Property="VerticalAlignment" Value="Center"/>
         </Style>
+        <Style Selector="TextBlock.change">
+            <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+        </Style>
         <!-- The first number shares its column with a unit, so the column can be wider. -->
         <Style Selector="DockPanel.statFirst">
             <Setter Property="MinWidth" Value="80"/>
@@ -581,6 +584,39 @@
                                                    Foreground="{DynamicResource TextSecondary}"
                                                    VerticalAlignment="Center"/>
                                     </StackPanel>
+                                </WrapPanel>
+                                <!-- The other session, pale under this one. -->
+                                <WrapPanel x:Name="Comparison" Margin="0,5,0,0" IsVisible="{Binding DbLogger.IsComparing}">
+                                    <TextBlock Text="COMPARED WITH" FontSize="9" FontWeight="SemiBold"
+                                               Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                                    <TextBlock Text="{Binding DbLogger.ComparedSession.Name}" FontSize="11" FontWeight="SemiBold"
+                                               ToolTip.Tip="{Binding DbLogger.ComparedSession.Name}"
+                                               Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"
+                                               MaxWidth="260" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                    <StackPanel Orientation="Horizontal">
+                                        <TextBlock Text="SHIFT (S)" FontSize="9" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
+                                        <TextBox Text="{Binding DbLogger.ComparisonShiftText, UpdateSourceTrigger=LostFocus}"
+                                                 lab:EnterKey.Applies="True"
+                                                 lab:EnterKey.Used="{Binding DbLogger.ComparisonShiftText, Mode=OneWay}"
+                                                 AutomationProperties.AutomationId="ComparisonShiftBox"
+                                                 AutomationProperties.Name="Shift of the compared session in seconds"
+                                                 ToolTip.Tip="Move the compared session to the right, in seconds. A minus moves it to the left."
+                                                 FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center"/>
+                                        <Button Theme="{StaticResource PlotIconButton}" Margin="4,0,0,0"
+                                                Command="{Binding DbLogger.StopComparingCommand}"
+                                                AutomationProperties.AutomationId="StopComparingButton"
+                                                AutomationProperties.Name="End the comparison"
+                                                ToolTip.Tip="End the comparison">
+                                            <i:Icon Value="mdi-close" FontSize="12" Foreground="{DynamicResource TextSecondary}"/>
+                                        </Button>
+                                    </StackPanel>
+                                    <TextBlock Text="Reading…" FontSize="11" Margin="6,0,0,0" IsVisible="{Binding DbLogger.IsReadingComparison}"
+                                               Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding DbLogger.ComparisonNote}" FontSize="11" Margin="6,0,0,0"
+                                               MaxWidth="420" TextWrapping="Wrap"
+                                               Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
                                 </WrapPanel>
                                 </StackPanel>
 
@@ -924,7 +960,8 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate DataType="{x:Type logger:LoggedSeriesLegendItem}">
                                                     <!-- A hidden channel's row is hidden with it. -->
-                                                    <Grid IsVisible="{Binding IsVisible}"
+                                                    <StackPanel IsVisible="{Binding IsVisible}">
+                                                    <Grid
                                                           Background="Transparent"
                                                           Height="18"
                                                           ColumnDefinitions="*,Auto,Auto,Auto,Auto"
@@ -965,6 +1002,23 @@
                                                         <TextBlock Grid.Column="3" Text="{Binding VisibleStats.MeanText}" Classes="statValue"/>
                                                         <TextBlock Grid.Column="4" Text="{Binding VisibleStats.PeakToPeakText}" Classes="statValue"/>
                                                     </Grid>
+                                                    <!-- What is different from the compared session. As high as the row above, for the
+                                                         wheel and the snap points. -->
+                                                    <Grid IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                                          Background="Transparent"
+                                                          Height="18"
+                                                          ColumnDefinitions="*,Auto,Auto,Auto,Auto"
+                                                          ToolTip.Tip="{Binding Change.ToolTipText}">
+                                                        <TextBlock Text="Change" FontSize="9" Margin="31,0,0,0"
+                                                                   Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                                        <DockPanel Grid.Column="1" Classes="statFirst">
+                                                            <TextBlock Text="{Binding Change.MinText}" Classes="statValue change" Width="NaN"/>
+                                                        </DockPanel>
+                                                        <TextBlock Grid.Column="2" Text="{Binding Change.MaxText}" Classes="statValue change"/>
+                                                        <TextBlock Grid.Column="3" Text="{Binding Change.MeanText}" Classes="statValue change"/>
+                                                        <TextBlock Grid.Column="4" Text="{Binding Change.PeakToPeakText}" Classes="statValue change"/>
+                                                    </Grid>
+                                                    </StackPanel>
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
@@ -1274,6 +1328,20 @@
                                                             Orientation="Horizontal"
                                                             VerticalAlignment="Center"
                                                             Margin="0,0,16,0">
+                                                    <Button AutomationProperties.Name="Compare with the open session" Theme="{StaticResource TileIconButton}"
+                                                            AutomationProperties.AutomationId="CompareSessionButton"
+                                                            ToolTip.Tip="Compare: show this session under the open one"
+                                                            Command="{Binding $parent[UserControl].DataContext.LoggedData.CompareLoggingSessionCommand}"
+                                                            CommandParameter="{Binding}">
+                                                        <Button.IsVisible>
+                                                            <MultiBinding Converter="{StaticResource IsOtherThanOpen}">
+                                                                <Binding/>
+                                                                <Binding Path="$parent[UserControl].DataContext.DbLogger.CurrentSession"/>
+                                                            </MultiBinding>
+                                                        </Button.IsVisible>
+                                                        <i:Icon Value="mdi-compare" FontSize="13"
+                                                                Foreground="{DynamicResource TextTertiary}"/>
+                                                    </Button>
                                                     <Button AutomationProperties.Name="Session settings" Theme="{StaticResource TileIconButton}"
                                                             ToolTip.Tip="Session settings"
                                                             Command="{Binding $parent[UserControl].DataContext.LoggedData.OpenLoggingSessionSettingsCommand}"
