@@ -330,6 +330,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
                 : VisibleRangeStats.Empty;
         }
 
+        RefreshChanges(xMin, xMax);
         ShowInLab();
     }
 
@@ -475,6 +476,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             Cursors.IsOn = false;
             _labSession = null;
             Lab.SetRecording(null, []);
+            StopComparing();
             _firstTime = null;
             _lastViewportMin = double.NaN;
             _lastViewportMax = double.NaN;
@@ -985,7 +987,9 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
     {
         // The read of every sample holds the database open for some seconds, and the caller replaces it.
         _envelopeCts?.Cancel();
-        _envelopeRead.Wait(TimeSpan.FromSeconds(5));
+        _compareCts?.Cancel();
+        _comparedDetailCts?.Cancel();
+        Task.WaitAll([_envelopeRead, _compareRead], TimeSpan.FromSeconds(5));
         _sampleWriter.SuspendConsumer();
     }
 
@@ -1088,6 +1092,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // The points in memory draw at once, so a drag stays at 60 fps. A read of the database only
         // starts on settle (mouse up, zoom buttons), when highFidelity=true.
         UpdateSeriesFromMemory(visibleMin, visibleMax);
+        PlaceComparedLines(visibleMin, visibleMax);
+        if (highFidelity) { ReadComparedDetail(visibleMin, visibleMax); }
         _plottedMeans = _sessionMeans;
         if (!highFidelity || _sessionPointsComplete) { return; }
 
@@ -1148,8 +1154,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
 
     /// <summary>
     /// The visible part of <paramref name="points"/>, in at most about two points for each
-    /// <see cref="MAIN_PLOT_BUCKET_COUNT"/>. The point next to the range at each end, which the line needs,
-    /// stays out of the buckets: it could hide a lower pulse that is in the range.
+    /// <see cref="MAIN_PLOT_BUCKET_COUNT"/> (<see cref="MinMaxVisible.Reduce"/>).
     /// </summary>
     private List<DataPoint> Reduce(LineSeries series, (string, string) key, List<DataPoint> points,
         double visibleMin = double.NegativeInfinity, double visibleMax = double.PositiveInfinity)
@@ -1160,20 +1165,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
             _downsampledCache[key] = cached;
         }
 
-        cached.Clear();
-        var (start, end) = MinMaxDownsampler.FindVisibleRange(points, visibleMin, visibleMax);
-        if (end - start <= MAIN_PLOT_BUCKET_COUNT * 2)
-        {
-            cached.AddRange(points.GetRange(start, end - start));
-        }
-        else
-        {
-            cached.Add(points[start]);
-            cached.AddRange(MinMaxDownsampler.Downsample(
-                points, start + 1, end - 1, MAIN_PLOT_BUCKET_COUNT - 1, series is ChannelLineSeries { IsDigital: true }));
-            cached.Add(points[end - 1]);
-        }
-
+        MinMaxVisible.Reduce(cached, points, series is ChannelLineSeries { IsDigital: true }, visibleMin, visibleMax, MAIN_PLOT_BUCKET_COUNT);
         return cached;
     }
 
@@ -1478,6 +1470,8 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         _fetchCts?.Cancel();
         _fetchCts?.Dispose();
         _envelopeCts?.Cancel();
+        _compareCts?.Cancel();
+        _comparedDetailCts?.Cancel();
 
         var timeAxis = PlotModel.Axes.FirstOrDefault(a => a.Key == PlotModelFactory.TIME_AXIS_KEY);
         if (timeAxis != null)

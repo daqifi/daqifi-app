@@ -181,15 +181,18 @@ public sealed record VisibleRangeStats(int Count, double Min, double Max, double
         // The row's largest magnitude picks the prefix and the decimals, so a row reads in one
         // format. |Mean| is never above it; a peak-to-peak that overflowed is shown as NO_VALUE.
         var largest = Math.Max(Math.Max(Math.Abs(Min), Math.Abs(Max)), double.IsFinite(PeakToPeak) ? PeakToPeak : 0);
-        var text = Unit switch
-        {
-            RecordedChannel.VOLTS when largest < 1 => Fixed(value * 1000, 2) + " mV",
-            RecordedChannel.VOLTS => Fixed(value, 3) + " V",
-            null or RecordedChannel.DIGITAL_UNIT or DatabaseLogger.RAW_COUNTS_STATS_UNIT => Fixed(value, DecimalsFor(largest)),
-            _ => Fixed(value, DecimalsFor(largest)) + " " + Unit
-        };
+        var text = Text(value, largest, Unit);
         return IsExact ? text : "≈" + text;
     }
+
+    /// <summary><paramref name="value"/> in the format of a row whose largest value is <paramref name="largest"/>.</summary>
+    internal static string Text(double value, double largest, string? unit) => unit switch
+    {
+        RecordedChannel.VOLTS when largest < 1 => Fixed(value * 1000, 2) + " mV",
+        RecordedChannel.VOLTS => Fixed(value, 3) + " V",
+        null or RecordedChannel.DIGITAL_UNIT or DatabaseLogger.RAW_COUNTS_STATS_UNIT => Fixed(value, DecimalsFor(largest)),
+        _ => Fixed(value, DecimalsFor(largest)) + " " + unit
+    };
 
     /// <summary>The decimals that show <paramref name="largest"/> to 4 significant digits, from 0 to 6.</summary>
     private static int DecimalsFor(double largest) =>
