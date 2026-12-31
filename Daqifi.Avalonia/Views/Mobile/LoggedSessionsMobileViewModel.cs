@@ -56,6 +56,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// the item's own stream.</remarks>
     public Func<string, Task<IStorageFile?>>? SaveFileResolver { get; set; }
 
+    /// <summary>As <see cref="SaveFileResolver"/>, for a workbook.</summary>
+    public Func<string, Task<IStorageFile?>>? SaveWorkbookResolver { get; set; }
+
     /// <summary>Set by the view: shows the folder picker for a multi-session "Export all"
     /// (one CSV per session) and returns the picked folder, or null if cancelled.</summary>
     public Func<Task<IStorageFolder?>>? SaveFolderResolver { get; set; }
@@ -235,6 +238,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// resolves when the user taps DELETE or cancels.</summary>
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
+    /// <summary>What to do with a workbook that is ready.</summary>
+    public SpreadsheetChoiceViewModel SpreadsheetChoice { get; } = new();
+
     /// <summary>Per-channel legend chips for the currently-viewed session. They are the desktop
     /// legend's own <see cref="LoggedSeriesLegendItem"/>s, so a tap shows or hides the channel's
     /// trace the same way (#1137). The plot's own legend stays disabled.</summary>
@@ -391,6 +397,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // resets even mid-load.
         CloseViewer();
         ConfirmOverlay.Cancel();
+        SpreadsheetChoice.Close();
 
         await LoadSessionsAsync();
     }
@@ -737,8 +744,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     /// <summary>
     /// Writes the session's CSV into the share folder, with the same exporter and options as Export,
-    /// and opens the system share sheet with it. With <paramref name="asWorkbook"/> it is an Excel workbook, and the
-    /// phone opens it in an app for spreadsheets. Failures are logged and shown on the status line,
+    /// and opens the system share sheet with it. With <paramref name="asWorkbook"/> it is an Excel workbook, and
+    /// where the phone can open a file in another app, the user chooses between that, a save and the share sheet. Failures are logged and shown on the status line,
     /// never thrown.
     /// </summary>
     private async Task ShareSessionAsync(LoggingSession? session, bool asWorkbook = false)
@@ -811,17 +818,20 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
             try
             {
-                if (asWorkbook)
+                var note = average > 1
+                    ? $"This recording is too long for a spreadsheet, so each row is the average of {average} samples. Export has all of them."
+                    : string.Empty;
+                if (asWorkbook && sharer.CanOpen)
                 {
-                    await sharer.OpenAsync(path, WorkbookMimeType, anchor);
-                    if (average > 1)
-                    {
-                        StatusMessage = $"This recording is too long for a spreadsheet, so each row is the average of {average} samples. Export has all of them.";
-                    }
+                    SpreadsheetChoice.Show(Path.GetFileName(path), note,
+                        open: () => OpenWorkbook(sharer, path),
+                        save: () => SaveWorkbookAsync(path),
+                        share: () => ShareWorkbookAsync(sharer, path));
                 }
                 else
                 {
-                    await sharer.ShareAsync(path, "text/csv", anchor);
+                    await sharer.ShareAsync(path, asWorkbook ? WorkbookMimeType : "text/csv", anchor);
+                    StatusMessage = note;
                 }
             }
             catch (Exception ex)
@@ -836,6 +846,59 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
             IsSharing = false;
+        }
+    }
+
+    private bool OpenWorkbook(IFileSharer sharer, string path)
+    {
+        try { return sharer.Open(path, WorkbookMimeType); }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not open the spreadsheet");
+            return false;
+        }
+    }
+
+    private async Task ShareWorkbookAsync(IFileSharer sharer, string path)
+    {
+        try { await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke()); }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not open the share sheet");
+            StatusMessage = "Couldn't open the share sheet. Try again, or use Export.";
+        }
+    }
+
+    /// <summary>Copies a finished workbook to a place that the user picks. After a cancel the choice shows again.</summary>
+    private async Task SaveWorkbookAsync(string path)
+    {
+        if (IsBusy || SaveWorkbookResolver is not { } pick) { return; }
+
+        IsBusy = true;
+        BusyMessage = "Saving…";
+        var saved = false;
+        try
+        {
+            using var file = await pick(Path.GetFileNameWithoutExtension(path));
+            if (file is null) { return; }
+
+            using var awake = KeepAwake.Hold();
+            var cancellationToken = AllowCancel();
+            var outcome = await new StorageExportWriter(_appLogger).WriteAsync(file,
+                staging => { File.Copy(path, staging, overwrite: true); return true; }, cancellationToken);
+            saved = outcome == StorageExportWriter.ReplaceOutcome.Written;
+            StatusMessage = saved || !cancellationToken.IsCancellationRequested ? SingleExportStatus(outcome, file.Name) : ExportCancelled;
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not save the spreadsheet");
+            StatusMessage = "Couldn't save the spreadsheet. Try again.";
+        }
+        finally
+        {
+            IsBusy = false;
+            // Not over a message: that would hide what happened.
+            if (!saved && StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
         }
     }
 
@@ -922,7 +985,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         return Path.Combine(directory, ExportFileNamer.SafeName(session.Name, session.ID) + "." + extension);
     }
 
-    private const string WorkbookMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+    internal const string WorkbookMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private static void DeleteShareFolder(string directory)
     {
@@ -1198,6 +1261,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (visible) { return; }
 
         ConfirmOverlay.Cancel();
+        SpreadsheetChoice.Close();
         CloseViewer();
     }
 

@@ -72,7 +72,7 @@ public sealed class MobileShareSessionTests : IDisposable
     }
 
     [Fact]
-    public async Task OpenInSpreadsheet_WritesAWorkbookAndOpensIt()
+    public async Task OpenInSpreadsheet_WritesAWorkbookAndAsksWhatToDoWithIt()
     {
         var session = Seed(1, "Bench run: 16ch", timestamps: 25);
         var appLogs = await OpenAsync();
@@ -80,11 +80,69 @@ public sealed class MobileShareSessionTests : IDisposable
         await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
 
         Assert.Empty(_sharer.Shares);
+        Assert.Empty(_sharer.Opened);
+        var choice = appLogs.SpreadsheetChoice;
+        Assert.True(choice.IsOpen);
+        Assert.False(choice.HasNote);
+
+        choice.OpenCommand.Execute(null);
+
+        // The app that took the file can be one that shows no workbook, so Save and Share stay.
+        Assert.True(choice.IsOpen);
+        Assert.Equal(SpreadsheetChoiceViewModel.OpenedText, choice.Message);
         var opened = Assert.Single(_sharer.Opened);
         Assert.Equal("Bench run_ 16ch.xlsx", Path.GetFileName(opened.Path));
         Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", opened.MimeType);
         Assert.Equal(1 + 25, Exporter.WorkbookExporterTests.Read(opened.Path)["Data"].Count);
         Assert.Equal(string.Empty, appLogs.StatusMessage);
+
+        await choice.ShareCommand.ExecuteAsync(null);
+
+        Assert.False(choice.IsOpen);
+        Assert.Equal((opened.Path, opened.MimeType), (Assert.Single(_sharer.Shares).Path, _sharer.Shares[0].MimeType));
+    }
+
+    [Fact]
+    public async Task OpenInSpreadsheet_WithNoAppForIt_SaysSoAndKeepsTheOtherChoices()
+    {
+        var appLogs = await OpenAsync();
+        _sharer.HasApp = false;
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        appLogs.SpreadsheetChoice.OpenCommand.Execute(null);
+
+        Assert.True(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Equal(SpreadsheetChoiceViewModel.NoAppText, appLogs.SpreadsheetChoice.Message);
+    }
+
+    [Fact]
+    public async Task OpenInSpreadsheet_WhenTheSaveIsCancelled_ShowsTheChoiceAgain_AndBackClosesIt()
+    {
+        var appLogs = await OpenAsync();
+        string? suggested = null;
+        appLogs.SaveWorkbookResolver = name => { suggested = name; return Task.FromResult<global::Avalonia.Platform.Storage.IStorageFile?>(null); };
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        await appLogs.SpreadsheetChoice.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal("Bench", suggested);
+        Assert.False(appLogs.IsBusy);
+        Assert.True(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.True(MobileBackNavigation.Close(appLogs));
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+    }
+
+    /// <summary>iOS: the share sheet opens and saves the file itself.</summary>
+    [Fact]
+    public async Task OpenInSpreadsheet_WhereOnlyTheShareSheetOpensFiles_GoesThereDirectly()
+    {
+        var appLogs = await OpenAsync();
+        _sharer.CanOpen = false;
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Equal("Bench.xlsx", Path.GetFileName(Assert.Single(_sharer.Shares).Path));
     }
 
     /// <summary>The phone has no choice of an average, so it takes the one that fits, and says so.</summary>
@@ -97,9 +155,9 @@ public sealed class MobileShareSessionTests : IDisposable
 
         await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
 
-        var rows = Exporter.WorkbookExporterTests.Read(Assert.Single(_sharer.Opened).Path)["Data"];
+        var rows = Exporter.WorkbookExporterTests.Read(Assert.Single(Directory.GetFiles(_sharer.ShareDirectory, "*.xlsx", SearchOption.AllDirectories)))["Data"];
         Assert.InRange(rows.Count, 2, 1 + 30);
-        Assert.Contains("the average of", appLogs.StatusMessage);
+        Assert.Contains("the average of", appLogs.SpreadsheetChoice.Note);
     }
 
     /// <summary>
@@ -322,10 +380,14 @@ public sealed class MobileShareSessionTests : IDisposable
 
         public List<(string Path, string MimeType)> Opened { get; } = [];
 
-        public Task OpenAsync(string path, string mimeType, Rect? anchor)
+        public bool CanOpen { get; set; } = true;
+
+        public bool HasApp { get; set; } = true;
+
+        public bool Open(string path, string mimeType)
         {
-            Opened.Add((path, mimeType));
-            return Task.CompletedTask;
+            if (HasApp) { Opened.Add((path, mimeType)); }
+            return HasApp;
         }
     }
 }

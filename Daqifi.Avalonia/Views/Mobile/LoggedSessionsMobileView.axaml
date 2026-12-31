@@ -547,5 +547,6 @@
 
     <!-- The question before a delete or a delete of all sessions, topmost. -->
     <mobile:ConfirmQuestion Grid.RowSpan="2" ZIndex="40" DataContext="{Binding ConfirmOverlay}" />
+    <mobile:SpreadsheetChoice Grid.RowSpan="2" ZIndex="40" DataContext="{Binding SpreadsheetChoice}" />
   </Grid>
 </UserControl>

@@ -43,11 +43,13 @@ internal sealed class AndroidFileSharer(Context context) : IFileSharer
     public string ShareDirectory =>
         Path.Combine(_context.CacheDir?.AbsolutePath ?? Path.GetTempPath(), "share");
 
+    public bool CanOpen => true;
+
     /// <summary>
-    /// Opens the file with <c>ACTION_VIEW</c>: in the app that the user set for the type, or Android asks which one.
-    /// With no such app the share sheet opens, where a cloud drive can take the file.
+    /// Opens the file with <c>ACTION_VIEW</c>: in the only app for the type, in the one that the user set for it, or
+    /// Android asks which one.
     /// </summary>
-    public Task OpenAsync(string path, string mimeType, Rect? anchor)
+    public bool Open(string path, string mimeType)
     {
         var view = new Intent(Intent.ActionView);
         view.SetDataAndType(UriOf(path), mimeType);
@@ -55,11 +57,11 @@ internal sealed class AndroidFileSharer(Context context) : IFileSharer
         try
         {
             _context.StartActivity(view);
-            return Task.CompletedTask;
+            return true;
         }
         catch (ActivityNotFoundException)
         {
-            return ShareAsync(path, mimeType, anchor);
+            return false;
         }
     }
 

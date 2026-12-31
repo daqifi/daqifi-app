@@ -36,10 +36,16 @@ public interface IFileSharer
     Task ShareAsync(string path, string mimeType, Rect? anchor);
 
     /// <summary>
-    /// Opens <paramref name="path"/> in an app for its type, where the platform can do that without the share sheet.
-    /// iOS cannot: there the share sheet is the way to open a file in another app.
+    /// True when <see cref="Open"/> can open a file in another app. iOS cannot: there the share sheet does that, and
+    /// it saves the file too.
     /// </summary>
-    Task OpenAsync(string path, string mimeType, Rect? anchor) => ShareAsync(path, mimeType, anchor);
+    bool CanOpen => false;
+
+    /// <summary>
+    /// Gives <paramref name="path"/> to an app for its type. False when the phone has none. True does not say that
+    /// the app shows the file: some phones come with an app that only asks the user to update it.
+    /// </summary>
+    bool Open(string path, string mimeType) => false;
 }
 
 /// <summary>
