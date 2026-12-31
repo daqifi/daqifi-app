@@ -182,20 +182,23 @@ public sealed class WorkbookExporter(IDbContextFactory<LoggingContext> contexts)
     }
 
     /// <summary>
-    /// Reads the recording to count its times, so that the average in the exception is one that fits, and not more
-    /// than that. This is the slow way, and only a recording that is too long goes it.
+    /// The exception with an average that fits. Its times are counted from the chunks of the recording, because a read
+    /// of a day of 16 channels at 1 kHz takes 45 s. Only a recording that is not in chunks is read.
     /// </summary>
     private static async Task<WorkbookTooLongException> TooLongAsync(
         LoggingSessionSampleSource source, long maxDataRows, CancellationToken cancellationToken)
     {
-        long times = 0;
-        long? last = null;
-        await foreach (var sample in source.StreamSamplesAsync(cancellationToken).ConfigureAwait(false))
+        if (source.CountTimesAtMost(cancellationToken) is not { } times)
         {
-            if (sample.TimestampTicks == last) { continue; }
+            long? last = null;
+            times = 0;
+            await foreach (var sample in source.StreamSamplesAsync(cancellationToken).ConfigureAwait(false))
+            {
+                if (sample.TimestampTicks == last) { continue; }
 
-            last = sample.TimestampTicks;
-            times++;
+                last = sample.TimestampTicks;
+                times++;
+            }
         }
 
         return new WorkbookTooLongException((int)Math.Min(int.MaxValue, (times + maxDataRows - 1) / maxDataRows));

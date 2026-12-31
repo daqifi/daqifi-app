@@ -140,6 +140,42 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.True(Read(path)["Data"].Skip(1).Count() * 4 <= 120);
     }
 
+    /// <summary>
+    /// A read of a day of samples takes 45 s, so the average comes from the counts in the chunks. The samples of this
+    /// recording cannot be read, and the message must come all the same.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_in_chunks_that_is_too_long_is_not_read()
+    {
+        using var context = _contexts.CreateDbContext();
+        var session = new LoggingSession { ID = ++_nextSessionId, Name = "Long", SessionStart = Start };
+        context.Sessions.Add(session);
+        context.SaveChanges();
+        context.Database.OpenConnection();
+        var connection = (Microsoft.Data.Sqlite.SqliteConnection)context.Database.GetDbConnection();
+        for (var part = 0; part < 3; part++)
+        {
+            // Two boards, and 100 times of each in each part.
+            var samples = Enumerable.Range(part * 100, 100).SelectMany(i => new[] { ("A", 0), ("B", 3) }.Select(board => new DataSample
+            {
+                LoggingSessionID = session.ID, DeviceName = board.Item1, DeviceSerialNo = board.Item1, ChannelName = "AI0", Color = "#FFD32F2F",
+                Type = ChannelType.Analog, TimestampTicks = Start.AddMilliseconds(i * 10 + board.Item2).Ticks, Value = i,
+            })).ToList();
+            using var transaction = connection.BeginTransaction();
+            SampleChunkStore.Append(connection, session.ID, samples);
+            transaction.Commit();
+        }
+
+        context.Database.ExecuteSqlRaw("UPDATE SampleChunks SET Data = CAST(substr(Data, 1, length(Data) - 1) || x'00' AS BLOB)");
+
+        var tooLong = await Assert.ThrowsAsync<WorkbookTooLongException>(() => new WorkbookExporter(_contexts) { MaxCells = 400 }
+            .ExportAsync(new LoggingSession { ID = session.ID, Name = "Long" }, Path.Combine(_root, "a.xlsx"), null, false));
+
+        // 600 times of 2 channels and 2 columns for the time.
+        Assert.Equal(6, tooLong.AverageWindow);
+        Assert.Empty(Files);
+    }
+
     [Fact]
     public async Task A_board_that_did_not_know_the_time_gives_text_and_not_a_wrong_date()
     {
