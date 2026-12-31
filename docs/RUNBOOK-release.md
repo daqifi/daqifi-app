@@ -254,7 +254,7 @@ Tag a commit of `main`: check with `git fetch origin main && git status` that yo
 date. The workflow refuses any other commit, because the branch of a version bump has the right
 version number but not what was merged since. The commit does not have to be the newest one of `main`:
 when the final commit of a release is chosen, `main` can go on, if its next merge raises
-`DaqifiAppVersion`. Then name that commit: `git tag v4.2.0 88507267`.
+`DaqifiAppVersion`. Then name that commit: `git tag v4.2.0 d843914f`.
 
 For a hotfix, make a branch such as `release/4.2` from the final commit, and merge each fix into `main` too.
 The rules of `main` don't protect that branch, so check its CI yourself. The run that the tag starts
