@@ -25,7 +25,7 @@
     <MultiBinding Converter="{x:Static BoolConverters.And}">
       <Binding Path="(mobile:KeyboardState.IsOpen)" RelativeSource="{RelativeSource Self}" />
       <Binding Path="Lab.IsOpen" FallbackValue="False" />
-      <Binding Path="Lab.IsLimits" FallbackValue="False" />
+      <Binding Path="Lab.HasBoxes" FallbackValue="False" />
     </MultiBinding>
   </mobile:LoggedSessionsMobileView.IsTypingLimit>
   <UserControl.Styles>
