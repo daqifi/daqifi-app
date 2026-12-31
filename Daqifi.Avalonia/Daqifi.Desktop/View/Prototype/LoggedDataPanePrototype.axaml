@@ -1634,7 +1634,8 @@
             <Rectangle Fill="#CC000000" IsHitTestVisible="True"/>
             <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center">
                 <!-- MahApps ProgressRing → indeterminate ProgressBar -->
-                <ProgressBar IsIndeterminate="{Binding LoggedData.IsLoggedDataBusy, Mode=OneWay}"
+                <ProgressBar IsIndeterminate="{Binding LoggedData.IsLoggedDataBusyBarMoving, Mode=OneWay}"
+                             Value="{Binding LoggedData.LoggedDataBusyPercent, Mode=OneWay, TargetNullValue=0}"
                              Foreground="{DynamicResource Accent}"
                              Width="120" Height="4"/>
                 <TextBlock Text="{Binding LoggedData.LoggedDataBusyReason}"
@@ -1642,7 +1643,17 @@
                            FontWeight="SemiBold"
                            Foreground="{DynamicResource TextPrimary}"
                            HorizontalAlignment="Center"
+                           TextAlignment="Center"
                            Margin="0,16,0,0"/>
+                <!-- An import of a day of samples takes minutes. -->
+                <Button Theme="{StaticResource PillButton}"
+                        AutomationProperties.AutomationId="CancelImportButton"
+                        Content="CANCEL"
+                        IsCancel="True"
+                        Command="{Binding LoggedData.CancelImportCommand}"
+                        IsVisible="{Binding LoggedData.CanCancelImport, FallbackValue=False}"
+                        HorizontalAlignment="Center"
+                        Margin="0,16,0,0"/>
             </StackPanel>
         </Grid>
 

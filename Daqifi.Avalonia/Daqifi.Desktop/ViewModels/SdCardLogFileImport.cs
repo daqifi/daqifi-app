@@ -3,6 +3,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -14,20 +15,26 @@ namespace Daqifi.Desktop.ViewModels;
 /// <see cref="DeviceLogsViewModel"/> imports from the card of a device.
 /// </summary>
 /// <param name="sessionStore">The gate that DELETE ALL claims too (#682).</param>
-/// <param name="showBusy">Shows the text on the busy Logged Data pane. Null ends the busy state.</param>
+/// <param name="showBusy">
+/// Shows the text and the percentage on the busy Logged Data pane. No text ends the busy state, and with no
+/// percentage the bar moves.
+/// </param>
 /// <param name="logger">The app log.</param>
 // Moved from Daqifi.Desktop.ViewModels.DaqifiViewModel.ImportSdCardLogFile, which keeps the file picker.
 internal sealed class SdCardLogFileImport(
     SessionStoreGate sessionStore,
-    Action<string?> showBusy,
+    Action<string?, int?> showBusy,
     IAppLogger logger)
 {
     /// <summary>The import itself, replaceable in a test. It gets the devices that are connected at its start.</summary>
-    internal Func<string, IProgress<ImportProgress>, IReadOnlyCollection<IStreamingDevice>, Task<SdCardImportResult>>
+    internal Func<string, IProgress<ImportProgress>, IReadOnlyCollection<IStreamingDevice>, CancellationToken, Task<SdCardImportResult>>
         ImportFile { get; set; } =
-        static (path, progress, connected) =>
+        static (path, progress, connected, ct) =>
             new SdCardSessionImporter(App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>())
-                .ImportFromFileAsync(path, progress, CancellationToken.None, connected);
+                .ImportFromFileAsync(path, progress, ct, connected);
+
+    /// <summary>The UI thread, for the progress. A test can replace it.</summary>
+    internal UiThread UiThread { get; set; } = UiThread.App;
 
     /// <summary>Keeps the computer or the phone awake during an import. Settable for the tests.</summary>
     internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
@@ -36,7 +43,10 @@ internal sealed class SdCardLogFileImport(
     /// Imports the file. Never throws: a failure is an outcome too. The busy state is over when this
     /// returns, so nothing says "Importing" behind the box that shows the outcome.
     /// </summary>
-    internal async Task<SdCardOutcome> ImportAsync(string selectedPath)
+    /// <param name="selectedPath">The file.</param>
+    /// <param name="ct">A cancel by the user. The import then leaves nothing.</param>
+    /// <returns>What to tell the user, or null after a cancel.</returns>
+    internal async Task<SdCardOutcome?> ImportAsync(string selectedPath, CancellationToken ct = default)
     {
         // Claimed for the whole import, so it never overlaps DELETE ALL's purge (#682). Before the
         // busy state: that one is of DELETE ALL when the claim is refused.
@@ -47,21 +57,17 @@ internal sealed class SdCardLogFileImport(
         }
 
         using var awake = KeepAwake.Hold();
-        var running = true;
+        // After its Dispose, a late report shows nothing: the pane is free then.
+        using var progress = new SdCardLogProgress(
+            new SdCardFile { FileName = Path.GetFileName(selectedPath) }, "Importing", place: null,
+            (message, percent) => { if (!ct.IsCancellationRequested) { showBusy(message, percent); } },
+            update => UiThread.Post(update), TimeProvider.System, isOnThisComputer: true);
         try
         {
-            showBusy($"Importing {Path.GetFileName(selectedPath)}...");
-
-            var progress = new Progress<ImportProgress>(p =>
-            {
-                // A report can come late, and the pane is free then.
-                if (running) { showBusy($"Importing... {p.SamplesProcessed:N0} samples"); }
-            });
-
             // They give the board of the log its name (#1424). Copied before the pool thread starts,
             // because the UI thread changes the list.
             var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
-            var result = await Task.Run(() => ImportFile(selectedPath, progress, connected));
+            var result = await Task.Run(() => ImportFile(selectedPath, progress, connected, ct));
 
             if (result.SessionPersisted)
             {
@@ -76,6 +82,11 @@ internal sealed class SdCardLogFileImport(
             {
                 ImportedSession = result.SessionPersisted ? result.Session : null,
             };
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+            logger.Information("The user cancelled the import of a file.");
+            return null;
         }
         catch (Exception ex) when (SdCardLogParseFailureClassifier.Classify(ex) is { } parseFailure)
         {
@@ -130,8 +141,8 @@ internal sealed class SdCardLogFileImport(
         }
         finally
         {
-            running = false;
-            showBusy(null);
+            progress.Dispose();
+            showBusy(null, null);
         }
     }
 

@@ -423,6 +423,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     {
         public SdCardParseProgress? Latest { get; private set; }
         public void Report(SdCardParseProgress value) => Latest = value;
+
+        /// <summary>How much of the log is read, or null when its size is not known.</summary>
+        internal int? Percent => Latest is { TotalBytes: > 0 } at ? ImportProgress.PercentOf(at.BytesRead, at.TotalBytes) : null;
     }
 
     /// <summary>
@@ -491,6 +494,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var writer = new SdCardSampleWriter(_sessions, _logger, session, logSession, hints, progress, ct)
         {
             UtcOffset = logSession.CreatedDate == null ? importedAt.Offset : TimeSpan.Zero,
+            PercentRead = () => feedback?.Percent,
         };
         await WriteSamplesAsync(writer, logSession, session, timestampQuality, hints.Digital, ct);
 
@@ -843,6 +847,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                     $"SD card file '{logSession.FileName}' has no channel record; writing the digital " +
                     $"channels that are set in it ({string.Join(", ", bitsSet.Select(bit => $"DI{bit}"))}) " +
                     "in a second pass.");
+                writer.IsSecondPass = true;
 
                 await foreach (var entry in logSession.Samples.WithCancellation(ct))
                 {
@@ -1099,6 +1104,15 @@ public class ImportProgress
     /// Core 2.2.0 reports no total: the caller has it from the card's list.
     /// </summary>
     public long? BytesDownloaded { get; private init; }
+
+    /// <summary>How much of the log is read, or null when that is not known. It starts again with <see cref="IsSecondPass"/>.</summary>
+    public int? PercentRead { get; init; }
+
+    /// <summary>The log is read a second time, for its digital inputs (#777).</summary>
+    public bool IsSecondPass { get; init; }
+
+    /// <summary>Whole percents, never more than 100.</summary>
+    internal static int PercentOf(long part, long all) => (int)Math.Clamp(100.0 * part / all, 0, 100);
 
     /// <summary>The log is on its way from the SD card, and this much of it has arrived.</summary>
     public static ImportProgress Downloading(long bytes) => new(0, null) { BytesDownloaded = bytes };

@@ -96,6 +96,12 @@ internal sealed class SdCardSampleWriter(
     /// </summary>
     internal TimeSpan UtcOffset { get; init; }
 
+    /// <summary>Gives how much of the log is read, for the progress.</summary>
+    internal Func<int?>? PercentRead { get; init; }
+
+    /// <summary>See <see cref="ImportProgress.IsSecondPass"/>.</summary>
+    internal bool IsSecondPass { get; set; }
+
     /// <summary>How many samples are committed.</summary>
     internal long Written { get; private set; }
 
@@ -239,7 +245,7 @@ internal sealed class SdCardSampleWriter(
         _committed = _sampled.Count;
         Written += _batch.Count;
         _batch.Clear();
-        progress?.Report(new ImportProgress(Written, null));
+        progress?.Report(new ImportProgress(Written, null) { PercentRead = PercentRead?.Invoke(), IsSecondPass = IsSecondPass });
     }
 
     /// <summary>
