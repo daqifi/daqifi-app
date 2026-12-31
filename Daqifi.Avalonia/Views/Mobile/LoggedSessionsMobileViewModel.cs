@@ -772,7 +772,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             StatusMessage = string.Empty;
             ViewerNotice = string.Empty;
-            var (path, average) = await PrepareShareAsync(sharer.ShareDirectory, session, asWorkbook, cancellationToken);
+            var (path, average) = await PrepareShareAsync(sharer, session, asWorkbook, cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
             {
@@ -807,12 +807,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// after a cancel. Each row of the file is the average of <c>Average</c> samples.
     /// </summary>
     private async Task<(string? Path, int Average)> PrepareShareAsync(
-        string directory, LoggingSession session, bool asWorkbook, CancellationToken cancellationToken)
+        IFileSharer sharer, LoggingSession session, bool asWorkbook, CancellationToken cancellationToken)
     {
         try
         {
             using var awake = KeepAwake.Hold(); // Not during the share sheet.
             var progress = BusyProgress(asWorkbook ? PreparingSpreadsheet : PreparingToShare, cancellationToken);
+            var directory = sharer.ShareDirectory; // In here, because the platform can fail to give it.
             if (asWorkbook)
             {
                 var workbookExporter = NewWorkbookExporter();

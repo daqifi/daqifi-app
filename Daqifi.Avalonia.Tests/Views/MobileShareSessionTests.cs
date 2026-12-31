@@ -224,6 +224,24 @@ public sealed class MobileShareSessionTests : IDisposable
         Assert.False(appLogs.IsBusy);
     }
 
+    [Theory]
+    [InlineData(false, "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.")]
+    [InlineData(true, "Couldn't make the spreadsheet. Try again, or use Export.")]
+    public async Task Share_WhenThePlatformGivesNoFolder_SaysSoAndIsNoLongerBusy(bool asWorkbook, string message)
+    {
+        var session = Seed(1, "Session_1", timestamps: 3);
+        _sharer.DirectoryFailure = new IOException("no cache folder");
+        var appLogs = await OpenAsync();
+
+        await (asWorkbook ? appLogs.OpenInSpreadsheetCommand : appLogs.ShareSessionCommand).ExecuteAsync(session);
+
+        Assert.Equal(message, appLogs.StatusMessage);
+        Assert.False(appLogs.IsBusy);
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Empty(_sharer.Shares);
+        Assert.Empty(_sharer.Opened);
+    }
+
     [Fact]
     public async Task Share_WithNoShareSheetOnThisHead_IsHiddenAndDoesNothing()
     {
@@ -365,7 +383,9 @@ public sealed class MobileShareSessionTests : IDisposable
 
     private sealed class FakeSharer(string directory) : IFileSharer
     {
-        public string ShareDirectory { get; } = directory;
+        public string ShareDirectory => DirectoryFailure is null ? directory : throw DirectoryFailure;
+
+        public Exception? DirectoryFailure { get; set; }
 
         public List<(string Path, string MimeType, Rect? Anchor)> Shares { get; } = [];
 
