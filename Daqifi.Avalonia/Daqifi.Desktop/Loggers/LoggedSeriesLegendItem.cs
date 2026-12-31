@@ -47,6 +47,17 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     /// <summary><see cref="DeviceLabel"/> in its two pieces, which the statistics row shows.</summary>
     public DeviceLabel DeviceParts { get; init; }
 
+    /// <summary>
+    /// True when the session has more than one device: the phone's legend then has the device after the
+    /// channel, because two devices both have an "AI0".
+    /// </summary>
+    // Downstream-only.
+    public bool NamesDevice { get; init; }
+
+    /// <summary>What a screen reader says for the phone's legend chip: "AI0" or "AI0, Nyquist 1 E898".</summary>
+    // Downstream-only.
+    public string SpokenName => NamesDevice ? $"{ChannelName}, {DeviceLabel}" : ChannelName;
+
     [ObservableProperty]
     private OxyColor _seriesColor;
 

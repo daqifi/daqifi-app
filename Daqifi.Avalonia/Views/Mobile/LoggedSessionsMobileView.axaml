@@ -65,6 +65,17 @@
       <Setter Property="Grid.Column" Value="1"/>
       <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
+    <!-- The rates of several devices are longer than the name. Beside it they left "Sessi…". -->
+    <Style Selector="mobile|LoggedSessionsMobileView:not(.wide) Border.viewerRate.several">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.Column" Value="0"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate.several">
+      <Setter Property="MaxWidth" Value="120"/>
+    </Style>
     <!-- Portrait: the name and the rate have a line of their own, above the buttons. -->
     <Style Selector="Grid.viewerName">
       <Setter Property="Grid.ColumnSpan" Value="2"/>
@@ -423,16 +434,16 @@
                after the name and stays whole, and a long name is cut instead. Left-aligned, so a
                short name keeps the chip beside it. In portrait both are above the buttons: beside
                the four buttons, a 360 dp phone showed "Sessio…". -->
-          <Grid Grid.Column="0" Classes="viewerName" ColumnDefinitions="*,Auto"
+          <Grid Grid.Column="0" Classes="viewerName" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
                 HorizontalAlignment="Left" VerticalAlignment="Center">
             <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
                        FontWeight="Bold"
                        Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" />
-            <Border Classes="chip viewerRate"
+            <Border Classes="chip viewerRate" Classes.several="{Binding ViewerHasSeveralRates}"
                     AutomationProperties.AutomationId="ViewerRate"
                     IsVisible="{Binding HasViewerRate}">
-              <TextBlock Text="{Binding ViewerRate}" />
+              <TextBlock Text="{Binding ViewerRate}" TextTrimming="CharacterEllipsis" />
             </Border>
           </Grid>
           <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
@@ -498,7 +509,7 @@
                   <Button Classes="legendChip" Classes.seriesHidden="{Binding !IsVisible}"
                           Command="{Binding $parent[ItemsControl].DataContext.ToggleViewerChannelCommand}"
                           CommandParameter="{Binding}"
-                          AutomationProperties.Name="{Binding ChannelName}">
+                          AutomationProperties.Name="{Binding SpokenName}">
                     <Border Classes="chip">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <!-- A short stroke of the trace, with its dash pattern when another trace
@@ -508,6 +519,10 @@
                               Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                               VerticalAlignment="Center" />
                         <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center" />
+                        <views:DeviceNameText Label="{Binding DeviceParts}" OneLine="True" MaxWidth="130"
+                                              IsVisible="{Binding NamesDevice}" VerticalAlignment="Center"
+                                              TextElement.FontSize="{DynamicResource FontSizeCaption}"
+                                              TextElement.Foreground="{DynamicResource TextSecondary}" />
                         <!-- During a comparison: the change of the mean, over what shows. -->
                         <TextBlock Text="{Binding Change.MeanText, FallbackValue='', StringFormat='Δ {0}'}" VerticalAlignment="Center"
                                    IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
