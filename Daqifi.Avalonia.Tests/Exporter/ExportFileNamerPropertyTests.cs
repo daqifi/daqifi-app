@@ -180,7 +180,7 @@ public sealed class ExportFileNamerPropertyTests : IDisposable
             var directory = Path.Combine(_directory, index.ToString());
             Directory.CreateDirectory(directory);
             var namer = new ExportFileNamer();
-            var paths = batch.Select(entry => namer.NextCsvPath(directory, entry.Name, entry.Id)).ToList();
+            var paths = batch.Select(entry => namer.NextPath(directory, entry.Name, entry.Id)).ToList();
 
             for (var i = 0; i < paths.Count; i++) { File.WriteAllText(paths[i], i.ToString()); }
 
