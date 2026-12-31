@@ -76,6 +76,37 @@ public class DeleteAllDuringImportTests
     }
 
     /// <summary>
+    /// An import that starts and also ends while the question is open holds the store no longer, but its
+    /// session is not in the number that the user agreed to. Nothing is deleted. A fresh object for a
+    /// recording that the question counted is no new session.
+    /// </summary>
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task DeleteAll_WhenASessionCameInWhileTheConfirmationIsOpen_IsRefused(bool sameRecording, int expectedPurges)
+    {
+        var id = Guid.NewGuid();
+        var host = new Host(new LoggingSession(0, "Session_0") { RecordingId = id });
+        host.WhileConfirming = () =>
+        {
+            using var import = host.SessionStore.TryBeginImport();
+            Assert.NotNull(import);
+            if (sameRecording) { host.LoggingSessions[0] = new LoggingSession(0, "Session_0") { RecordingId = id }; }
+            else { host.LoggingSessions.Add(new LoggingSession(1, "SD Import - log_1")); }
+        };
+        var purges = 0;
+        var listViewModel = NewListViewModel(host, () => purges++);
+
+        await listViewModel.DeleteAllSessionsAsync();
+
+        Assert.Equal(expectedPurges, purges);
+        Assert.Equal(sameRecording ? 0 : 1, host.MessagesShown.Count(m => m.Title == "Cannot Delete"));
+        Assert.Equal(sameRecording ? 1 : 2, host.LoggingSessions.Count);
+        using var after = host.SessionStore.TryBeginImport();
+        Assert.NotNull(after);
+    }
+
+    /// <summary>
     /// #682 review, the other order: the purge starts first. While it runs, an import (here, one
     /// started the moment the purge begins, as the bell's import was) cannot claim the store. When
     /// the purge ends, here by failing, the store is free again.

@@ -90,6 +90,35 @@ public sealed class LoggedDataViewModelTests : IDisposable
         Assert.DoesNotContain(false, onUiThread);
     }
 
+    /// <summary>DELETE ALL deletes the sessions that a search hides too, so its question says so.</summary>
+    [Fact]
+    public void TheQuestionOfDeleteAll_CountsTheSessionsThatTheSearchHides()
+    {
+        List(1, "Kiln ramp");
+        List(2, "Delete all 77");
+        List(3, "Kiln soak");
+        Host.NotifyLoggingSessionsChanged();
+        var total = _shell.LoggedData.LoggingSessions.Count;
+        Assert.Equal(0, Host.SessionsHiddenBySearch);
+
+        _shell.LoggedData.SessionSearchText = "delete all 77";
+        Assert.Equal(total - 1, Host.SessionsHiddenBySearch);
+
+        _shell.LoggedData.DeleteAllLoggingSessionCommand.Execute(null);
+
+        Assert.Contains($"all {total} logging sessions? The search hides {total - 1} of them", _shell.ConfirmOverlay.Message, StringComparison.Ordinal);
+        _shell.ConfirmOverlay.Cancel();
+    }
+
+    [Theory]
+    [InlineData(1, 0, "Are you sure you want to delete the 1 logging session? This cannot be undone.")]
+    [InlineData(1, 1, "Are you sure you want to delete the 1 logging session? The search hides it now, and it is deleted too. This cannot be undone.")]
+    [InlineData(4, 0, "Are you sure you want to delete all 4 logging sessions? This cannot be undone.")]
+    [InlineData(4, 1, "Are you sure you want to delete all 4 logging sessions? The search hides 1 of them now, and it is deleted too. This cannot be undone.")]
+    [InlineData(4, 4, "Are you sure you want to delete all 4 logging sessions? The search hides all of them now, and they are deleted too. This cannot be undone.")]
+    public void TheQuestionOfDeleteAll_HasTheNumbers(int total, int hidden, string question) =>
+        Assert.Equal(question, LoggingSessionListViewModel.DeleteAllQuestion(total, hidden));
+
     /// <summary>
     /// The name changes at each key in the drawer. The session stays in the search, and selected,
     /// until the drawer closes.
