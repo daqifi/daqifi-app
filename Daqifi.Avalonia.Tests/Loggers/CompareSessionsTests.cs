@@ -228,6 +228,42 @@ public sealed class CompareSessionsTests : IDisposable
     /// every sample, and a zoom reads all the samples that show.
     /// </summary>
     [Fact]
+    public async Task A_channel_that_was_named_meanwhile_is_found_by_its_input()
+    {
+        var open = Session(1, "Now", Start, ("S1", "Heart", 1), ("S1", "Tank", 2), ("S1", "AI3", 3), ("S1", "Pump", 4));
+        Units(1, new("Heart", "AI0", false), new("Tank", "AI1", true, "kg"), new("AI3", "AI2", false), new("Pump", "AI3", false));
+        var other = Session(2, "Before", Start, ("S1", "AI0", 11), ("S1", "AI1", 12), ("S1", "AI3", 13));
+        Units(2, new("AI0", "AI0", false), new("AI1", "AI1", false), new("AI3", "AI3", false));
+        _logger.DisplayLoggingSession(open);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+
+        // The name wins: the "AI3" of now is on another input, and Pump, which is on that input now, has no partner.
+        Assert.Equal(["AI0 · Before", "AI3 · Before"], Compared().Select(line => line.Title).Order());
+        Assert.Equal(11, Points(Compared().Single(line => line.Under == Item("Heart").ActualSeries))[0].Y);
+        Assert.Equal(
+            "Same input, but another name: Heart (here AI0). Not compared, because the units differ: Tank (kg, here AI1, V).",
+            _logger.Comparison.ComparisonNote);
+
+        // Another board counts as it does for a name.
+        var board2 = Session(3, "Board 2", Start, ("S2", "AI0", 21));
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+            {
+                LoggingSessionID = 3, DeviceSerialNo = "S2", DeviceName = "Nq1", Channels = SessionDeviceMetadata.SerializeChannels([new("AI0", "AI0", false)]),
+            });
+            context.SaveChanges();
+        }
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(board2);
+        Assert.Equal(21, Points(Assert.Single(Compared()))[0].Y);
+        // A recording that does not say its inputs has only its names.
+        await _logger.Comparison.CompareCommand.ExecuteAsync(Session(4, "Old", Start, ("S1", "AI0", 31)));
+        Assert.Empty(Compared());
+        Assert.Equal("The two sessions have no channel in common.", _logger.Comparison.ComparisonNote);
+    }
+
+    [Fact]
     public async Task A_long_recording_keeps_its_pulses_and_a_zoom_shows_every_sample()
     {
         const int samples = SessionDataRepository.INITIAL_LOAD_POINTS + 20_000;
