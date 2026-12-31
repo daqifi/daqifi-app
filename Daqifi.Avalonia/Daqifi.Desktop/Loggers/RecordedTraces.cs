@@ -51,7 +51,7 @@ internal sealed record RecordedTraces(
 
             var (series, legendItem) = factory.CreateChannelSeries(
                 channel.ChannelName, channel.DeviceSerialNo, channel.Type, channel.Color, model, overview,
-                deviceLabels[channel.DeviceSerialNo]);
+                deviceLabels[channel.DeviceSerialNo], namesDevices);
             if (!namesDevices) { series.TrackerFormatString = PlotModelFactory.TrackerFormat(null); }
 
             // The same unit as in the statistics and in the header of the CSV.

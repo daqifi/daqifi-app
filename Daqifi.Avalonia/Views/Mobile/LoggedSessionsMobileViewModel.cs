@@ -326,11 +326,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// covers the list row that shows it. Empty when the rate is not known.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasViewerRate))]
+    [NotifyPropertyChangedFor(nameof(HasViewerRate), nameof(ViewerHasSeveralRates))]
     private string _viewerRate = string.Empty;
 
     /// <summary>True when the viewed session's rate is known.</summary>
     public bool HasViewerRate => !string.IsNullOrEmpty(ViewerRate);
+
+    /// <summary>
+    /// True when the rate names each device ("Nyquist 1 E898: 100 Hz · Demo board: 100 Hz"). That is too
+    /// long for a place beside the session's name on a phone.
+    /// </summary>
+    public bool ViewerHasSeveralRates => ViewerRate.Contains(LoggingSession.RATE_SEPARATOR);
 
     /// <summary>Viewer status line (loading / empty / error); empty once the plot is shown.</summary>
     [ObservableProperty]
