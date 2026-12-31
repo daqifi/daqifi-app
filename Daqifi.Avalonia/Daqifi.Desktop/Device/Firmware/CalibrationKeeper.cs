@@ -140,7 +140,16 @@ internal sealed class CalibrationKeeper(string dataDirectory, IAppLogger logger)
 
         try
         {
-            return JsonSerializer.Deserialize(File.ReadAllText(path), CalibrationJson.Default.AdcCalibrationBackup);
+            var backup = JsonSerializer.Deserialize(File.ReadAllText(path), CalibrationJson.Default.AdcCalibrationBackup);
+            if (string.Equals(backup?.SerialNumber, serialNumber, StringComparison.Ordinal))
+            {
+                return backup;
+            }
+
+            // Renamed or copied. Its values must not get the serial number of this board.
+            logger.Warning("The file with the saved calibration is from another device.");
+            AppDataFile.MoveAside(path, $"{path}.other-device-{DateTime.UtcNow:yyyyMMdd-HHmmss}");
+            return null;
         }
         catch (JsonException ex)
         {

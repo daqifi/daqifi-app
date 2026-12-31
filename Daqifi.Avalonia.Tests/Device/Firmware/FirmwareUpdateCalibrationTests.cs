@@ -189,6 +189,40 @@ public sealed class FirmwareUpdateCalibrationTests : IDisposable
         Assert.Empty(Files());
     }
 
+    /// <summary>A file that was renamed or copied has the values of another board.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_file_of_another_board_is_never_used(bool boardHasUserCalibration)
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_directory, "CalibrationBackups")).FullName;
+        var file = Path.Combine(directory, $"{Serial}.json");
+        await File.WriteAllTextAsync(file, System.Text.Json.JsonSerializer.Serialize(
+            new AdcCalibrationBackup { SerialNumber = "5678", Factory = Bank(1.9), User = Bank(1.8) }));
+        _board.User = boardHasUserCalibration ? User : null;
+        _updates.OnPic32Flash = _board.Erase;
+
+        await UpdateAsync();
+
+        Assert.Null(_board.Factory);
+        Assert.Equal(boardHasUserCalibration ? User : null, _board.User);
+        Assert.Contains(".other-device-", Assert.Single(Files()), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_restore_does_not_send_the_file_of_another_board()
+    {
+        var directory = Directory.CreateDirectory(Path.Combine(_directory, "CalibrationBackups")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(directory, $"{Serial}.json"), System.Text.Json.JsonSerializer.Serialize(
+            new AdcCalibrationBackup { SerialNumber = "5678", Factory = Bank(1.9) }));
+
+        await Coordinator(_host).RestoreSavedCalibrationAsync(_device).WaitAsync(Timeout);
+
+        Assert.Equal(0, _board.Restores);
+        Assert.Null(_board.Factory);
+        Assert.Contains("could not restore the calibration", Assert.Single(_host.ErrorMessages), StringComparison.Ordinal);
+    }
+
     [Theory]
     [InlineData(Pic32FlashCondition.NotChanged, false)]
     [InlineData(Pic32FlashCondition.CleanBootloader, true)]
