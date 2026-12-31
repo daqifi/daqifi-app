@@ -938,7 +938,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// Shows the level of each output that the board drives already. A board keeps its outputs on when a connection
     /// ends, and its status gives only their direction, so the app showed LOW for a pin that was HIGH.
     /// </summary>
-    /// <remarks>Best effort: with no answer the pins show LOW, and the connection stays.</remarks>
+    /// <remarks>With no answer the connection stays, and the pins say that their level is unknown.</remarks>
     private void ReadOutputLevels(CoreStreamingDevice coreDevice)
     {
         // The level of a PWM pin is the one of a moment.
@@ -946,15 +946,17 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             .Where(pin => pin.Direction == Core.Channel.ChannelDirection.Output && !pin.IsPwmEnabled).ToList();
         if (outputs.Count == 0) { return; }
 
+        IReadOnlySet<int>? high = null;
         try
         {
-            var high = coreDevice.GetHighDigitalChannelsAsync().GetAwaiter().GetResult();
-            foreach (var pin in outputs) { pin.ShowLevelOfBoard(high.Contains(pin.Index)); }
+            high = coreDevice.GetHighDigitalChannelsAsync().GetAwaiter().GetResult();
         }
         catch (Exception ex) when (!IsConnectionFatal(coreDevice, ex))
         {
-            AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}. They can show LOW and be HIGH.");
+            AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}.");
         }
+
+        foreach (var pin in outputs) { pin.ShowLevelOfBoard(high?.Contains(pin.Index)); }
     }
 
     /// <summary>

@@ -247,7 +247,11 @@ public class DigitalChannel : AbstractChannel
 
     /// <summary>The owner handed Core an output-level command for this pin.</summary>
     // Downstream-only: no upstream counterpart.
-    internal void NoteOutputCommand() => Interlocked.Increment(ref _outputCommands);
+    internal void NoteOutputCommand()
+    {
+        Interlocked.Increment(ref _outputCommands);
+        IsLevelUnknown = false;
+    }
 
     /// <summary>
     /// A parked PWM enable or disable has gone out. A disable zeroes the pin's stored output level
@@ -332,9 +336,13 @@ public class DigitalChannel : AbstractChannel
         OnPropertyChanged(nameof(PwmDutyCyclePercent));
     }
 
-    /// <summary>Shows the level that the board drives on this output. Sends nothing.</summary>
+    /// <summary>Shows the level that the board drives on this output, or that it is unknown. Sends nothing.</summary>
     // Downstream-only: no upstream counterpart.
-    internal void ShowLevelOfBoard(bool isHigh) => HydrateIsDigitalOn(isHigh);
+    internal void ShowLevelOfBoard(bool? isHigh)
+    {
+        if (isHigh is { } level) { HydrateIsDigitalOn(level); }
+        else { IsLevelUnknown = true; }
+    }
 
     /// <summary>
     /// Shows an output that the board now reports as an input as INPUT and LOW, which is what a

@@ -413,20 +413,19 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
 {
     /// <summary>
     /// A board keeps an output HIGH after the app is gone. The next connect showed it as LOW. An input that reads
-    /// HIGH is not an output that is on. With no answer the board must still connect.
+    /// HIGH is not an output that is on.
     /// </summary>
     [Theory]
     [InlineData("24\r\n", true)]
     [InlineData("16\r\n", false)]
-    [InlineData(null, false)]
-    public void A_connect_shows_the_level_that_the_board_drives(string? answer, bool isHigh)
+    public void A_connect_shows_the_level_that_the_board_drives(string answer, bool isHigh)
     {
         const string question = "DIO:PORt:STATe?";
         var status = BoardStatus();
         status.DigitalPortDir = Outputs(3);
         var board = ScriptedReplyTransport.Board(status);
         var transport = new ScriptedReplyTransport(command =>
-            command == question ? answer is null ? null : System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+            command == question ? System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
         var device = new ScriptedWifiDevice(transport);
         try
         {
@@ -436,6 +435,55 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
             Assert.False(Pin(device, 4).IsDigitalOn);
             Assert.Single(transport.Commands, question);
             Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A board that gives no level still connects, and the pin must not show the one from before, or LOW. A choice of
+    /// LOW goes out then, although the app had LOW all the time.
+    /// </summary>
+    [Fact]
+    public async Task A_level_that_the_board_does_not_give_shows_as_unknown_until_the_user_sets_one()
+    {
+        const string question = "DIO:PORt:STATe?";
+        string? answer = "8\r\n";
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3, 5);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == question ? answer is null ? null : System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            Assert.True(Pin(device, 3).IsLevelHigh);
+            device.Disconnect();
+
+            answer = null;
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            using var tile = new Daqifi.Desktop.ViewModels.ChannelTileViewModel(Pin(device, 3), null, "Board", false);
+            Assert.All([Pin(device, 3), Pin(device, 5)], pin =>
+            {
+                Assert.True(pin.IsLevelUnknown);
+                Assert.False(pin.IsLevelHigh);
+                Assert.False(pin.IsLevelLow);
+            });
+            Assert.Equal("UNKNOWN", tile.Value);
+            Assert.False(tile.ShowDriveToggle);
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+
+            Pin(device, 3).IsLevelHigh = true;
+            Pin(device, 5).IsLevelLow = true;
+            await Sent(() => transport.Commands, "DIO:PORt:STATe 3,1");
+            await Sent(() => transport.Commands, "DIO:PORt:STATe 5,0");
+            Assert.True(Pin(device, 3).IsLevelHigh);
+            Assert.True(Pin(device, 5).IsLevelLow);
+            Assert.Equal("HIGH", tile.Value);
+            Assert.True(tile.ShowDriveToggle);
         }
         finally
         {

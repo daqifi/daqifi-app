@@ -171,6 +171,26 @@ internal static partial class AvaloniaCapture
             vm.CloseSettingsCommand.Execute(null);
             Pump();
         }
+
+        // Nobody knows the level: the page says so, and neither state looks chosen.
+        vm.SelectedChannel = new PosedChannel("DIO0", ChannelType.Digital)
+        {
+            ChannelColorBrush = vm.Palette[0],
+            IsOutput = true,
+            IsLevelUnknown = true,
+        };
+        vm.IsSettingsOpen = true;
+        Pump();
+        if (Find<TextBlock>(view, "OutputLevelUnknownText") is not { IsEffectivelyVisible: true })
+        {
+            problems.Add("an output with an unknown level does not say so");
+        }
+        foreach (var id in new[] { "OutputStateLowRadio", "OutputStateHighRadio" })
+        {
+            if (Find<RadioButton>(view, id) is not { IsChecked: false }) { problems.Add($"{id} is chosen, and the level is unknown"); }
+        }
+        vm.CloseSettingsCommand.Execute(null);
+        Pump();
         return problems;
     }
 
