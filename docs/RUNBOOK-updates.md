@@ -31,6 +31,24 @@ flowchart LR
 
 ## Results
 
+### 2026-12-31: v4.2.0-beta.2 and v4.1.1 → v4.2.0-beta.3
+
+v4.2.0-beta.3 is commit `ed5ed357`. It adds a database column (`Sessions.PartialSourceLogPath`). Tested two
+times: with the draft from a local feed, and from GitHub after the beta was published at 04:42 UTC. Windows
+was a GitHub runner with Windows Server, x64 ([how](#without-a-windows-computer)).
+
+| | Windows, per-user | macOS, arm64 |
+|---|---|---|
+| 4.2.0-beta.2 to beta 3 | Pass, both feeds | Pass, both feeds |
+| 4.1.1 to beta 3, "Receive beta updates" on | Pass, both feeds | Pass, both feeds |
+| 4.1.1 with "Receive beta updates" off, from GitHub | Pass: "Up to date", nothing offered | The same |
+| New installation, demo recording and export | Pass | Not tested |
+| After the update, beta 2 and 4.1.1 open the data again | Not tested | Pass: they export the recordings with the same CSV |
+
+Pass has the same meaning as in the run of v4.1.1. On Windows, 4.1.1 had a recording that the test wrote into
+its database. In the minutes after publishing, the Mac app showed "Release notes unavailable" for a few
+seconds before the notes came. Not tested: the machine install, Windows on ARM, an Intel Mac and Linux.
+
 ### 2026-12-30: v4.2.0-beta.1 and v4.0.2 → v4.2.0-beta.2
 
 v4.2.0-beta.2 is commit `dfe52757`. The updater did not change since v4.2.0-beta.1, so only the normal
