@@ -592,8 +592,7 @@
                                     <TextBlock Text="{Binding DbLogger.Comparison.ComparedSession.Name}" FontSize="11" FontWeight="SemiBold"
                                                ToolTip.Tip="{Binding DbLogger.Comparison.ComparedSession.Name}"
                                                Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"
-                                               MaxWidth="260" TextTrimming="CharacterEllipsis"/>
-                                    <TextBlock Text="  ·  " FontSize="11" Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
+                                               MaxWidth="260" TextTrimming="CharacterEllipsis" Margin="0,0,12,0"/>
                                     <StackPanel Orientation="Horizontal">
                                         <TextBlock Text="SHIFT (S)" FontSize="9" FontWeight="SemiBold"
                                                    Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center" Margin="0,1,5,0"/>
@@ -603,7 +602,7 @@
                                                  AutomationProperties.AutomationId="ComparisonShiftBox"
                                                  AutomationProperties.Name="Shift of the compared session in seconds"
                                                  ToolTip.Tip="Move the compared session to the right, in seconds. A minus moves it to the left."
-                                                 FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center"/>
+                                                 FontSize="11" Padding="6,2" MinHeight="22" Width="64" VerticalAlignment="Center" VerticalContentAlignment="Center"/>
                                         <Button Theme="{StaticResource PlotIconButton}" Margin="4,0,0,0"
                                                 Command="{Binding DbLogger.Comparison.LineUpCommand}"
                                                 AutomationProperties.AutomationId="LineUpButton"
@@ -1010,13 +1009,14 @@
                                                         <TextBlock Grid.Column="4" Text="{Binding VisibleStats.PeakToPeakText}" Classes="statValue"/>
                                                     </Grid>
                                                     <!-- What is different from the compared session. As high as the row above, for the
-                                                         wheel and the snap points. -->
+                                                         wheel and the snap points. It names the channel: in a low window it can be the only row. -->
                                                     <Grid IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                           Background="Transparent"
                                                           Height="18"
                                                           ColumnDefinitions="*,Auto,Auto,Auto,Auto"
                                                           ToolTip.Tip="{Binding Change.ToolTipText}">
-                                                        <TextBlock Text="Change" FontSize="9" Margin="31,0,0,0"
+                                                        <TextBlock Text="{Binding ChannelName, StringFormat='Change of {0}'}" FontSize="9" Margin="31,0,0,0"
+                                                                   TextTrimming="CharacterEllipsis"
                                                                    Foreground="{DynamicResource TextTertiary}" VerticalAlignment="Center"/>
                                                         <DockPanel Grid.Column="1" Classes="statFirst">
                                                             <TextBlock Text="{Binding Change.MinText}" Classes="statValue change" Width="NaN"/>

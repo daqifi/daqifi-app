@@ -71,7 +71,10 @@ internal static partial class HeadlessBench
         var rows = main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "StatsScroll");
         main.MouseWheel(rows.TranslatePoint(new Point(40, 9), main)!.Value, new Vector(0, -1));
         PumpFor(TimeSpan.FromMilliseconds(300));
-        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18, $"the statistics are at {rows.Offset.Y} px after one notch", null);
+        var first = rows.GetVisualDescendants().OfType<TextBlock>()
+            .FirstOrDefault(t => t.IsEffectivelyVisible && t.TranslatePoint(new Point(0, t.Bounds.Height / 2), rows) is { Y: > 0 and < 18 })?.Text;
+        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18 && first == "Change of AI0",
+            $"the statistics are at {rows.Offset.Y} px after one notch, and the first row is \"{first}\"", null);
 
         var box = (TextBox)ByAutomationId(main, "ComparisonShiftBox")!;
         box.Focus();
@@ -82,6 +85,13 @@ internal static partial class HeadlessBench
         var moved = PumpUntil(() => item.Change?.MeanText != meanBefore, TimeSpan.FromSeconds(5));
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
+
+        // No number: the box goes back to the shift that the plot still has.
+        box.SelectAll();
+        main.KeyTextInput("abc");
+        main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Step(1, "COMPARE", "no-number", box.Text == "0.4", $"after \"abc\" the box says \"{box.Text}\"", null);
 
         shell.DbLogger.Comparison.ComparisonShiftText = "0";
         Click(main, (Button)ByAutomationId(main, "LineUpButton")!);
@@ -150,10 +160,13 @@ internal static partial class HeadlessBench
                 if (!control.IsEffectivelyVisible || !new Rect(host.Bounds.Size).Contains(place)) { problems.Add($"{width}x{height}: {id} is at {place}"); }
             }
 
+            var name = host.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("comparedName"));
+            if (name.TextLayout.TextLines[0].HasCollapsed) { problems.Add($"{width}x{height}: the name of the compared session is cut"); }
+
             Capture(host, $"compare-8-phone-{width}x{height}{(hasKeyboard ? "-keyboard" : "")}");
         }
 
-        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
+        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the name, the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
         KeyboardState.SetIsOpen((LoggedSessionsMobileView)host.Content!, false);
         (host.Width, host.Height) = (384, 700);
         PumpFor(TimeSpan.FromMilliseconds(300));

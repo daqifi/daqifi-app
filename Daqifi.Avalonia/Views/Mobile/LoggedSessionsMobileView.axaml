@@ -69,6 +69,11 @@
     <Style Selector="Grid.viewerName">
       <Setter Property="Grid.ColumnSpan" Value="2"/>
     </Style>
+    <!-- Portrait: the compared session has a line of its own. Beside the shift and its buttons, a 320 dp phone showed "vs B…". -->
+    <Style Selector="TextBlock.comparedName">
+      <Setter Property="Grid.ColumnSpan" Value="5"/>
+      <Setter Property="Margin" Value="0,6,0,4"/>
+    </Style>
     <Style Selector="StackPanel.viewerActions">
       <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="HorizontalAlignment" Value="Right"/>
@@ -118,6 +123,11 @@
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions">
       <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.comparedName">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
       <Setter Property="Margin" Value="0"/>
     </Style>
     <!-- A 44 dp touch target on a phone in landscape (#1201). -->
@@ -530,26 +540,26 @@
                 <Binding Path="!Lab.IsOpen" />
               </MultiBinding>
             </StackPanel.IsVisible>
-            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" MinHeight="44">
-              <TextBlock Text="{Binding Comparison.ComparedSession.Name, StringFormat='vs {0}', FallbackValue=''}"
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto">
+              <TextBlock Classes="comparedName" Text="{Binding Comparison.ComparedSession.Name, StringFormat='vs {0}', FallbackValue=''}"
                          TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                          FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
-              <TextBlock Grid.Column="1" Text="Shift (s)" Margin="8,0,6,0" VerticalAlignment="Center"
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="Shift (s)" Margin="8,0,6,0" VerticalAlignment="Center"
                          FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
-              <TextBox Grid.Column="2" Width="76" VerticalAlignment="Center"
+              <TextBox Grid.Row="1" Grid.Column="2" Width="76" VerticalAlignment="Center" VerticalContentAlignment="Center"
                        Text="{Binding Comparison.ComparisonShiftText, UpdateSourceTrigger=LostFocus}"
                        lab:EnterKey.Applies="True"
                        lab:EnterKey.Used="{Binding Comparison.ComparisonShiftText, Mode=OneWay}"
                        TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
                        AutomationProperties.AutomationId="ViewerShiftBox"
                        AutomationProperties.Name="Shift of the compared session in seconds" />
-              <Button Grid.Column="3" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
+              <Button Grid.Row="1" Grid.Column="3" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
                       Command="{Binding Comparison.LineUpCommand}"
                       AutomationProperties.AutomationId="ViewerLineUpButton"
                       AutomationProperties.Name="Line up the two sessions">
                 <i:Icon Value="mdi-magnet" FontSize="16" />
               </Button>
-              <Button Grid.Column="4" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
+              <Button Grid.Row="1" Grid.Column="4" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
                       Command="{Binding Comparison.StopComparingCommand}"
                       AutomationProperties.AutomationId="ViewerStopComparingButton"
                       AutomationProperties.Name="End the comparison">
