@@ -216,7 +216,7 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="*,Auto">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="*,Auto">
     <ScrollViewer x:Name="SessionList">
       <StackPanel Classes="paneContent" Spacing="14" Margin="16">
 
@@ -413,7 +413,8 @@
          The OxyPlot theme StyleInclude is wired app-wide in App.axaml, so PlotView renders on
          mobile too. TouchPlotController makes a drag pan and a pinch zoom (the stock controller
          does neither, #1129); a double tap shows all of the data again. -->
-    <Grid Grid.RowSpan="2" IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
+    <views:CoverGrid x:Name="Viewer" Grid.RowSpan="2" views:CoverGrid.IsCover="True" IsVisible="{Binding IsViewerOpen}" ZIndex="30"
+                     Background="{DynamicResource Surface}">
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
         <!-- Header: session name + Reset zoom + Share (#1019) + Close. The buttons' MinHeight is in
              the styles: 44 in landscape (#1201). -->
@@ -632,7 +633,7 @@
       </Grid>
 
       <!-- Which session to compare with. A tap on one starts it. -->
-      <Border x:Name="ComparisonPicker" IsVisible="{Binding IsPickingComparison}" ZIndex="1"
+      <Border x:Name="ComparisonPicker" IsVisible="{Binding IsPickingComparison}" ZIndex="1" views:CoverGrid.IsCover="True"
               Background="{DynamicResource Surface}">
         <DockPanel Margin="16,20,16,0">
           <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
@@ -672,10 +673,10 @@
           </ScrollViewer>
         </DockPanel>
       </Border>
-    </Grid>
+    </views:CoverGrid>
 
     <!-- The question before a delete or a delete of all sessions, topmost. -->
     <mobile:ConfirmQuestion Grid.RowSpan="2" ZIndex="40" DataContext="{Binding ConfirmOverlay}" />
     <mobile:SpreadsheetChoice Grid.RowSpan="2" ZIndex="40" DataContext="{Binding SpreadsheetChoice}" />
-  </Grid>
+  </views:CoverGrid>
 </UserControl>

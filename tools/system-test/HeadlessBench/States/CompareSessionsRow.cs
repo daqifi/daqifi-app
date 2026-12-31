@@ -1,4 +1,5 @@
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -126,12 +127,19 @@ internal static partial class HeadlessBench
         var opening = viewer.ViewSessionCommand.ExecuteAsync(after);
         PumpUntil(() => opening.IsCompleted, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(500));
+        var inViewer = ReadNames();
         Tap("ViewerCompareButton");
         var choices = host.GetVisualDescendants().OfType<Button>()
             .Where(b => b.IsEffectivelyVisible && ReferenceEquals(b.Command, viewer.CompareWithCommand)).ToList();
         Step(1, "COMPARE", "phone-pick", choices.Count == 1 && ((LoggingSession)choices[0].CommandParameter!).ID == before.ID,
             $"it offers {choices.Count} session", Capture(host, "compare-5-phone-pick"));
         if (choices.Count == 0) { host.Close(); return; }
+
+        // Only the page on top, not the one behind it.
+        var inPicker = ReadNames();
+        Step(1, "COMPARE", "phone-screen-reader",
+            inViewer.Contains("Compare with another session") && !inViewer.Contains("Delete all") && inPicker.Contains("Compare with") && !inPicker.Contains("Compare with another session"),
+            $"it reads {inViewer.Count} names in the viewer and {inPicker.Count} in the choice", null);
 
         TapOn(choices[0]);
         var item = viewer.ViewerChannels.First(i => i.ChannelName == "AI0");
@@ -175,6 +183,19 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         Step(1, "COMPARE", "phone-ended", viewer.SessionPlotModel!.Series.Count == 3 && item.Change is null, "the close button takes it away", null);
         host.Close();
+
+        List<string> ReadNames()
+        {
+            var names = new List<string>();
+            Read(ControlAutomationPeer.CreatePeerForElement(host));
+            return names;
+
+            void Read(AutomationPeer peer)
+            {
+                if (peer.GetName() is { Length: > 0 } name) { names.Add(name); }
+                foreach (var child in peer.GetChildren()) { Read(child); }
+            }
+        }
 
         void Tap(string id) => TapOn((Button)ByAutomationId(host, id)!);
 
