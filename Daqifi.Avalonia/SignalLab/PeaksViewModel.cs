@@ -85,6 +85,11 @@ public sealed partial class PeaksViewModel(SpectrumViewModel spectrum) : Observa
     [ObservableProperty]
     private string _exportProblem = string.Empty;
 
+    /// <summary>The lab looks at another part or another recording. The last result stays on the screen, but a file with it would be of the wrong one.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
+    private bool _isStale;
+
     public bool HasRows => Rows.Count > 0;
 
     public bool IsComparing => EarlierName.Length > 0;
@@ -148,7 +153,7 @@ public sealed partial class PeaksViewModel(SpectrumViewModel spectrum) : Observa
                 .Select(track => new PeakRow(null, track, LabFormat.Frequency(track.FrequencyHz, earlier.BinWidthHz), "—", "—", "gone")));
         }
 
-        _found = found;
+        (_found, IsStale) = (found, false);
         (Origin, Span, EarlierName) = (found.Origin, found.Span, earlier is null ? string.Empty : found.EarlierName ?? string.Empty);
         Message = rows.Count > 0 ? string.Empty : "No peak is high enough over the noise in this part.";
         // The peak that the user chose, also in the next part, channel or recording. Else the strongest one.
@@ -160,7 +165,7 @@ public sealed partial class PeaksViewModel(SpectrumViewModel spectrum) : Observa
 
     internal void ShowNothing(string message)
     {
-        _found = null;
+        (_found, IsStale) = (null, false);
         (Message, ExportProblem, EarlierName) = (message, string.Empty, string.Empty);
         (Rows, Selected) = ([], null);
     }
@@ -168,7 +173,9 @@ public sealed partial class PeaksViewModel(SpectrumViewModel spectrum) : Observa
     [RelayCommand]
     private void NextView() => IsDecibels = !IsDecibels;
 
-    [RelayCommand(CanExecute = nameof(HasRows))]
+    private bool CanExport => HasRows && !IsStale;
+
+    [RelayCommand(CanExecute = nameof(CanExport))]
     private async Task Export()
     {
         if (Signal is not { } signal) { return; }

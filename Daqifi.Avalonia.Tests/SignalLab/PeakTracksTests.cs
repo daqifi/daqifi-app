@@ -79,7 +79,10 @@ public sealed class PeakTracksTests : IDisposable
         Assert.False(lab.Peaks.IsComparing);
 
         lab.SetCompared(Compared(new ArrayRecording(earlier, Times(earlier.Length, Before)), shift: 2));
+        // The file must not have the table from before the comparison.
+        Assert.False(lab.Peaks.ExportCommand.CanExecute(null));
         await lab.Work;
+        Assert.True(lab.Peaks.ExportCommand.CanExecute(null));
 
         Assert.Equal("Yesterday", lab.Peaks.EarlierName);
         Assert.Equal(["50.4 Hz|+6.0 dB", "170.0 Hz|new", "300.0 Hz|gone"], lab.Peaks.Rows.Select(r => $"{r.Frequency}|{r.Change}").Select(OneDigit));

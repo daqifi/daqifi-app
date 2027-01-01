@@ -36,6 +36,7 @@ public sealed partial class RecordedLabViewModel
             return;
         }
 
+        Peaks.IsStale = true;
         var read = _last is { } kept && kept.Part == part ? kept.Samples : null;
         Run(isFast: read is not null && compared is null, token =>
         {
