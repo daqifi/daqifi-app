@@ -44,6 +44,9 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     /// <summary>How many sample times the board counted. Null: it does not say.</summary>
     private long? _timerTicks;
 
+    /// <summary>What the board could not write to the card, of 1,000 bytes.</summary>
+    private long _lostBytes;
+
     private readonly CoreStreamingDevice _core;
     private readonly ShellTestDevice _device;
     private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
@@ -58,7 +61,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         var board = ScriptedReplyTransport.Board(null);
         _transport = new ScriptedReplyTransport(command =>
             command == countQuery ? Encoding.ASCII.GetBytes(_errorCount + "\r\n")
-            : command == statsQuery && _timerTicks is { } ticks ? Encoding.ASCII.GetBytes($"TimerISRCalls={ticks}\r\nSampleLossPercent=0\r\n")
+            : command == statsQuery && _timerTicks is { } ticks ? Encoding.ASCII.GetBytes($"TotalBytesStreamed=1000\r\nSdDroppedBytes={_lostBytes}\r\nTimerISRCalls={ticks}\r\nSampleLossPercent=0\r\n")
             : board.ReplyFor(command))
         {
             IsUsbConnection = true,
@@ -340,6 +343,22 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(TimeSpan.FromHours(2))), saw: () => _shell.Status);
+    }
+
+    /// <summary>#1647: the log ran until the stop, but a part of it did not reach the card.</summary>
+    [Fact]
+    public async Task A_log_with_gaps_is_not_reported_as_a_normal_stop()
+    {
+        var clock = new ManualClock();
+        _device.SdLogClock = clock;
+        StartLogFromTheSheet(() => _device.StartSdCardLogging());
+        _timerTicks = 60L * _device.RunningStreamingFrequency;
+        _lostBytes = 240;
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(null, new SdLogLoss(0.24))), saw: () => _shell.Status);
     }
 
     /// <summary>The answer about the last log must not replace what the next start says.</summary>
