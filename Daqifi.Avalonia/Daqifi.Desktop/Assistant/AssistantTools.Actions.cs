@@ -458,6 +458,16 @@ internal sealed partial class AssistantTools
         if (given.Length > 100) { throw new AssistantRefusal("A test can have 100 steps."); }
         if (given.FirstOrDefault(s => !(s.AtSeconds >= 0 && s.AtSeconds < args.DurationSeconds)) is { } late) { throw new AssistantRefusal($"The step at {late.AtSeconds} s is not in the time of the test."); }
         var steps = given.OrderBy(s => s.AtSeconds).Select(s => new PlannedStep(s.AtSeconds, FindOutput(s.Output, all), s.Level)).ToList();
+        foreach (var ofOutput in steps.GroupBy(s => s.Output))
+        {
+            // A shorter level is over before its board can confirm it, so such a test would never pass.
+            var shortest = Math.Max(1, 3.0 / Math.Max(1, ofOutput.Key.Device.StreamingFrequency));
+            if (ofOutput.Select(s => s.At).Append(args.DurationSeconds).ToList() is var times && times.Zip(times.Skip(1)).Any(p => p.Second - p.First < shortest - 1e-9))
+            {
+                throw new AssistantRefusal($"Each step of {ofOutput.Key.Id} must hold for {shortest:0.###} s or longer, also the last one before the end of the test. The app needs this time to read the level back from the board.");
+            }
+        }
+
         var after = steps.Select(s => s.Output).Distinct().ToDictionary(o => o, _ => OutputLevel.Low);
         foreach (var level in args.LevelsAfter ?? [])
         {
@@ -518,6 +528,8 @@ internal sealed partial class AssistantTools
                 () => LoggingManager.Instance.PersistTestEndAsync(session, AssistantViewModel.AppClosed), WhyOver, Drive, access.Time, stop); }
             // The last second counts too: each board has to send something after the end.
             if (why.Length == 0) { why = await WaitForDataAsync(silence.LongestWait, "end"); }
+            // No result without each level.
+            if (why.Length == 0 && switched.Find(s => !s.IsConfirmed) is { } open) { why = NotConfirmed(open.Output, open.Level); }
         }
         catch (OperationCanceledException)
         {
@@ -573,11 +585,12 @@ internal sealed partial class AssistantTools
         {
             var hasData = silence.SentSinceNow();
             var start = access.Time.GetTimestamp();
-            while (!hasData())
+            while (!hasData() || switched.Exists(s => !s.IsConfirmed))
             {
                 if (stop.IsCancellationRequested) { return access.WhyStopped; }
                 if (WhyOver() is { Length: > 0 } over) { return over; }
-                if (access.Time.GetElapsedTime(start) > limit) { return $"A board sent no data at the {when} of the test."; }
+                if (access.Time.GetElapsedTime(start) > limit && !hasData()) { return $"A board sent no data at the {when} of the test."; }
+                // A level that is not confirmed yet has its own limit, which WhyOver tells.
                 await Task.Delay(Tick);
             }
 
@@ -602,12 +615,14 @@ internal sealed partial class AssistantTools
             return string.Empty;
         }
 
-        // The steps go on in the meantime. The next one of the same output replaces this one.
+        static string NotConfirmed(string output, OutputLevel level) => $"The board did not confirm that {output} went to {Written(level)}.";
+
+        // The steps go on in the meantime. When something else switches the output before the answer, nobody knows if it had the level.
         async void ConfirmAsync(int index, PlannedStep step)
         {
             var hasLevel = await access.Outputs.HasLevelAsync(step.Output.Pin, step.Level == OutputLevel.High, BoardSilence.Limit);
             if (hasLevel == true) { switched[index] = switched[index] with { IsConfirmed = true }; }
-            else if (hasLevel == false) { unconfirmed = $"The board did not confirm that {step.Output.Name} went to {Written(step.Level)}."; }
+            else if (unconfirmed.Length == 0) { unconfirmed = NotConfirmed(step.Output.Name, step.Level); }
         }
     }
 }

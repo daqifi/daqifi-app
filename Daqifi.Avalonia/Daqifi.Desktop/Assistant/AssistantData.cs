@@ -235,7 +235,7 @@ internal sealed record RunTestArgs
     [Description("How long to record, 1 to 3600 seconds after the first sample.")]
     public required double DurationSeconds { get; init; }
 
-    [Description("When to switch which output. The person sees all steps in one question and can say no.")]
+    [Description("When to switch which output. Each level must hold for 1 second or longer. The person sees all steps in one question and can say no.")]
     public OutputStep[]? OutputSteps { get; init; }
 
     [Description("The level of each output after the test. It is low when you leave it out.")]

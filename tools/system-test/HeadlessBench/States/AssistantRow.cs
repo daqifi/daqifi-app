@@ -53,7 +53,7 @@ internal static partial class HeadlessBench
 
             // Outputs: an input is refused, a NO does nothing, a YES does the steps of the question.
             var pin = shell.ConnectedDevices[0].DataChannels.OfType<DigitalChannel>().First();
-            const string steps = """{"name":"Relay","channels":["AI0"],"durationSeconds":2,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"},{"atSeconds":1,"output":"DIO0","level":"low"}],"levelsAfter":[{"output":"DIO0","level":"high"}]}""";
+            const string steps = """{"name":"Relay","channels":["AI0"],"durationSeconds":3,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"},{"atSeconds":1.5,"output":"DIO0","level":"low"}],"levelsAfter":[{"output":"DIO0","level":"high"}]}""";
             var onInput = Work("run_test", steps);
             Step(1, row, "input-stays-input", State(onInput) == "failed" && !pin.IsOutput, Message(onInput), null);
             pin.IsOutput = true;
@@ -75,6 +75,23 @@ internal static partial class HeadlessBench
             var marks = Ask("get_recording", $$"""{"recordingId":{{ran.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId")}}}""").Value?.GetProperty("marks").GetArrayLength();
             var confirmed = ran.Value?.GetProperty("result").GetProperty("outputs").EnumerateArray().Count(o => o.GetProperty("isConfirmed").GetBoolean());
             Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && confirmed == 2 && pin.IsDigitalOn, $"the board confirmed {confirmed} steps, {marks} marks in the recording, and DIO0 has the level for after the test", null);
+
+            // INV-AI-12: a level that is too short to read back is refused, and one that something else replaced is no pass.
+            var quick = Work("run_test", """{"name":"Quick","channels":["AI0"],"durationSeconds":2,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"},{"atSeconds":0.6,"output":"DIO0","level":"low"}]}""");
+            Step(1, row, "too-quick", State(quick) == "failed" && Message(quick).Contains("must hold for 1 s", StringComparison.Ordinal), Message(quick), null);
+            pin.IsDigitalOn = false;
+            waits = Ask("run_test", """{"name":"Replaced","channels":["AI0"],"durationSeconds":3,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            pin.PropertyChanged += SwitchBack;
+            Click(main, card.FindControl<Button>("Yes")!);
+            var replaced = Finish(waits);
+            pin.PropertyChanged -= SwitchBack;
+            PumpUntil(() => shell.DbLogger.Lab.Test is { Verdict: not null, Name: "Replaced" }, TimeSpan.FromSeconds(10));
+            var keptReplaced = LoggingManager.Instance.LoggingSessions.FirstOrDefault(s => s.Name == "Replaced")?.TestEndedEarly;
+            var replacedResult = replaced.Value is { } r && r.TryGetProperty("result", out var ofReplaced) ? ofReplaced : default;
+            Step(1, row, "replaced-step", State(replaced) == "failed" && replacedResult.ValueKind == JsonValueKind.Object
+                && replacedResult.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && keptReplaced is { Length: > 0 } && shell.DbLogger.Lab.Test is { IsIncomplete: true, Name: "Replaced" },
+                $"{Message(replaced)} The recording keeps: {keptReplaced}", null);
 
             // INV-AI-5: a recording of the person.
             shell.IsRecording = true;
@@ -231,6 +248,15 @@ internal static partial class HeadlessBench
 
         string LiveId(string end) => Ask("list_channels").Value?.GetProperty("channels").EnumerateArray()
             .Select(c => c.GetProperty("id").GetString()!).First(id => id.EndsWith(end, StringComparison.Ordinal)) ?? end;
+
+        // Something else switches the output just after the step.
+        static void SwitchBack(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName == nameof(DigitalChannel.IsDigitalOn) && sender is DigitalChannel { IsDigitalOn: true } output)
+            {
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => output.IsDigitalOn = false);
+            }
+        }
 
         void FailAtHigh(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
