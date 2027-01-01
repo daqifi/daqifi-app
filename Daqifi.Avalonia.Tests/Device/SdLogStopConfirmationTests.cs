@@ -59,7 +59,7 @@ public sealed class SdLogStopConfirmationTests
         Assert.False(await board.Device.ConfirmSdCardLoggingStoppedAsync(cancellation.Token));
     }
 
-    /// <summary>A connected board that answers only the error count, with what the test gives.</summary>
+    /// <summary>A connected board that answers who it is, and the error count with what the test gives.</summary>
     private sealed class Board : IDisposable
     {
         private readonly ScriptedReplyTransport _transport;
@@ -74,7 +74,9 @@ public sealed class SdLogStopConfirmationTests
         {
             var count = ScpiMessageProducer.GetSystemErrorCount.Data.Trim();
             _transport = new ScriptedReplyTransport(command =>
-                command == count && Answers!() is { } answer ? Encoding.ASCII.GetBytes(answer) : null)
+                command == count && Answers!() is { } answer ? Encoding.ASCII.GetBytes(answer)
+                : command == "*IDN?" ? Encoding.ASCII.GetBytes(ScriptedReplyTransport.Identification + "\r\n")
+                : null)
             {
                 IsUsbConnection = true,
             };

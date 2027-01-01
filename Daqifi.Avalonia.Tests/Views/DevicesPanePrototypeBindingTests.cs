@@ -39,6 +39,15 @@ public class DevicesPanePrototypeBindingTests
         Assert.Equal("•", box.Attribute("PasswordChar")?.Value);
     }
 
+    /// <summary>LOG TO DEVICE is off for a WiFi device. A tool tip doesn't show on a button that is off without this.</summary>
+    [Fact]
+    public void The_button_that_logs_to_the_device_says_why_it_is_off()
+    {
+        var button = Assert.Single(Elements(), e => e.Attribute("AutomationProperties.AutomationId")?.Value == "LoggingModeLogToDevice");
+        Assert.Contains("requires USB", button.Attribute("ToolTip.Tip")?.Value, StringComparison.Ordinal);
+        Assert.Equal("True", button.Attribute("ToolTip.ShowOnDisabled")?.Value);
+    }
+
     private static IEnumerable<XElement> Elements() =>
         XDocument.Parse(BindingFacts.Source(View)).Root!.Descendants();
 

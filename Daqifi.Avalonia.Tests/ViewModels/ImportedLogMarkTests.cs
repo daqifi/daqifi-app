@@ -144,6 +144,24 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.DoesNotContain(vm.DeviceFiles, f => f.IsImported);
     }
 
+    /// <summary>Without a mark, the log looked like one that the app doesn't have, and a second import made a second recording.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_log_of_which_the_app_has_a_part_has_its_own_mark(bool hasAllToo)
+    {
+        Store(new LoggingSession { Name = "Part", SessionStart = StartA, SourceDeviceSerial = Serial, PartialSourceLogPath = FileA, SourceLogBytes = LogBytes });
+        if (hasAllToo)
+        {
+            Store(new LoggingSession { Name = "All", SessionStart = StartA, SourceDeviceSerial = Serial, SourceLogPath = FileA, SourceLogBytes = LogBytes });
+        }
+
+        var vm = await Pane(FileA, FileB);
+
+        Assert.Equal([!hasAllToo, false], vm.DeviceFiles.Select(f => f.IsOnlyPartlyImported));
+        Assert.Equal([hasAllToo, false], vm.DeviceFiles.Select(f => f.IsImported));
+    }
+
     [Fact]
     public async Task A_refresh_reads_the_marks_again()
     {

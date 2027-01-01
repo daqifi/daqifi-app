@@ -57,6 +57,7 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         _core = new TestCoreDevice("sd-ended", _transport);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 1, AnalogInRes = 65535 });
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.10.0" };
         _device = new SdDevice(_core) { DeviceSerialNo = "SD-ENDED", SdLogClock = _clock, StreamingFrequency = RateHz };
         _viewModel.ConnectedDevices.Add(_device);
     }
@@ -249,6 +250,26 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         if (goesOn) { Assert.Empty(sent); }
         Assert.Equal(stops, sent.Contains(ScpiMessageProducer.StopStreaming.Data.Trim()));
         Assert.Equal(goesOn || stops, _device.IsDisconnected);
+    }
+
+    /// <summary>After a stop, the app says that a part of the log is missing. After "Stop and disconnect" it said nothing.</summary>
+    [Theory]
+    [InlineData(18_399, "A part of the log on the SD card is missing: the device could not write about 24 % of it. If this happens again, " +
+        "record with Stream to App. To get the rest, connect the device again, then open Logged Data, DAQiFi SD CARD.")]
+    [InlineData(0, null)]
+    public async Task A_disconnect_that_stops_a_log_says_when_a_part_is_missing(long lostBytes, string? warning)
+    {
+        var messages = new MessageBoxes(MessageBoxResult.No);
+        _viewModel.MessageBox = messages;
+        _stats = StatsAfter(TimeSpan.FromMinutes(1), lostBytes: lostBytes);
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        _viewModel.IsRecording = true;
+        _clock.Advance(TimeSpan.FromMinutes(1));
+
+        await _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
+
+        Assert.True(_device.IsDisconnected);
+        Assert.Equal(warning is null ? [] : new[] { warning }, messages.Shown.Skip(1));
     }
 
     /// <summary>The device can record before the app knows it. Without the wait, the disconnect ended that log and did not ask.</summary>

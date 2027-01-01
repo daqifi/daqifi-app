@@ -67,7 +67,7 @@ public class UsbStreamingDeviceConnectTests
 
         var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
         Assert.Contains("did not report its channel configuration within 8s.", timeout.Message, StringComparison.Ordinal);
-        Assert.False(timeout.IsDeviceResponding);
+        Assert.Equal(ScriptedReplyTransport.Identification, timeout.IdentificationReply);
         Assert.True(transport.Commands.Count(command => command == StatusQuery) > 1,
             "Core re-sends the status request while it waits.");
     }

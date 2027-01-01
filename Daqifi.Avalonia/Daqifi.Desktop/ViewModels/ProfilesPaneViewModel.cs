@@ -756,6 +756,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             if (anyActive != null) DeactivateProfile(anyActive);
             notApplied = ApplyProfileToDevices(profile, newMatches);
+            // Also with a part that the app could not apply: the drawer says that, and the page this.
+            Notice = Setups.AlarmsOffNotice(profile.Name, newMatches.Values);
         });
         if (notApplied != null) ShowError(profile, notApplied);
     }
@@ -1058,7 +1060,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         return NotAppliedMessage(profile.Name, resolved
             .SelectMany(r => r.Entry.Channels.Where(e => e.IsChannelActive).Select(entry => (
                 Entry: entry,
-                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({r.Device.DeviceDisplayName})",
+                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({DeviceLabels.For(r.Device)})",
                 Channel: (IChannel?)r.Channels.FirstOrDefault(c => ReferenceEquals(c.Entry, entry)).Channel))));
     }
 

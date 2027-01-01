@@ -557,6 +557,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     {
         public int Starts { get; private set; }
         public int Stops { get; private set; }
+        public RecordingResult Result { get; set; } = new("Session_1", 0, null);
 
         public string? Start(IReadOnlyList<IChannel> channels)
         {
@@ -571,7 +572,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
         public Task<RecordingResult> StopAsync()
         {
             Stops++;
-            return Task.FromResult(new RecordingResult("Session_1", 0, null));
+            return Task.FromResult(Result);
         }
     }
 

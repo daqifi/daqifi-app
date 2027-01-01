@@ -2321,7 +2321,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopStorageMonitor();
         _recordingStartedDuringStream = false;
         IsRecording = false;
-        _result.Save(Recorder, earlyEnd);
+        _result.Save(Recorder, earlyEnd, string.Join(" ", _missingBoards.Select(board => board.Short)));
     }
 
     /// <inheritdoc cref="RecordingResultNotice.SaveTask"/>
@@ -2948,6 +2948,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             device.MayRetrySdCardLog = true;
         }
 
+        string? faultOfLog = null;
         if (IsLoggingToDevice)
         {
             var answer = await TakeOverQuestionOverlay.ShowChoiceAsync(
@@ -2956,11 +2957,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The cable can come out while the question is open.
             if (answer == ConfirmChoice.Cancel || _disposed || !ReferenceEquals(_connected, device)) { return; }
             device.KeepsSdCardLogOnDisconnect = answer == ConfirmChoice.Affirmative;
+            if (!device.KeepsSdCardLogOnDisconnect)
+            {
+                Status = DaqifiViewModel.StoppingSdCardLogNotice;
+                faultOfLog = await DaqifiViewModel.EndSdCardLogBeforeDisconnectAsync(device);
+                if (_disposed || !ReferenceEquals(_connected, device)) { return; }
+            }
         }
 
         if (HasSeveralBoards && BoardOf(device) is { } board)
         {
             DisconnectOneOfSeveral(board);
+            if (faultOfLog is not null) { Status = $"Disconnected from {name}. {faultOfLog}"; }
             return;
         }
 
@@ -2972,6 +2980,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ReleaseDevice(device);
 
         Status = keepsLog ? DisconnectDuringCardLogQuestion.KeptStatus(name)
+            : faultOfLog is not null ? $"Disconnected from {name}. {faultOfLog}"
             : Devices.Count > 0
             ? $"Disconnected from {name}. Tap a device to connect again."
             : $"Disconnected from {name}. Tap Scan to find devices.";

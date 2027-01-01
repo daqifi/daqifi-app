@@ -70,7 +70,7 @@ public sealed class Hdf5ExportTests : IDisposable
         Assert.Contains("2 gaps", Text(file, "note"));
         Assert.Equal("Kiln rig", Text(file, "device"));
         Assert.Equal(ResearchRecordings.SERIAL, Text(file, "serial_number"));
-        Assert.Equal(1_000, file.Attribute("sample_rate_hz").Read<long>());
+        Assert.Equal(250, file.Attribute("sample_rate_hz").Read<double>());
         var tank = file.Dataset("Tank _ inlet");
         Assert.Equal(("Tank / inlet", "°C", "AI5", "analog"), (Text(tank, "long_name"), Text(tank, "units"), Text(tank, "input"), Text(tank, "kind")));
         Assert.False(file.Dataset("DIO3").AttributeExists("units"));
