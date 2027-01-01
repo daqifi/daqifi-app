@@ -74,6 +74,8 @@ public class LoggingSession : ObservableObject
             {
                 OnPropertyChanged(nameof(IsIncompleteImport));
                 OnPropertyChanged(nameof(IncompleteImportTooltip));
+                OnPropertyChanged(nameof(IsPartialImport));
+                OnPropertyChanged(nameof(PartialImportTooltip));
                 OnPropertyChanged(nameof(AccessibilitySummary));
             }
         }
@@ -144,7 +146,8 @@ public class LoggingSession : ObservableObject
     /// <summary>
     /// The path of that log when it holds data that this session has not, such as a last record that was cut.
     /// <see cref="SourceLogPath"/> is null then, because the user must not delete such a log as one that is in the
-    /// app completely. Null for an import by an earlier version. Downstream addition.
+    /// app completely. Only the name of the file for a file of this computer, and for a log whose name does not say
+    /// when it was made; <see cref="SourceLogBytes"/> is null then. Null for an import by an earlier version. Downstream addition.
     /// </summary>
     public string? PartialSourceLogPath { get; set; }
 
@@ -237,6 +240,27 @@ public class LoggingSession : ObservableObject
                 + "every reading of this one. ")
           + "If both sessions stay, compare them before you delete one."
         : string.Empty;
+
+    /// <summary>
+    /// True when the import read its file to the end and left data out, such as a row that it could not read. The
+    /// report of the import says it one time; this is the mark that stays. Downstream addition.
+    /// </summary>
+    [NotMapped]
+    public bool IsPartialImport => !IsIncompleteImport && PartialSourceLogPath != null;
+
+    /// <summary>What the partial-import chip says on hover. Empty without the chip. Downstream addition.</summary>
+    [NotMapped]
+    public string PartialImportTooltip => IsPartialImport
+        ? $"{LEFT_OUT_NOTE} Keep the original file, {PartialSourceLogPath}."
+        : string.Empty;
+
+    private const string LEFT_OUT_NOTE = "Some data of the original file is not in this recording, because the app could not use it.";
+
+    /// <summary>What an exported file says about the import of this recording, or null when nothing is missing. Downstream addition.</summary>
+    [NotMapped]
+    public string? ImportNote => IsIncompleteImport ? "The import of this recording did not finish, so its end is missing."
+        : IsPartialImport ? LEFT_OUT_NOTE
+        : null;
 
     public virtual ICollection<DataSample> DataSamples { get; set; } = new List<DataSample>();
 
@@ -490,6 +514,11 @@ public class LoggingSession : ObservableObject
             if (IsIncompleteImport)
             {
                 parts.Add("incomplete import");
+            }
+
+            if (IsPartialImport)
+            {
+                parts.Add("partial import, some data was left out");
             }
 
             // The same for the GAPS chip (#662).

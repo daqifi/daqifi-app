@@ -287,6 +287,7 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([false, true], vm.DeviceFiles.Select(f => f.IsImported));
         Assert.Contains("incomplete", string.Join(' ', _messages.Shown.Select(m => m.Title + m.Text)), StringComparison.OrdinalIgnoreCase);
         Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
+        Assert.Equal([true, false], Stored().OrderBy(s => s.SessionStart).Select(s => s.IsPartialImport));
     }
 
     /// <summary>A card with cut recordings gave one more copy of each with every IMPORT ALL.</summary>

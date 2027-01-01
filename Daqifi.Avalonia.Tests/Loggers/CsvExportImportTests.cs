@@ -79,6 +79,7 @@ public sealed class CsvExportImportTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(0, result.RowsSkipped);
+        Assert.False(result.Session.IsPartialImport);
         var outcome = SdCardImportReport.DescribeImport("source.csv", result);
         Assert.Equal("Import Complete", outcome.Title);
         Assert.DoesNotContain("could not be read", outcome.Message);
@@ -397,6 +398,40 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(3, result.RowsSkipped);
         Assert.Equal(3, result.SamplesImported);
         Assert.Equal("Partial Import", SdCardImportReport.DescribeImport("edited.csv", result).Title);
+
+        // The report goes away. The mark stays, also after a restart, and no log on a card counts as imported for it.
+        using var context = Contexts().CreateDbContext();
+        Assert.All([result.Session, context.Sessions.Single(s => s.ID == result.Session.ID)], session =>
+        {
+            Assert.True(session.IsPartialImport);
+            Assert.Contains("edited.csv", session.PartialImportTooltip, StringComparison.Ordinal);
+            Assert.Contains("partial import", session.AccessibilitySummary, StringComparison.Ordinal);
+            Assert.Contains("original file", session.ImportNote, StringComparison.Ordinal);
+            Assert.Null(session.SourceLogBytes);
+        });
+    }
+
+    /// <summary>The system can end the app in the middle of an import. What is stored by then must not read as volts.</summary>
+    [Fact]
+    public async Task Raw_counts_are_marked_with_the_first_samples()
+    {
+        var path = Path.Combine(_root, "raw.csv");
+        File.WriteAllLines(path,
+            ["Time,AI0 (raw counts)", .. Enumerable.Range(0, SdCardSessionImporter.BatchSize * 2).Select(i => $"{Start.AddMilliseconds(i * 10):O}+00:00,{i}")]);
+        var marks = new List<bool>();
+
+        await Importer().ImportFromFileAsync(path, new AfterEachBatch(() =>
+        {
+            using var context = Contexts().CreateDbContext();
+            marks.Add(context.Sessions.Single().AnalogValuesAreRawCounts);
+        }));
+
+        Assert.Equal([true, true], marks);
+    }
+
+    private sealed class AfterEachBatch(Action look) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) => look();
     }
 
     /// <summary>One device whose channels have " · " in their names is still one device.</summary>

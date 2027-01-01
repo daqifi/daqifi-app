@@ -20,8 +20,8 @@ public sealed record SharedPageOptions
     /// </summary>
     public TimeSpan UtcOffset { get; init; }
 
-    /// <summary>True when the session is only the first part of a log (<c>LoggingSession.IsIncompleteImport</c>).</summary>
-    public bool IsIncomplete { get; init; }
+    /// <summary>What is missing when the session has only a part of a log (<c>LoggingSession.ImportNote</c>), or null.</summary>
+    public string? ImportNote { get; init; }
 
     /// <summary>The separator of the CSV file that the page saves.</summary>
     public char CsvDelimiter { get; init; } = ',';

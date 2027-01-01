@@ -98,7 +98,9 @@ public partial class SdCardSessionImporter
         }
         else
         {
-            persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file));
+            var leftOutOf = rowsSkipped > 0 ? fileName : null;
+            persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file), leftOutOf);
+            if (persisted) { session.PartialSourceLogPath = leftOutOf; }
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
                 writer.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
@@ -370,7 +372,7 @@ public partial class SdCardSessionImporter
         private void Flush()
         {
             _commitFailed = true; // until it did not
-            _importer._sessions.CommitBatch(_session, _batch, _ct);
+            _importer._sessions.CommitBatch(_session, _batch, _ct, RawCounts(_file));
             _commitFailed = false;
             Written += _batch.Count;
             _batch.Clear();

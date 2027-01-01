@@ -499,7 +499,7 @@ public sealed class SharedPageWriter
         Fact("Gaps", !known ? "not known, because the recording does not store its rate"
             : most == 0 ? "none"
             : most.ToString("N0", CultureInfo.InvariantCulture) + (most == 1 ? " time" : " times") + " without readings");
-        if (_options.IsIncomplete) { Fact("Note", "Only a part of the log: its import did not finish"); }
+        if (_options.ImportNote is { } note) { Fact("Note", note); }
 
         void Fact(string name, string value) => Text(output, $"<div><dt>{Html(name)}</dt><dd><bdi>{Html(value)}</bdi></dd></div>\n");
     }
