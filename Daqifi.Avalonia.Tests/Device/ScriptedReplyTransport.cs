@@ -63,7 +63,7 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
         return new ScriptedReplyTransport(command =>
             command == errorQuery ? Encoding.ASCII.GetBytes("0,\"No error\"\r\n")
             : IsConnectQuestion(command) ? Encoding.ASCII.GetBytes(ConnectAnswer(null) + "\r\n")
-            : command == "*IDN?" && status != null ? Encoding.ASCII.GetBytes(Identification + "\r\n")
+            : command == "*IDN?" ? Encoding.ASCII.GetBytes(Identification + "\r\n")
             : command == "SYSTem:StreamData?" ? Encoding.ASCII.GetBytes("0\r\n")
             : command == "SYSTem:POWer:STATe?" ? Encoding.ASCII.GetBytes("1\r\n")
             : command == errorCountQuery ? Encoding.ASCII.GetBytes("0\r\n")
