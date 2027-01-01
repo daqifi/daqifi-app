@@ -1,5 +1,7 @@
+using System.Globalization;
 using System.IO;
 using System.Runtime.ExceptionServices;
+using System.Text.RegularExpressions;
 using Daqifi.Desktop.Common.Loggers;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -10,7 +12,7 @@ namespace Daqifi.Desktop.Logger;
 /// Handles database migration at application startup, including upgrade path
 /// for existing databases created by <c>EnsureCreated()</c>.
 /// </summary>
-public static class DatabaseMigrator
+public static partial class DatabaseMigrator
 {
     #region Constants
     private const string INITIAL_MIGRATION_ID = "20250812090000_InitialSQLiteMigration";
@@ -1524,7 +1526,7 @@ public static class DatabaseMigrator
     /// <returns>The backup file path, or null if no backup was created.</returns>
     internal static string? BackupDatabase(string databasePath, Func<string, long>? freeSpace = null)
     {
-        string? backupPath = null;
+        string? unfinishedPath = null;
         try
         {
             if (!File.Exists(databasePath))
@@ -1532,7 +1534,7 @@ public static class DatabaseMigrator
                 return null;
             }
 
-            DeleteHalfMadeBackups(databasePath);
+            DeleteUnfinishedBackups(databasePath);
             var log = new FileInfo(databasePath + "-wal");
             var needed = new FileInfo(databasePath).Length + (log.Exists ? log.Length : 0) + SpaceForTheMigration;
             var free = (freeSpace ?? DiskSpace.DiskSpaceMonitor.GetAvailableFreeSpaceForPath)(databasePath);
@@ -1545,13 +1547,19 @@ public static class DatabaseMigrator
 
             // A new name for each attempt, so a retry never replaces the copy that an earlier failed
             // attempt kept: that one can be the only copy from before the update (#740).
-            backupPath = $"{databasePath}{BackupMark}{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
+            var time = DateTime.UtcNow.ToString("yyyyMMdd-HHmmssfff", CultureInfo.InvariantCulture);
+            unfinishedPath = databasePath + UnfinishedBackupMark + time;
+            using (var source = new SqliteConnection(UnpooledConnectionString(databasePath)))
+            using (var destination = new SqliteConnection(UnpooledConnectionString(unfinishedPath)))
+            {
+                source.Open();
+                destination.Open();
+                source.BackupDatabase(destination);
+            }
 
-            using var source = new SqliteConnection(UnpooledConnectionString(databasePath));
-            using var destination = new SqliteConnection(UnpooledConnectionString(backupPath));
-            source.Open();
-            destination.Open();
-            source.BackupDatabase(destination);
+            // It gets the name of a backup only when it is one.
+            var backupPath = $"{databasePath}.migration-backup-{time}";
+            File.Move(unfinishedPath, backupPath);
             return backupPath;
         }
         catch (Exception ex)
@@ -1559,30 +1567,32 @@ public static class DatabaseMigrator
             AppLogger.Instance.Error(ex, $"Failed to back up '{databasePath}' before migration");
 
             // This attempt made both, and no other one uses the name.
-            CleanupBackup(backupPath);
-            CleanupBackup(backupPath is null ? null : backupPath + BackupJournal);
+            CleanupBackup(unfinishedPath);
+            CleanupBackup(unfinishedPath is null ? null : unfinishedPath + "-journal");
             return null;
         }
     }
 
-    private const string BackupMark = ".migration-backup-";
-    private const string BackupJournal = "-journal";
+    private const string UnfinishedBackupMark = ".unfinished-backup-";
 
     /// <summary>
-    /// Deletes each backup that was not finished, because the app was ended while it made it. Such a file is as large
-    /// as the database and nobody can use it. SQLite has a journal beside a backup until the last page is in it, so a
-    /// finished backup has none, and stays. Call it only with the migration file lock: no other app makes a backup then.
+    /// Deletes each backup that was not finished, because the app was ended while it made it. Such a file can be as large
+    /// as the database, and nobody can use it. Call it only with the migration file lock: no other app makes a backup then.
+    /// A half-made one of an older version has the name of a finished backup. It stays, because nothing tells for sure
+    /// that it is not the only copy from before an update.
     /// </summary>
-    private static void DeleteHalfMadeBackups(string databasePath)
+    private static void DeleteUnfinishedBackups(string databasePath)
     {
-        foreach (var journal in Directory.GetFiles(
-            Path.GetDirectoryName(Path.GetFullPath(databasePath))!, Path.GetFileName(databasePath) + BackupMark + "*" + BackupJournal))
+        var start = Path.GetFileName(databasePath) + UnfinishedBackupMark;
+        foreach (var path in Directory.GetFiles(Path.GetDirectoryName(Path.GetFullPath(databasePath))!))
         {
-            // The journal goes last: it is the mark of a half-made one, if the app is ended here too.
-            CleanupBackup(journal[..^BackupJournal.Length]);
-            CleanupBackup(journal);
+            var name = Path.GetFileName(path);
+            if (name.StartsWith(start, StringComparison.Ordinal) && TimeOfUnfinishedBackup().IsMatch(name[start.Length..])) { CleanupBackup(path); }
         }
     }
+
+    [GeneratedRegex(@"^\d{8}-\d{9}(-journal)?\z", RegexOptions.CultureInvariant)]
+    private static partial Regex TimeOfUnfinishedBackup();
 
     /// <summary>
     /// Removes the backup file after a successful migration.

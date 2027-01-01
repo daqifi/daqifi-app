@@ -337,25 +337,36 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
 
         Assert.Null(DatabaseMigrator.BackupDatabase(DatabasePath, _ => long.MaxValue));
 
-        Assert.Empty(Directory.GetFiles(_directory, "*.migration-backup-*"));
+        Assert.Empty(Directory.GetFiles(_directory, "*-backup-*"));
     }
 
     /// <summary>
-    /// An app that was ended while it made the backup left a file as large as the database, for ever. SQLite still has a
-    /// journal beside such a file. A backup without one is finished and can be the only copy from before an update.
+    /// An app that was ended while it made the backup left a file as large as the database, for ever. Only a file with the
+    /// name of an unfinished backup goes. One with the name of a backup can be the only copy from before an update, also when it
+    /// has a journal: a program that looked into it can leave one.
     /// </summary>
     [Fact]
-    public void A_half_made_backup_goes_at_the_next_migration_and_a_finished_one_stays()
+    public void An_unfinished_backup_goes_at_the_next_migration_and_every_other_file_stays()
     {
         StartUpWithSamples();
-        var finished = DatabasePath + ".migration-backup-20270101-120000000";
-        var half = DatabasePath + ".migration-backup-20270101-130000000";
-        foreach (var path in new[] { finished, half, half + "-journal" }) { File.WriteAllText(path, "a part"); }
+        Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
+            new WriteThenFailContexts(this), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
+        var backup = Assert.Single(Directory.GetFiles(_directory, "*.migration-backup-*"));
+        using (var connection = new SqliteConnection($"Data Source={backup};Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "PRAGMA journal_mode=PERSIST; CREATE TABLE Looked (ID INTEGER)";
+            command.ExecuteNonQuery();
+        }
+
+        var unfinished = DatabasePath + ".unfinished-backup-20270101-130000000";
+        string[] kept = [backup, backup + "-journal", unfinished + ".txt", DatabasePath + ".unfinished-backup-mine"];
+        foreach (var path in new[] { unfinished, unfinished + "-journal", kept[2], kept[3] }) { File.WriteAllText(path, "a part"); }
 
         DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp);
 
-        Assert.Equal([finished], Directory.GetFiles(_directory, "*.migration-backup-*"));
-        Assert.Equal(SamplesInTheBackup, SampleCount());
+        Assert.Equal(kept.Order(), Directory.GetFiles(_directory, "*-backup-*").Order());
     }
 
     /// <summary>
