@@ -165,6 +165,26 @@ public class ConnectionManagerConnectResultTests
         Assert.Contains(replacement, manager.ConnectedDevices);
     }
 
+    /// <summary>INV-CON-4: a switch from USB to WiFi that fails leaves the user with the USB connection.</summary>
+    [Theory]
+    [InlineData(ConnectionType.Usb, false, true)]
+    [InlineData(ConnectionType.Usb, true, false)] // its stream would be another program's to the new connect
+    [InlineData(ConnectionType.Wifi, false, false)] // the board takes one WiFi connection
+    public async Task A_switch_that_fails_keeps_the_old_connection(ConnectionType old, bool streams, bool keeps)
+    {
+        var manager = NewManager();
+        var existing = new DroppableTestDevice("SN-DUP", old) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(existing)).IsConnected);
+        existing.IsStreaming = streams;
+        manager.DuplicateDeviceHandler = _ => Task.FromResult(DuplicateDeviceAction.SwitchToNew);
+
+        var result = await manager.Connect(new DroppableTestDevice("SN-DUP"));
+
+        Assert.Equal(DAQiFiConnectionStatus.Error, result.Status);
+        Assert.Equal(keeps, existing.IsConnected);
+        Assert.Equal(keeps ? [existing] : [], manager.ConnectedDevices);
+    }
+
     /// <summary>
     /// With no prompt installed — the state the manager is in until the connection dialog sets one —
     /// a duplicate is refused without ever opening the second connection, and reported as

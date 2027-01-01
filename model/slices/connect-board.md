@@ -69,7 +69,7 @@ Check a change against each entry.
 | After a silence of a stream, the phone gives up earlier than the computer | Yes, the code says why. |
 | The computer connects a USB board again when its cable comes back. The phone does not | Not known: the documents state it and give no reason. |
 | When the board refuses the WiFi connection, the computer says that another app can hold it, and the phone says to check the network. A board that accepts and closes at once gets the same words on both | An accident. It breaks INV-CON-5. |
-| To change to a new connection, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
+| To change to a new connection during a stream or a log, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
 
 ## Open Questions
 
