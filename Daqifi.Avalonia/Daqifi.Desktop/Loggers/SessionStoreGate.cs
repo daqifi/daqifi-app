@@ -42,6 +42,7 @@ public sealed class SessionStoreGate
 
     private readonly Lock _sync = new();
     private int _imports;
+    private int _unfinishedImports;
     private bool _purging;
     private Rewrite? _rewrite;
 
@@ -49,6 +50,14 @@ public sealed class SessionStoreGate
     public bool IsImportRunning
     {
         get { lock (_sync) { return _imports > 0; } }
+    }
+
+    /// <summary>
+    /// True while an import of the user runs. Not for the start of a recording or a late save, which hold the same claim.
+    /// </summary>
+    internal bool HasUnfinishedImport
+    {
+        get { lock (_sync) { return _unfinishedImports > 0; } }
     }
 
     /// <summary>The rewrite that holds the store now, or null. For tests.</summary>
@@ -67,13 +76,13 @@ public sealed class SessionStoreGate
     /// Claims a place for an import. Null while DELETE ALL holds the store, or a rewrite that did not
     /// stop in <see cref="RewriteStopLimit"/>: the import must not start.
     /// </summary>
-    public IDisposable? TryBeginImport() => Begin(() => ImportEnded?.Invoke());
+    public IDisposable? TryBeginImport() => Begin(isImport: true);
 
     /// <summary>
-    /// The same claim for the start of a recording on the phone. Its end does not raise
+    /// The same claim for the start of a recording. Its end does not raise
     /// <see cref="ImportEnded"/>, which would read the phone's session list again at each start.
     /// </summary>
-    internal IDisposable? TryBeginRecordingStart() => Begin(ended: null);
+    internal IDisposable? TryBeginRecordingStart() => Begin(isImport: false);
 
     /// <summary>
     /// The same claim for a late try to save the sample count of a recording. Null while anything else has the
@@ -91,7 +100,7 @@ public sealed class SessionStoreGate
         return new Claim(() => { lock (_sync) { _imports--; } });
     }
 
-    private Claim? Begin(Action? ended)
+    private Claim? Begin(bool isImport)
     {
         Rewrite? rewrite;
         lock (_sync) { rewrite = _rewrite; }
@@ -101,12 +110,18 @@ public sealed class SessionStoreGate
         {
             if (_purging || _rewrite is not null) { return null; }
             _imports++;
+            if (isImport) { _unfinishedImports++; }
         }
 
         return new Claim(() =>
         {
-            lock (_sync) { _imports--; }
-            ended?.Invoke();
+            lock (_sync)
+            {
+                _imports--;
+                if (isImport) { _unfinishedImports--; }
+            }
+
+            if (isImport) { ImportEnded?.Invoke(); }
         });
     }
 
