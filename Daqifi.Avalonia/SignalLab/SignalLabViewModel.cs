@@ -381,11 +381,12 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         }
 
         if (isChanged) { Alarms.TakeDevices(); }
-
-        static DeviceLabel LabelOf(IChannel channel) => channel is AbstractChannel { Owner: { } owner }
-            ? DeviceLabels.InPieces(owner)
-            : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo);
     }
+
+    /// <summary>The name that the device of a channel has on the other pages.</summary>
+    internal static DeviceLabel LabelOf(IChannel channel) => channel is AbstractChannel { Owner: { } owner }
+        ? DeviceLabels.InPieces(owner)
+        : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo);
 
     /// <summary>The stream stopped.</summary>
     public void EndRun() => Alarms.EndRun();
