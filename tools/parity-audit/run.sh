@@ -201,11 +201,11 @@ platform_id() {
 
 # `shasum` is present on macOS and most Linux; `sha256sum` is the coreutils one. Both read
 # the same "<hash>  <name>" format, so the committed manifest works with either.
-sha256_verify() {   # $1 = manifest path; cwd must be the capture dir
+sha256() {
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 -c "$1"
+    shasum -a 256 "$@"
   elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum -c "$1"
+    sha256sum "$@"
   else
     echo "!! neither shasum nor sha256sum is on PATH; cannot verify the baseline" >&2
     return 1
@@ -253,7 +253,7 @@ baseline_check() {
   fi
 
   echo "== baseline ($BASELINE_ID) =="
-  ( cd "$dir" && sha256_verify "$BASELINE_MANIFEST" ) || rc=1
+  ( cd "$dir" && sha256 -c "$BASELINE_MANIFEST" ) || rc=1
 
   # `shasum -c` only checks the names the manifest lists, so a screen the harness gained
   # since the baseline was recorded would pass unnoticed. Both directions, always.
@@ -279,6 +279,9 @@ baseline_check() {
     echo "   If the UI changed on purpose, re-record it (see README 'Baselines') and say so" >&2
     echo "   in the same commit. If it did not, this is a visual regression — or, on a host" >&2
     echo "   that has not produced these bytes before, a difference between the hosts." >&2
+    # So that a change of the UI needs no download of the pictures from a Mac to re-record it.
+    echo "   The lines of these captures that $BASELINE_MANIFEST does not have:" >&2
+    ( cd "$dir" && sha256 *.png | grep -vxFf "$BASELINE_MANIFEST" >&2 ) || true
     return 1
   fi
   echo "baseline OK: every screen in $dir matches $BASELINE_MANIFEST"
