@@ -302,11 +302,16 @@ public partial class MobileShellViewModel
         }
 
         var goesOn = IsRecording ? "The recording" : "The stream";
-        var details = $"{what}. {goesOn} goes on without it. To use it again, stop, " +
+        var details = "To use it again, stop, " +
             (drop ? "connect it with Add device, and start again." : "and start again.");
-        Status = $"{what}. {goesOn} goes on without it.";
-        // Over the plot too: in landscape the status is hidden during a stream.
+        ShowRunNotice($"{what}. {goesOn} goes on without it.", details);
+    }
+
+    /// <summary>Shows <paramref name="text"/> in the status line and over the plot: in landscape the status is hidden during a stream.</summary>
+    private void ShowRunNotice(string text, string details)
+    {
+        Status = text;
         RecordingSaved = false;
-        RecordingOutcome = _result.SetNotice(Status, details);
+        RecordingOutcome = _result.SetNotice(text, $"{text} {details}");
     }
 }

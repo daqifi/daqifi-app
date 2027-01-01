@@ -328,16 +328,45 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
     }
 
-    [Fact]
-    public void When_one_device_does_not_start_none_streams()
+    [Theory]
+    [InlineData(false, "stream")]
+    [InlineData(true, "recording")]
+    public void When_one_device_does_not_start_the_others_run_and_the_notice_names_it(bool record, string run)
     {
         _pump.Device.DetachCore();
+        _shell.RecordStream = record;
 
-        _shell.StreamToggleCommand.Execute(null);
+        Start();
 
-        Assert.False(_shell.IsStreaming);
-        Assert.False(_kiln.Device.IsStreaming);
-        Assert.StartsWith("Could not start the stream. Pump: ", _shell.Status, StringComparison.Ordinal);
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.Equal(record, _shell.IsRecording);
+        Assert.Equal(_kiln.Device.DataChannels.Count(c => c.IsActive), _shell.Series.Count);
+        Assert.Equal($"Pump did not start. The {run} runs without it.", _shell.Status);
+        Assert.Equal(_shell.Status, _shell.RecordingOutcome);
+        Assert.Contains("Pump: The connection to the device closed.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        // The silent Pump is not taken for a lost device.
+        Poll(WatchdogPolls, _kiln);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal(2, _shell.Boards.Count);
+    }
+
+    [Fact]
+    public void A_device_that_is_lost_during_the_start_does_not_stop_the_others()
+    {
+        _shell.RunDeviceStart = work =>
+        {
+            var failure = work();
+            _pump.DropLink();
+            return Task.FromResult(failure);
+        };
+
+        Start();
+
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.Equal("Kiln", Assert.Single(_shell.Boards).Name);
+        Assert.Equal(_kiln.Device.DataChannels.Count(c => c.IsActive), _shell.Series.Count);
+        Assert.StartsWith("Pump did not start.", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]
