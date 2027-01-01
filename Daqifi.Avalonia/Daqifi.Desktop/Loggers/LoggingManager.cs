@@ -1678,11 +1678,15 @@ public partial class LoggingManager : ObservableObject
     // Downstream-only: no upstream counterpart.
     internal async Task PersistTestEndAsync(LoggingSession session, string? why)
     {
-        await using var context = await _loggingContext.CreateDbContextAsync();
-        await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource);
-        await context.Sessions
-            .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
-            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.TestEndedEarly, why));
+        // SQLite waits for other writes on the thread that calls it, and STOP must work then.
+        await Task.Run(async () =>
+        {
+            await using var context = await _loggingContext.CreateDbContextAsync();
+            await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource);
+            await context.Sessions
+                .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.TestEndedEarly, why));
+        });
         session.TestEndedEarly = why;
     }
 

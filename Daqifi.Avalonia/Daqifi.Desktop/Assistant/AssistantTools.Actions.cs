@@ -466,32 +466,16 @@ internal sealed partial class AssistantTools
         var limits = plan.Limits.Select(l => (Limit: l, FindLive(l.Channel, LiveChannels()).Channel)).ToList();
         var session = await StartRecordingAsync(plan.Name, stop);
         work.Status = work.Status with { Message = $"The test records as recording {session.ID}. It takes {plan.Seconds:0.###} s." };
-        var clock = Stopwatch.StartNew();
         var switched = new List<SwitchedOutput>();
         var why = string.Empty;
         IReadOnlyList<string> left = [];
+        // The boards of the outputs too: one that is lost can have left its output on, and its recording goes on.
+        var boards = plan.Inputs.Select(c => c.Device).Concat(plan.After.Keys.Select(o => o.Device)).Distinct().ToList();
         try
         {
-            // What the recording says when the app closes in the middle.
-            await LoggingManager.Instance.PersistTestEndAsync(session, "The app closed before the end of the test.");
-            foreach (var step in plan.Steps.Append(null))
-            {
-                var until = step?.At ?? plan.Seconds;
-                while (clock.Elapsed.TotalSeconds < until && why.Length == 0)
-                {
-                    await Task.Delay(TimeSpan.FromSeconds(Math.Clamp(until - clock.Elapsed.TotalSeconds, 0.001, 0.05)), stop);
-                    why = WhyOver();
-                }
-
-                stop.ThrowIfCancellationRequested();
-                if (why.Length > 0 || step is null) { break; }
-                if (!step.Output.CanSwitch) { why = $"{step.Output.Name} is no output any more."; break; }
-                var at = clock.Elapsed.TotalSeconds;
-                if (!access.Outputs.Set(step.Output.Pin, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High, step.Output.Name)) { why = $"{step.Output.Name} did not switch: the board is gone."; break; }
-                switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3)));
-                Mark($"{step.Output.Id} {Written(step.Level)}");
-                access.Note($"{step.Output.Id} goes to {Written(step.Level)}");
-            }
+            // It writes first what the recording says when the app closes in the middle.
+            why = await AssistantTestRunner.RunAsync([.. plan.Steps.Select(s => s.At)], plan.Seconds,
+                () => LoggingManager.Instance.PersistTestEndAsync(session, "The app closed before the end of the test."), WhyOver, Drive, access.Time, stop);
         }
         catch (OperationCanceledException)
         {
@@ -506,6 +490,7 @@ internal sealed partial class AssistantTools
 
         // Before the stream ends. After a STOP this finds nothing: the STOP has done it.
         left = access.Outputs.Release(plan.After.Keys.Select(o => o.Pin));
+        if (why.Length == 0 && left.Count > 0) { why = $"The app could not switch this at the end: {string.Join(", ", left)}."; }
         LoggingSession? saved;
         try
         {
@@ -543,7 +528,18 @@ internal sealed partial class AssistantTools
 
         string WhyOver() =>
             !shell.IsRecording || LoggingManager.Instance.Session != session ? "The recording stopped: the person stopped it, or the board or the disk ended it."
-            : plan.Inputs.Any(c => !c.Device.IsConnected || !shell.ConnectedDevices.Contains(c.Device)) ? "A board of the test is gone."
+            : boards.Any(b => !b.IsConnected || !shell.ConnectedDevices.Contains(b)) ? "A board of the test is gone."
             : string.Empty;
+
+        string Drive(int index, double at)
+        {
+            var step = plan.Steps[index];
+            if (!step.Output.CanSwitch) { return $"{step.Output.Name} is no output any more."; }
+            if (!access.Outputs.Set(step.Output.Pin, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High, step.Output.Name)) { return $"{step.Output.Name} did not switch: the board is gone."; }
+            switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3)));
+            Mark($"{step.Output.Id} {Written(step.Level)}");
+            access.Note($"{step.Output.Id} goes to {Written(step.Level)}");
+            return string.Empty;
+        }
     }
 }

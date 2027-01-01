@@ -166,10 +166,15 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// <summary>Adds a digital pin that can do PWM, built the way the app builds one.</summary>
     public DigitalChannel AddPwmPin(int index)
     {
-        var channel = new DigitalChannel(this, new Daqifi.Core.Channel.DigitalChannel(index, isPwmCapable: true)) { Name = $"DIO{index}" };
+        var core = new Daqifi.Core.Channel.DigitalChannel(index, isPwmCapable: true);
+        var channel = new DigitalChannel(this, core) { Name = $"DIO{index}" };
+        _corePins[channel] = core;
         DataChannels.Add(channel);
         return channel;
     }
+
+    /// <summary>The Core channel behind each pin this device built.</summary>
+    private readonly Dictionary<IChannel, Daqifi.Core.Channel.DigitalChannel> _corePins = [];
 
     /// <summary>The Core channel behind each input this device built.</summary>
     private readonly Dictionary<IChannel, CoreAnalogChannel> _coreChannels = [];
@@ -395,7 +400,13 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     public void SetChannelOutputValue(IChannel channel, double value) { }
 
-    public void SetChannelDirection(IChannel channel, ChannelDirection direction) { }
+    public void SetChannelDirection(IChannel channel, ChannelDirection direction)
+    {
+        if (!_corePins.TryGetValue(channel, out var core)) { return; }
+        // As SetActive: a real board has Core's device to record it.
+        typeof(Daqifi.Core.Channel.DigitalChannel).GetMethod("ApplyDirection", BindingFlags.Instance | BindingFlags.NonPublic)!
+            .Invoke(core, [direction]);
+    }
 
     public void SetChannelPwmEnabled(IChannel channel, bool enabled) { }
 

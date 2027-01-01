@@ -70,9 +70,9 @@ fix changes this file only, and never the text that a person approved.
 | INV-AI-4 | Yes | `AssistantViewModelTests.INV_AI_4_Stop_ends_the_connection_and_the_question_and_turns_the_access_off`, `AssistantServerTests.The_end_of_the_access_ends_a_call_that_runs`, `AssistantOutputsTests.The_end_gives_the_level_that_the_question_showed`, `AssistantOutputsTests.An_output_that_the_person_switched_since_then_stays`, `AssistantOutputsTests.An_output_that_fails_does_not_keep_the_next_one_on`. The HeadlessBench state `assistant` stops a running test and makes an error in one. |
 | INV-AI-5 | Yes | `AssistantViewModelTests.INV_AI_5_The_work_waits_for_the_answer`, `AssistantViewModelTests.INV_AI_5_No_answer_is_a_no`, `AssistantToolsTests.The_question_names_the_board_of_the_pin` |
 | INV-AI-6 | Yes | `AssistantToolListTests.These_are_all_the_tools` |
-| INV-AI-7 | Yes | `AssistantViewModelTests.INV_AI_7_A_yes_is_for_one_question`, `AssistantToolsTests.A_yes_is_not_for_a_board_that_came_during_the_question` |
+| INV-AI-7 | Yes | `AssistantViewModelTests.INV_AI_7_A_yes_is_for_one_question`, `AssistantToolsTests.A_yes_is_not_for_a_board_that_came_during_the_question`, `AssistantTestRunnerTests.A_step_that_is_late_does_not_come`, `AssistantTestRunnerTests.No_step_comes_after_the_recording_stopped_while_the_test_began` |
 | INV-AI-8 | Yes | `AssistantToolListTests.These_are_all_the_tools`. The HeadlessBench state `assistant` compares what two tools read. |
-| INV-AI-9 | Yes | `RecordedTestTests.KeptTest_IsTheOneOfItsRecording_AndIsThereOnce`, `RecordedTestTests.TestThatEndedEarly_IsNoPass`, `SessionMarksTests.The_early_end_of_a_test_is_there_after_a_restart` |
+| INV-AI-9 | Yes | `RecordedTestTests.KeptTest_IsTheOneOfItsRecording_AndIsThereOnce`, `AssistantTestRunnerTests.The_test_looks_at_its_boards_until_its_end`, `RecordedTestTests.TestThatEndedEarly_IsNoPass`, `SessionMarksTests.The_early_end_of_a_test_is_there_after_a_restart` |
 | INV-AI-10 | Yes | `AssistantViewModelTests.An_error_of_the_app_is_a_failure_without_its_details`, `AssistantServerTests.A_refusal_has_its_reason_and_an_error_has_no_details` |
 | INV-AI-11 | Partly | The tools use the same commands as the buttons. No test of its own. |
 

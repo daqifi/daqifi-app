@@ -128,6 +128,24 @@ internal static partial class HeadlessBench
             Step(1, row, "error-in-a-test", sawError && State(error) == "failed" && !pin.IsDigitalOn && !shell.IsRecording && shell.Assistant.IsConnected
                 && LoggingManager.Instance.LoggingSessions.Count == before + 1, $"{Message(error)} The output is LOW.", null);
 
+            // INV-AI-9: the board of the output goes away, and the board of the input records on.
+            var other = new ScriptedDevice("SN-OTHER");
+            var relay = other.AddPwmPin(0);
+            ConnectScripted(shell, other);
+            relay.IsOutput = true;
+            var relayId = Ask("list_channels").Value?.GetProperty("channels").EnumerateArray().Last().GetProperty("id").GetString();
+            waits = Ask("run_test", $$"""{"name":"Two boards","channels":["{{LiveId("AI0")}}"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"{{relayId}}","level":"high"}],"limits":[{"channel":"{{LiveId("AI0")}}","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            sawHigh = PumpUntil(() => relay.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            other.Drop("The cable is out.");
+            var half = Finish(waits);
+            var partOf = half.Value is { } h && h.TryGetProperty("result", out var halfResult) ? halfResult : default;
+            Step(1, row, "lost-output-board", sawHigh && State(half) == "failed" && shell.ConnectedDevices.Count == 1 && partOf.ValueKind == JsonValueKind.Object
+                && partOf.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && partOf.GetProperty("possiblyStillOn").GetArrayLength() == 1,
+                $"{Message(half)} Possibly still on: {(partOf.ValueKind == JsonValueKind.Object ? partOf.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
+
             // The board goes away in the middle of a test.
             waits = Ask("run_test", """{"name":"Lost","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
@@ -151,6 +169,9 @@ internal static partial class HeadlessBench
             StopAndDisconnect(shell);
             link.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
         }
+
+        string LiveId(string end) => Ask("list_channels").Value?.GetProperty("channels").EnumerateArray()
+            .Select(c => c.GetProperty("id").GetString()!).First(id => id.EndsWith(end, StringComparison.Ordinal)) ?? end;
 
         void FailAtHigh(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
         {
