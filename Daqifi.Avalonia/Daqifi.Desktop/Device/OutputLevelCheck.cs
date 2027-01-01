@@ -31,10 +31,12 @@ internal static class OutputLevelCheck
             if (board.StreamedLevels is { } streamed && streamed.Frames != before && streamed.IsHigh(pin.Index) == isHigh) { return true; }
             var left = limit - time.GetElapsedTime(start);
             if (left <= TimeSpan.Zero) { return false; }
-            using (var stop = new CancellationTokenSource(left, time))
+            try
             {
-                if (await board.ReadLevelsAsync(stop.Token) is { } read && pin.OutputCommands == command && read.IsHigh(pin.Index) == isHigh) { return true; }
+                // On a dead link the answer can take longer than the caller wants to wait.
+                if (await board.AskForLevelAsync(pin).WaitAsync(left, time) == isHigh && pin.OutputCommands == command) { return true; }
             }
+            catch (TimeoutException) { return false; }
 
             await Task.Delay(Look, time);
         }

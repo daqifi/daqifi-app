@@ -436,10 +436,6 @@ public interface IStreamingDevice : INotifyPropertyChanged
     // Downstream-only: no upstream counterpart.
     BoardLevels? StreamedLevels => null;
 
-    /// <summary>Asks the board for the levels at its pins. Null when it streams or logs, or gives no answer.</summary>
-    // Downstream-only: no upstream counterpart.
-    Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(null);
-
     /// <summary>
     /// True when this device sends nothing although it must: a channel is on in this stream, an input or an output, and no
     /// frame came for 1 s (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
@@ -447,6 +443,13 @@ public interface IStreamingDevice : INotifyPropertyChanged
     /// </summary>
     // Downstream-only: no upstream counterpart.
     bool IsStreamSilent => false;
+
+    /// <summary>
+    /// Asks the board which level it drives on <paramref name="pin"/>. Null when it gives no clear answer. A board that
+    /// streams or logs takes no question, so the caller waits for the end of that.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    Task<bool?> AskForLevelAsync(DigitalChannel pin) => Task.FromResult<bool?>(pin.IsDigitalOn);
 
     /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.

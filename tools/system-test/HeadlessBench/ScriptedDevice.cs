@@ -173,10 +173,6 @@ internal sealed class ScriptedDevice : IStreamingDevice
         return channel;
     }
 
-    /// <summary>This board does what the app says: each output has the level that the app sent last.</summary>
-    public Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(
-        new BoardLevels(DataChannels.Where(c => c.IsOutput && c.IsDigitalOn).Aggregate(0u, (bits, c) => bits | 1u << c.Index), 0));
-
     /// <summary>It sends 10 frames a second while it is connected. They have no samples.</summary>
     public bool SendsFrames { get; set; }
 

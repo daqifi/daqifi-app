@@ -186,25 +186,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public virtual BoardLevels? StreamedLevels =>
         Interlocked.Read(ref _streamedLevels) is var levels and not 0 ? new BoardLevels((uint)levels, levels >>> 32) : null;
 
-    /// <inheritdoc />
-    // Downstream-only: no upstream counterpart.
-    public virtual async Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken)
-    {
-        if (IsStreaming || IsLoggingToSdCard || CoreDevice is not { IsConnected: true } coreDevice) { return null; }
-        try
-        {
-            // WaitAsync: on a dead link Core can wait longer than the caller wants to.
-            var high = await Task.Run(() => coreDevice.GetHighDigitalChannelsAsync(cancellationToken), cancellationToken)
-                .WaitAsync(cancellationToken).ConfigureAwait(false);
-            return new BoardLevels(high.Aggregate(0u, (bits, pin) => bits | 1u << pin), 0);
-        }
-        catch (Exception ex)
-        {
-            AppLogger.Warning($"Device {DeviceDisplayName} did not say which levels its digital pins have: {ex.Message}");
-            return null;
-        }
-    }
-
     /// <summary>A good link has shorter pauses than this nearly always. At a slow rate it is some sample periods.</summary>
     private const int SilentAfterMs = 1000;
     private const int SilentAfterSamplePeriods = 4;
@@ -1020,7 +1001,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// another question would show each output as LOW. So two answers in a row must agree. Only the outputs count: an
     /// input can change in between.
     /// </remarks>
-    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs)
+    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs, Action<Exception>? failed = null)
     {
         HashSet<int>? last = null;
         var failures = 0;
@@ -1037,6 +1018,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             {
                 last = null;
                 failures++;
+                failed?.Invoke(ex);
                 AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}.");
             }
         }
@@ -1044,6 +1026,34 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         AppLogger.Warning($"The levels of the outputs of {DisplayIdentifier} are unknown: no two answers in a row agreed.");
         return null;
     }
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual Task<bool?> AskForLevelAsync(DigitalChannel pin) => Task.Run<bool?>(() =>
+    {
+        if (IsStreaming || IsLoggingToSdCard || CoreDevice is not { IsConnected: true } coreDevice) { return null; }
+        try
+        {
+            var failures = new List<Exception>();
+            var high = AskForHighPins(coreDevice, [pin], failures.Add);
+            var isRefused = failures.Count > 0 && failures.TrueForAll(IsUnknownCommand);
+            // A board that does not know the question is there, and it took the commands before the question in their order.
+            return high?.Contains(pin.Index) ?? (isRefused ? pin.IsDigitalOn : null);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning($"Device {DisplayIdentifier} could not say the level of {pin.Name}: {ex.Message}");
+            return null;
+        }
+    });
+
+    /// <summary>The board said that it does not know the command, and nothing else. Any other text proves nothing.</summary>
+    private static bool IsUnknownCommand(Exception ex) =>
+        ex is Daqifi.Core.Device.DeviceCommandFailedException { RawDeviceResponse: var lines }
+        && string.Join('\n', lines).Trim() is var text && UnknownCommand().IsMatch(text);
+
+    [System.Text.RegularExpressions.GeneratedRegex("""^(\*\*ERROR: *)?-113 *, *"[^"\n]*"$""", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UnknownCommand();
 
     private const int MostLevelQuestions = 4;
 

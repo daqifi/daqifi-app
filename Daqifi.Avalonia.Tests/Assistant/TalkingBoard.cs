@@ -1,4 +1,5 @@
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 
 namespace Daqifi.Avalonia.Tests.Assistant;
@@ -31,6 +32,6 @@ internal sealed class TalkingBoard(int digitalChannels = 1) : CoreBackedBenchDev
 
     public override BoardLevels? StreamedLevels => !IsInStream ? null : new BoardLevels(High(), IsDead ? _frames : ++_frames);
 
-    public override Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) =>
-        Task.FromResult<BoardLevels?>(IsInStream || IsDead ? null : new BoardLevels(High(), 0));
+    public override Task<bool?> AskForLevelAsync(DigitalChannel pin) =>
+        Task.FromResult<bool?>(IsInStream || IsDead ? null : new BoardLevels(High(), 0).IsHigh(pin.Index));
 }
