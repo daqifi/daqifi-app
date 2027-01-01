@@ -157,13 +157,16 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
     public void The_end_of_the_process_costs_no_sample_that_was_stored()
     {
         var random = new Random();
-        for (var kill = 0; kill < 5; kill++)
+        var mostReported = 0;
+        // A busy computer can need more than five tries, and longer ones, before the first sample is stored.
+        for (var kill = 0; kill < 5 || (mostReported == 0 && kill < 15); kill++)
         {
-            var delay = TimeSpan.FromMilliseconds(random.Next(1200));
+            var delay = TimeSpan.FromMilliseconds(random.Next(1200) * Math.Max(1, kill - 3));
             var lines = ChildProcess.RunAndKill([ChildProcess.RecordInChunks, _path], _directory, delay);
 
             // The kill can cut the last line.
             var reported = lines.Length < 2 ? 0 : int.Parse(lines[^2], CultureInfo.InvariantCulture);
+            mostReported = Math.Max(mostReported, reported);
             var stored = ReadChunks(1);
             Assert.True(stored.Count >= reported, $"{stored.Count} samples after {reported} were reported");
             Assert.Equal(Enumerable.Range(0, stored.Count).Select(i => (double)i), stored);

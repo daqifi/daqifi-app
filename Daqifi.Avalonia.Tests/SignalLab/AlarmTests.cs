@@ -61,7 +61,8 @@ public sealed class AlarmTests : IDisposable
     {
         var alarm = Add(0, "3");
         Send(0, [.. Enumerable.Repeat(1.0, 4000), 3.7, .. Enumerable.Repeat(1.0, 4000)]);
-        Eventually(() => alarm.IsShown);
+        // A look can come between the pulse and the samples after it.
+        Eventually(() => alarm.IsShown && !_alarms.IsAnyActive);
         Assert.Equal("AI0 was above 3.000 V", alarm.Title);
         Assert.StartsWith("Highest 3.700 V", alarm.Detail);
         Assert.Equal([alarm], _alarms.Notices);
