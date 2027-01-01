@@ -280,6 +280,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Setups.Inputs[1].IsChosen = hasMagnetSensor;
         // This board runs at 1,000 samples a second at most.
         Assert.Contains(Setups.Changes, line => line.StartsWith("Sets 1,000 ", StringComparison.Ordinal) || line.StartsWith("Keeps 1,000 ", StringComparison.Ordinal));
+        Assert.Contains("The setup is made for 10,000 samples a second, but this board can't go that fast.", Setups.Changes);
         Apply();
         Assert.Equal(hasMagnetSensor ? ["AI4 Vibration", "AI8 Shaft pulses"] : ["AI4 Vibration"], On(device));
         Assert.Equal(hasMagnetSensor ? ["Speed (turns/min)"] : [], _lab.Math.Channels.Select(m => m.Name));

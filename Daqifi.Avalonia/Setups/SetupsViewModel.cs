@@ -318,6 +318,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
         var rate = System.Math.Min(setup.Rate, device.MaxStreamingFrequency);
         lines.Add(rate == device.StreamingFrequency ? $"Keeps {Counted(rate)}." : $"Sets {Counted(rate)}. It is {device.StreamingFrequency.ToString("N0", CultureInfo.CurrentCulture)} now.");
+        if (rate < setup.Rate) { lines.Add($"The setup is made for {Counted(setup.Rate)}, but this board can't go that fast."); }
         foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.IsProfileActive)) { lines.Add($"Turns off the profile {profile.Name}, which stays in the list."); }
         foreach (var math in MathFor(used)) { lines.Add($"Adds the math channel {math.Name}."); }
         var added = Alarms.Count(a => a.IsChosen && a.Input.IsUsed && Lab()?.Alarms.Alarms.Any(known => known.IsOn && IsSame(a, known.Definition)) != true);
