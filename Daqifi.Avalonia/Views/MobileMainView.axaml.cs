@@ -659,7 +659,12 @@ public partial class MobileMainView : UserControl
         ShowSecondary(
             _profilesPage ??= BuildPage(
                 "Profiles",
-                () => new ProfilesMobileView { DataContext = new ProfilesPaneViewModel(StreamHost) }),
+                () =>
+                {
+                    var profiles = new ProfilesPaneViewModel(StreamHost);
+                    profiles.Setups.Lab = () => (StreamView.DataContext as MobileShellViewModel)?.SignalLab;
+                    return new ProfilesMobileView { DataContext = profiles };
+                }),
             3);
 
     /// <summary>

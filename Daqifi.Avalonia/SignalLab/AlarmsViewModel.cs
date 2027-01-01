@@ -300,6 +300,27 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         OnPropertyChanged(nameof(CanShow));
     }
 
+    /// <summary>Turns alarms off, as the user can. They stay in the list.</summary>
+    internal void TurnOff(IReadOnlyCollection<AlarmViewModel> alarms)
+    {
+        foreach (var alarm in alarms.Where(a => a.IsOn).ToList()) { Toggle(alarm); }
+    }
+
+    /// <summary>Adds alarms. One that is in the list and off, with no action, is turned on and not added again.</summary>
+    internal void Add(IReadOnlyCollection<AlarmDefinition> definitions)
+    {
+        if (definitions.Count == 0) { return; }
+        foreach (var definition in definitions)
+        {
+            var known = Alarms.FirstOrDefault(a => a.Definition with { IsOn = true, Name = definition.Name } == definition);
+            if (known is null) { Alarms.Add(new AlarmViewModel(definition)); }
+            else { known.Definition = definition; }
+        }
+
+        Sync();
+        Changed?.Invoke();
+    }
+
     /// <summary>A math channel has another name. Its alarms go with it.</summary>
     public void Rename(SignalKey last, SignalKey next)
     {

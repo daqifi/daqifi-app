@@ -1,0 +1,239 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:setups="using:Daqifi.Setups"
+             xmlns:views="using:Daqifi.Avalonia.Views"
+             xmlns:conv="using:Avalonia.Data.Converters"
+             x:DataType="setups:SetupsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.Setups.SetupsView">
+
+    <!-- The one-click setups, over the profiles of the desktop and of the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="Button">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="MinHeight" Value="40"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="CheckBox">
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.text">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        </Style>
+        <Style Selector="TextBlock.note">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+        </Style>
+        <Style Selector="TextBlock.head">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+            <Setter Property="Margin" Value="0,14,0,2"/>
+        </Style>
+        <Style Selector="Button.entry">
+            <Setter Property="Background" Value="{DynamicResource SurfaceRaised}"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderDim}"/>
+            <Setter Property="BorderThickness" Value="1"/>
+            <Setter Property="CornerRadius" Value="6"/>
+            <Setter Property="Padding" Value="16,12"/>
+            <Setter Property="Margin" Value="0,0,0,8"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Grid RowDefinitions="Auto,*,Auto" Background="{DynamicResource Surface}" KeyboardNavigation.TabNavigation="Cycle">
+
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12" Margin="16,12,16,8">
+            <Button Theme="{StaticResource PillButton}" Content="‹ BACK" Command="{Binding GoBackCommand}"
+                    views:CoverGrid.TakesFocus="True" AutomationProperties.AutomationId="SetupsBack" AutomationProperties.Name="Back"/>
+            <Panel Grid.Column="1" VerticalAlignment="Center">
+                <TextBlock Text="READY-MADE SETUPS" IsVisible="{Binding IsListShown}" Classes="text" FontWeight="SemiBold"
+                           AutomationProperties.HeadingLevel="1"/>
+                <TextBlock Text="{Binding Setup.Name}" IsVisible="{Binding IsSetupShown}" Classes="text" FontWeight="SemiBold"
+                           AutomationProperties.AutomationId="SetupName" AutomationProperties.HeadingLevel="1"/>
+                <TextBlock Text="SAVE YOUR OWN SETUP" IsVisible="{Binding IsFormShown}" Classes="text" FontWeight="SemiBold"
+                           AutomationProperties.HeadingLevel="1"/>
+            </Panel>
+        </Grid>
+
+        <ScrollViewer x:Name="Page" Grid.Row="1" HorizontalScrollBarVisibility="Disabled">
+            <Panel Margin="16,0,16,16" MaxWidth="720">
+
+                <!-- The list -->
+                <StackPanel IsVisible="{Binding IsListShown}">
+                    <TextBlock Classes="note" Margin="0,0,0,12"
+                               Text="Choose what you want to measure. The app then sets the inputs, the sensors, the rate and the alarms. You see every change first."/>
+                    <ItemsControl ItemsSource="{Binding Entries}" AutomationProperties.AutomationId="SetupList">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="setups:SetupEntry">
+                                <Button Classes="entry" Command="{Binding $parent[UserControl].((setups:SetupsViewModel)DataContext).SelectCommand}"
+                                        CommandParameter="{Binding}" AutomationProperties.Name="{Binding Setup.Name}"
+                                        AutomationProperties.HelpText="{Binding Setup.Summary}">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBlock Classes="text" FontWeight="SemiBold" Text="{Binding Setup.Name}"/>
+                                            <TextBlock Grid.Column="1" Classes="readoutLabel" Text="YOURS" IsVisible="{Binding IsOwn}"/>
+                                        </Grid>
+                                        <TextBlock Classes="note" Text="{Binding Setup.Summary}"
+                                                   IsVisible="{Binding Setup.Summary, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,8,0,0">
+                        <Button Theme="{StaticResource PillButton}" Content="SAVE YOUR OWN" Command="{Binding BeginSaveCommand}"
+                                AutomationProperties.AutomationId="SetupBeginSave"/>
+                        <Button Theme="{StaticResource PillButton}" Content="OPEN A SETUP FILE" Click="OnOpenFile"
+                                AutomationProperties.AutomationId="SetupOpenFile"/>
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- One setup -->
+                <StackPanel IsVisible="{Binding IsSetupShown}">
+                    <TextBlock Classes="text" Text="{Binding Setup.Summary}"/>
+                    <Border IsVisible="{Binding Setup.IsStartingPoint, FallbackValue=False}" Margin="0,10,0,0" Padding="12,8" CornerRadius="4"
+                            BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1">
+                        <TextBlock Classes="note" Foreground="{DynamicResource StatusAmber}" AutomationProperties.AutomationId="SetupStartingPoint"
+                                   Text="This is a starting point. We have not built it yet, so check each value with your own sensors before you rely on it."/>
+                    </Border>
+
+                    <StackPanel IsVisible="{Binding HasWiring}">
+                        <TextBlock Classes="head" Text="WIRING"/>
+                        <ItemsControl ItemsSource="{Binding Setup.Wiring}" AutomationProperties.AutomationId="SetupWiring">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="setups:SetupWire">
+                                    <Border BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1" Padding="0,6">
+                                        <Grid ColumnDefinitions="3*,2*" ColumnSpacing="12">
+                                            <TextBlock Classes="text" Text="{Binding From}"/>
+                                            <TextBlock Grid.Column="1" Classes="text" FontWeight="SemiBold" Text="{Binding To}"/>
+                                        </Grid>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding HasNotes}">
+                        <TextBlock Classes="head" Text="GOOD TO KNOW"/>
+                        <ItemsControl ItemsSource="{Binding Setup.Notes}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Classes="note" Text="{Binding}" Margin="0,3"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding HasManyDevices}">
+                        <TextBlock Classes="head" Text="BOARD"/>
+                        <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding Device, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                                  MinHeight="44" PlaceholderText="Choose a board" AutomationProperties.AutomationId="SetupDevice"
+                                  AutomationProperties.Name="Board for this setup"/>
+                    </StackPanel>
+
+                    <TextBlock Classes="head" Text="INPUTS"/>
+                    <ItemsControl ItemsSource="{Binding Inputs}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="setups:SetupInputRow">
+                                <CheckBox IsChecked="{Binding IsChosen, Mode=TwoWay}" IsEnabled="{Binding CanChoose}"
+                                          AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Detail}">
+                                    <StackPanel Margin="4,4">
+                                        <TextBlock Classes="text" Text="{Binding Title}"/>
+                                        <TextBlock Classes="note" Text="{Binding Detail}"
+                                                   IsVisible="{Binding Detail, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                    </StackPanel>
+                                </CheckBox>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <StackPanel Orientation="Horizontal" Spacing="16" IsVisible="{Binding HasTemperature}">
+                        <RadioButton Content="°C" GroupName="SetupTemperature" MinHeight="44" VerticalContentAlignment="Center" IsChecked="{Binding !IsFahrenheit, Mode=OneWay}"
+                                     AutomationProperties.Name="Degrees Celsius"/>
+                        <RadioButton Content="°F" GroupName="SetupTemperature" MinHeight="44" VerticalContentAlignment="Center" IsChecked="{Binding IsFahrenheit, Mode=TwoWay}"
+                                     AutomationProperties.AutomationId="SetupFahrenheit" AutomationProperties.Name="Degrees Fahrenheit"/>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding HasAlarms}">
+                        <TextBlock Classes="head" Text="ALARMS"/>
+                        <ItemsControl ItemsSource="{Binding Alarms}">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="setups:SetupAlarmRow">
+                                    <Grid ColumnDefinitions="*,92,28" ColumnSpacing="8" IsVisible="{Binding IsShown}">
+                                        <CheckBox IsChecked="{Binding IsChosen, Mode=TwoWay}" AutomationProperties.Name="{Binding Title}"
+                                                  AutomationProperties.HelpText="{Binding Alarm.Reason}">
+                                            <StackPanel Margin="4,4">
+                                                <TextBlock Classes="text" Text="{Binding Title}"/>
+                                                <TextBlock Classes="note" Text="{Binding Alarm.Reason}"
+                                                           IsVisible="{Binding Alarm.Reason, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
+                                            </StackPanel>
+                                        </CheckBox>
+                                        <TextBox Grid.Column="1" Text="{Binding Level, Mode=TwoWay}" IsEnabled="{Binding IsChosen}" VerticalAlignment="Center"
+                                                 FontFamily="{DynamicResource MonoFontFamily}" AutomationProperties.Name="{Binding SpokenLevel}"/>
+                                        <TextBlock Grid.Column="2" Classes="readoutValue" Text="{Binding Unit}"/>
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <StackPanel IsVisible="{Binding Changes.Count}">
+                        <TextBlock Classes="head" Text="WHAT CHANGES"/>
+                        <ItemsControl ItemsSource="{Binding Changes}" AutomationProperties.AutomationId="SetupChanges">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="x:String">
+                                    <TextBlock Classes="text" Text="{Binding}" Margin="0,3"/>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </StackPanel>
+
+                    <WrapPanel ItemSpacing="8" LineSpacing="8" Margin="0,20,0,0">
+                        <Button Theme="{StaticResource PillButton}" Content="SHARE AS A FILE" Command="{Binding ShareCommand}"
+                                AutomationProperties.AutomationId="SetupShare"/>
+                        <Button Theme="{StaticResource DangerPillButton}" Content="{Binding DeleteText}" Command="{Binding DeleteCommand}"
+                                IsVisible="{Binding Selected.IsOwn, FallbackValue=False}" AutomationProperties.AutomationId="SetupDelete"/>
+                    </WrapPanel>
+                </StackPanel>
+
+                <!-- The form for a setup of the user -->
+                <StackPanel IsVisible="{Binding IsFormShown}" Spacing="6">
+                    <TextBlock Classes="note" Text="Saves the inputs that are on now, with their names, scaling and alarms, and the sample rate. What an alarm switches or records is not saved, and no serial number is in the file."/>
+                    <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding Device, Mode=TwoWay}" HorizontalAlignment="Stretch" MinHeight="44"
+                              PlaceholderText="Choose a board" IsVisible="{Binding HasManyDevices}" Margin="0,8,0,0"
+                              AutomationProperties.Name="Board to save"/>
+                    <TextBlock Classes="head" Text="NAME"/>
+                    <TextBox Text="{Binding NewName, Mode=TwoWay}" MaxLength="60" AutomationProperties.AutomationId="SetupNewName" AutomationProperties.Name="Name of the setup"/>
+                    <TextBlock Classes="head" Text="WHAT IT IS FOR"/>
+                    <TextBox Text="{Binding NewSummary, Mode=TwoWay}" MaxLength="300" AutomationProperties.Name="What the setup is for"/>
+                    <TextBlock Classes="head" Text="HOW TO WIRE IT"/>
+                    <TextBox Text="{Binding NewNotes, Mode=TwoWay}" MaxLength="1000" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="110"
+                             VerticalContentAlignment="Top" AutomationProperties.Name="How to wire it"/>
+                </StackPanel>
+            </Panel>
+        </ScrollViewer>
+
+        <!-- Not in the page: a long setup would hide the button and the reason why it did nothing. -->
+        <Border Grid.Row="2" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,1,0,0" Padding="16,10" IsVisible="{Binding HasBar}">
+            <StackPanel MaxWidth="720" Spacing="8">
+                <TextBlock Classes="text" Foreground="{DynamicResource StatusAmber}" Text="{Binding Problem}" IsVisible="{Binding HasProblem}"
+                           AutomationProperties.AutomationId="SetupProblem" AutomationProperties.LiveSetting="Assertive"/>
+                <TextBlock Classes="note" Text="Connect a board to use this setup." IsVisible="{Binding NeedsDevice}"/>
+                <Button Theme="{StaticResource AccentPillButton}" Content="SET UP THE BOARD" HorizontalAlignment="Stretch" IsVisible="{Binding IsSetupShown}"
+                        Command="{Binding ApplyCommand}" AutomationProperties.AutomationId="SetupApply"/>
+                <Button Theme="{StaticResource AccentPillButton}" Content="SAVE" HorizontalAlignment="Stretch" IsVisible="{Binding IsFormShown}"
+                        Command="{Binding SaveCommand}" AutomationProperties.AutomationId="SetupSave"/>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

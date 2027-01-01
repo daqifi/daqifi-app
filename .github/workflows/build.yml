@@ -493,7 +493,7 @@ jobs:
           # Longest first, so that no long state is left for the end (times of 2026-12-31).
           parallel_states=(number-box-kept-value legend-chip-trim recording-plan
                            session-list-keys export-readonly demo-board session-marks
-                           sensor-setup mode-change-mid-session session-10h
+                           sensor-setup setups mode-change-mid-session session-10h
                            rec-refused simulated-board compare-sessions
                            first-live-trace session-id-reuse disconnect-mid-stream
                            phone-pwm-frequency drop-mid-stream name-refused sd-empty
@@ -572,6 +572,7 @@ jobs:
           ])
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
+          required["setups"] = [("SETUPS", check) for check in ("list", "says", "applies", "streams", "phone", "phone-wide")]
           required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
           required["compare-sessions"] = [("COMPARE", check) for check in ("offered", "shown", "wheel", "shift", "line-up", "narrow", "ended", "phone-pick", "phone-shown", "phone-line-up", "phone-landscape", "phone-ended")]
           required["demo-board"] = [("DEMO", check) for check in (

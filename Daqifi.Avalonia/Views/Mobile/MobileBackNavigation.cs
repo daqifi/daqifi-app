@@ -48,13 +48,19 @@ internal static class MobileBackNavigation
     }
 
     /// <summary>
-    /// Profiles: the confirm overlay, then the new or edit drawer. The drawer closes through its
+    /// Profiles: the confirm overlay, then one page of the setups, then the new or edit drawer. The drawer closes through its
     /// close button's command, which saves an open edit first (#541). When that save fails, the
     /// drawer stays open with the reason, and Back is still handled: the user sees why.
     /// </summary>
     internal static bool Close(ProfilesPaneViewModel profiles)
     {
         if (Close(profiles.ConfirmOverlay)) { return true; }
+        if (profiles.Setups.IsOpen)
+        {
+            profiles.Setups.GoBackCommand.Execute(null);
+            return true;
+        }
+
         if (!profiles.IsDrawerOpen) { return false; }
         profiles.CloseDrawerCommand.Execute(null);
         return true;

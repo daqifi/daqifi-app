@@ -74,7 +74,7 @@ public sealed partial class MathChannelViewModel(MathDefinition definition) : Ob
 /// </summary>
 public sealed partial class MathChannelsViewModel : ObservableObject
 {
-    private const int LongestName = 24;
+    internal const int LongestName = 24;
 
     private static readonly string[] Palette = ["#FFFFD54F", "#FFF5F5F7", "#FF80DEEA", "#FFF48FB1", "#FFAED581", "#FFB39DDB"];
 
@@ -260,8 +260,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         var output = new SignalKey(inputs[0].DeviceSerialNo, EditName.Trim());
         if (channel is null)
         {
-            var color = Palette.OrderBy(c => Channels.Count(m => m.Definition.Color == c)).First();
-            channel = new MathChannelViewModel(new MathDefinition(output.Name, EditFormula.Trim(), color, Device: output.DeviceSerial));
+            channel = new MathChannelViewModel(new MathDefinition(output.Name, EditFormula.Trim(), NextColor(), Device: output.DeviceSerial));
             Channels.Add(channel);
         }
         else
@@ -275,6 +274,25 @@ public sealed partial class MathChannelsViewModel : ObservableObject
             if (last != output) { Renamed?.Invoke(last, output); }
         }
 
+        Restart(channel);
+        OnPropertyChanged(nameof(CanShow));
+        Changed?.Invoke();
+    }
+
+    private string NextColor() => Palette.OrderBy(c => Channels.Count(m => m.Definition.Color == c)).First();
+
+    /// <summary>
+    /// Adds a channel that no editor made. It waits until its inputs are on. The same one again is not added, and a name
+    /// that is in use gets a number.
+    /// </summary>
+    internal void Put(string name, string formula, string device)
+    {
+        if (Channels.Any(c => c.Formula == formula && c.Definition.Device == device)) { return; }
+        var free = Enumerable.Range(1, int.MaxValue)
+            .Select(n => n == 1 ? name : $"{name[..Math.Min(name.Length, LongestName - 4)]} {n}")
+            .First(n => NameError(n, null) is null);
+        var channel = new MathChannelViewModel(new MathDefinition(free, formula, NextColor(), Device: device));
+        Channels.Add(channel);
         Restart(channel);
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();

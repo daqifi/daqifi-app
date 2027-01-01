@@ -4,6 +4,7 @@
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:setups="using:Daqifi.Setups"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              x:Class="Daqifi.Avalonia.Views.Mobile.ProfilesMobileView"
              x:DataType="vm:ProfilesPaneViewModel"
@@ -133,6 +134,14 @@
               MinHeight="44"
               IsEnabled="{Binding !IsLoggingActive}"
               Command="{Binding OpenNewDrawerCommand}"/>
+
+      <Button x:Name="HeaderSetupsButton"
+              Theme="{StaticResource PillButton}"
+              Content="READY-MADE SETUPS"
+              MinHeight="44"
+              AutomationProperties.AutomationId="SetupsButton"
+              IsEnabled="{Binding !IsLoggingActive}"
+              Command="{Binding Setups.OpenCommand}"/>
 
     </StackPanel>
 
@@ -613,7 +622,7 @@
             BorderBrush="{DynamicResource BorderDim}"
             BorderThickness="0,1,0,0"
             Padding="16,12">
-      <Grid ColumnDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto,Auto">
         <!-- A Grid, not a horizontal StackPanel: only the active name gives way, so a long one does
              not run through the badge and + ADD PROFILE (#1290 review). -->
         <Grid Grid.Column="0" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" Margin="0,0,12,0" VerticalAlignment="Center">
@@ -651,8 +660,15 @@
                        Foreground="{DynamicResource StatusAmber}"/>
           </Border>
         </Grid>
-        <!-- desktop: "+ ADD PROFILE" pill -->
         <Button Grid.Column="1"
+                Theme="{StaticResource PillButton}"
+                Content="READY-MADE SETUPS"
+                MinHeight="44"
+                Margin="0,0,8,0"
+                IsEnabled="{Binding !IsLoggingActive}"
+                Command="{Binding Setups.OpenCommand}"/>
+        <!-- desktop: "+ ADD PROFILE" pill -->
+        <Button Grid.Column="2"
                 Theme="{StaticResource PillButton}"
                 Content="+ ADD PROFILE"
                 MinHeight="44"
@@ -660,6 +676,10 @@
                 Command="{Binding OpenNewDrawerCommand}"/>
       </Grid>
     </Border>
+
+    <!-- ========== ONE-CLICK SETUPS (over the whole page) ========== -->
+    <setups:SetupsView Grid.RowSpan="3" DataContext="{Binding Setups}" IsVisible="{Binding IsOpen, FallbackValue=False}"
+                       views:CoverGrid.IsCover="True"/>
 
     <!-- ========== CONFIRM OVERLAY (modal, over everything) ========== -->
     <!-- Spans all rows so the scrim also covers the header and bottom status bar. -->

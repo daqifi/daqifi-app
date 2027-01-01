@@ -45,6 +45,7 @@ public partial class ProfilesPane : UserControl
         if (e.Key != Key.Escape || DataContext is not ProfilesPaneViewModel vm) { return; }
 
         if (vm.ConfirmOverlay.IsOpen) { vm.ConfirmOverlay.NegativeCommand.Execute(null); }
+        else if (vm.Setups.IsOpen) { vm.Setups.GoBackCommand.Execute(null); }
         else if (vm.IsDrawerOpen) { vm.CloseDrawerCommand.Execute(null); }
         else { return; }
         e.Handled = true;
@@ -104,6 +105,7 @@ public partial class ProfilesPane : UserControl
         if (DataContext is not ProfilesPaneViewModel)
             DataContext = new ProfilesPaneViewModel();
         ((ProfilesPaneViewModel)DataContext).DrawerValuesNeeded += WriteTypedRate;
+        ((ProfilesPaneViewModel)DataContext).Setups.Lab = () => (TopLevel.GetTopLevel(this)?.DataContext as DaqifiViewModel)?.SignalLab;
         base.OnAttachedToVisualTree(e);
     }
 

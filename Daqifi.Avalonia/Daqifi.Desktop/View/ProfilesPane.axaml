@@ -7,6 +7,7 @@
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:view="using:Daqifi.Desktop.View"
              xmlns:conv="using:Daqifi.Desktop.Converters"
+             xmlns:setups="using:Daqifi.Setups"
              x:DataType="vm:ProfilesPaneViewModel"
              x:CompileBindings="True">
 
@@ -238,7 +239,7 @@
 
     </UserControl.Styles>
 
-    <Grid Background="{DynamicResource Surface}">
+    <views:CoverGrid Background="{DynamicResource Surface}">
 
         <!-- ========== HAS PROFILES STATE ========== -->
         <Grid IsVisible="{Binding HasProfiles}" RowDefinitions="Auto,*,Auto">
@@ -348,7 +349,7 @@
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="0,1,0,0"
                     Padding="28,12">
-                <Grid ColumnDefinitions="*,Auto">
+                <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <TextBlock FontSize="10" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextTertiary}"
@@ -387,7 +388,13 @@
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0"/>
                     </StackPanel>
-                    <Button x:Name="AddProfileButton" Grid.Column="1"
+                    <Button Grid.Column="1"
+                            Theme="{StaticResource PillButton}"
+                            Content="READY-MADE SETUPS"
+                            AutomationProperties.AutomationId="SetupsButton"
+                            IsEnabled="{Binding !IsLoggingActive}"
+                            Command="{Binding Setups.OpenCommand}"/>
+                    <Button x:Name="AddProfileButton" Grid.Column="2"
                             Theme="{StaticResource PillButton}"
                             Content="+ ADD PROFILE"
                             AutomationProperties.AutomationId="AddProfileButton"
@@ -422,6 +429,13 @@
                         AutomationProperties.AutomationId="AddProfileButtonEmpty"
                         IsEnabled="{Binding !IsLoggingActive}"
                         Command="{Binding OpenNewDrawerCommand}"/>
+                <Button Content="READY-MADE SETUPS"
+                        Theme="{StaticResource PillButton}"
+                        HorizontalAlignment="Center"
+                        Margin="0,12,0,0"
+                        AutomationProperties.AutomationId="SetupsButtonEmpty"
+                        IsEnabled="{Binding !IsLoggingActive}"
+                        Command="{Binding Setups.OpenCommand}"/>
             </StackPanel>
 
             <!-- Status bar (empty) -->
@@ -862,6 +876,10 @@
             </Border>
         </Grid>
 
+        <!-- ========== ONE-CLICK SETUPS (over both states) ========== -->
+        <setups:SetupsView DataContext="{Binding Setups}" IsVisible="{Binding IsOpen, FallbackValue=False}"
+                           views:CoverGrid.IsCover="True" ZIndex="12"/>
+
         <!-- ========== CONFIRM DIALOG (over everything) ========== -->
         <Grid x:Name="ProfileConfirmation" KeyboardNavigation.TabNavigation="Cycle"
               IsVisible="{Binding ConfirmOverlay.IsOpen, FallbackValue=False}"
@@ -915,5 +933,5 @@
             </Border>
         </Grid>
 
-    </Grid>
+    </views:CoverGrid>
 </UserControl>

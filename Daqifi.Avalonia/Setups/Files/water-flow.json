@@ -1,0 +1,41 @@
+{
+  "format": "daqifi-setup",
+  "version": 1,
+  "name": "Water flow meter",
+  "summary": "Shows the flow of a garden hose or a cooling circuit in liters a minute, from a meter that gives pulses.",
+  "isStartingPoint": true,
+  "rate": 1000,
+  "inputs": [
+    {
+      "terminal": "AI0",
+      "name": "Water pulses",
+      "sensor": "Flow meter with 450 pulses a liter"
+    }
+  ],
+  "math": [
+    {
+      "name": "Flow (L/min)",
+      "formula": "freq(AI0, 1, 2.3) / 7.5"
+    }
+  ],
+  "wiring": [
+    {
+      "from": "Red wire of the meter",
+      "to": "5V"
+    },
+    {
+      "from": "Black wire of the meter",
+      "to": "GND"
+    },
+    {
+      "from": "Yellow wire of the meter",
+      "to": "AI0, and through 10 kΩ to 5V"
+    }
+  ],
+  "notes": [
+    "Not for drinking water. Keep the board and the cable joints dry and above the pipe.",
+    "Measure the yellow wire with a multimeter before you connect it to AI0. It must never be above 5 V.",
+    "Let water run into a bucket and compare. For a meter with other pulses a liter, change 7.5 in the formula to pulses a liter divided by 60.",
+    "A recording has the pulses. The flow is only on the screen."
+  ]
+}
