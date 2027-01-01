@@ -1041,7 +1041,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (!ConnectedDevices.Contains(device)) { return; }
         }
 
-        string? keptStatus = null;
+        string? keptStatus = null, faultOfLog = null;
         if (device is AbstractStreamingDevice logging && _loggingDevices.IsKnownToBeSdLogging(device)
             && !ConnectionManager.Instance.IsDeviceBeingUpdated(device))
         {
@@ -1053,12 +1053,17 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (answer is not (MessageBoxResult.Yes or MessageBoxResult.No) || !ConnectedDevices.Contains(device)) { return; }
             logging.KeepsSdCardLogOnDisconnect = answer == MessageBoxResult.Yes;
             if (logging.KeepsSdCardLogOnDisconnect) { keptStatus = DisconnectDuringCardLogQuestion.KeptStatus(name); }
+            else { faultOfLog = await EndSdCardLogBeforeDisconnectAsync(logging); }
         }
 
         DisconnectNow(device);
         if (keptStatus is not null)
         {
             await MessageBox.ShowAsync(keptStatus, DisconnectDuringCardLogQuestion.KeptTitle, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+        else if (faultOfLog is not null)
+        {
+            await MessageBox.ShowAsync(faultOfLog, DisconnectDuringCardLogQuestion.FaultTitle, MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 
