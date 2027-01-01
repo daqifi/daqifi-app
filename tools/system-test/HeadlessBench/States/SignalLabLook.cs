@@ -109,12 +109,15 @@ internal static partial class HeadlessBench
             ticks.Add(1_000_000_000 + n * TimeSpan.TicksPerSecond / rate);
         }
 
-        foreach (var (name, width, height, isLog) in new[] { ("wide", 1100, 340, false), ("log", 1100, 340, true), ("phone", 344, 380, false) })
+        foreach (var (name, width, height, range) in new (string, int, int, FrequencyRange)[]
+        {
+            ("wide", 1100, 340, default), ("log", 1100, 340, new(IsLog: true)), ("phone", 344, 380, default), ("range", 1100, 340, new(100, 200)), ("log-range", 1100, 340, new(20, 200, IsLog: true)),
+        })
         {
             var clock = Stopwatch.StartNew();
-            var result = RecordedSpectrum.Of(values.ToArray(), ticks.ToArray(), new SpectrumSettings(1024), columns: 600)!;
+            var result = RecordedSpectrum.Of(values.ToArray(), ticks.ToArray(), new SpectrumSettings(1024), columns: 600, range: range)!;
             var elapsed = clock.ElapsedMilliseconds;
-            var plot = new SpectrogramPlot { Spectrogram = result.OverTime, Origin = ticks[0], Unit = "V", IsLogFrequency = isLog };
+            var plot = new SpectrogramPlot { Spectrogram = result.OverTime, Origin = ticks[0], Unit = "V", IsLogFrequency = range.IsLog };
             var host = new Window { Width = width, Height = height, Content = plot };
             host.Show();
             PumpFor(TimeSpan.FromMilliseconds(300));
@@ -123,6 +126,13 @@ internal static partial class HeadlessBench
             Step(1, "LAB-LOOK", $"over-time-{name}", plot.RenderCount > 0, $"{elapsed} ms to compute, {plot.LastRenderMs:F1} ms to draw", shot, 0);
             host.Close();
         }
+
+        var settings = new SpectrumViewModel(null, new SignalLabSettings { SpectrumFromHz = 200, SpectrumToHz = 100 }, static () => 0);
+        var flyout = new Window { Width = 260, SizeToContent = SizeToContent.Height, Padding = new Thickness(15), Content = new SpectrumSettingsView { DataContext = settings } };
+        flyout.Show();
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "LAB-LOOK", "spectrum-settings", settings.RangeHint.Length > 0 && flyout.Bounds.Height < 620, $"{flyout.Bounds.Height:F0} px high", Capture(flyout, "lab-18-spectrum-settings"), 0);
+        flyout.Close();
     }
 
     private static void RunSignalLabLookRow(Window main, DaqifiViewModel shell)

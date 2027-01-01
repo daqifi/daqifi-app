@@ -77,7 +77,7 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <TextBlock Text="Use + - * / ^ and functions such as sqrt, abs, sin and log10. A math channel is computed live. A recording keeps the channels that it is made from, not the result."
+                <TextBlock Text="Use + - * / ^ and functions such as sqrt, abs, sin and log10. freq(AI0, 1, 2) is the frequency in Hz of pulses that go from below 1 to above 2. A math channel is computed live. A recording keeps the channels that it is made from, not the result."
                            FontSize="{DynamicResource FontSizeFootnote}"
                            Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
 

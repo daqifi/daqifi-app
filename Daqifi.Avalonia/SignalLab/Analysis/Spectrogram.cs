@@ -14,14 +14,22 @@ public sealed class Spectrogram
 
     private readonly Lock _gate = new();
 
-    // Column after column, each from 0 Hz up, in decibels. A ring: the column of time c is at c % Columns.
+    // Column after column, each from its lowest frequency up, in decibels. A ring: the column of time c is at c % Columns.
     private readonly float[] _cells;
     private long _newest = -1;
     private double _rate;
     private long _version;
 
-    public Spectrogram(int columns, long ticksPerColumn)
+    // The bins of each row, for the rate and the length of the newest frame.
+    private readonly (int First, int End)[] _bins = new (int, int)[Rows];
+    private readonly FrequencyRange _range;
+    private FrequencyScale _scale;
+    private (double Rate, int Bins) _binsAreFor;
+
+    /// <param name="range">The frequencies of the rows. Without one they go from 0 Hz to half of the sample rate in equal steps.</param>
+    public Spectrogram(int columns, long ticksPerColumn, FrequencyRange range = default)
     {
+        _range = range;
         ArgumentOutOfRangeException.ThrowIfLessThan(columns, 1);
         ArgumentOutOfRangeException.ThrowIfLessThan(ticksPerColumn, 1);
         Columns = columns;
@@ -56,6 +64,7 @@ public sealed class Spectrogram
             var isOther = Math.Abs(sampleRateHz - _rate) > _rate * 0.001;
             if (_newest >= 0 && (isOther || column <= _newest - Columns || (!isContinuous && column < _newest))) { Clear(); }
             if (isOther) { _rate = sampleRateHz; }
+            FindBins(power.Length - 1);
 
             if (_newest < 0) { _newest = column; }
             else if (column > _newest)
@@ -88,23 +97,24 @@ public sealed class Spectrogram
     }
 
     /// <summary>
-    /// Copies the cells, the oldest column first, each column from 0 Hz up, in decibels. A cell without a frame is not a number.
+    /// Copies the cells, the oldest column first, each column from its lowest frequency up, in decibels. A cell without a frame
+    /// is not a number.
     /// </summary>
-    /// <returns>The time of the end of the newest column, and the highest frequency.</returns>
-    public (long EndTicks, double MaximumHz) Copy(Span<float> cells)
+    /// <returns>The time of the end of the newest column, and the frequencies of the rows.</returns>
+    public (long EndTicks, FrequencyScale Scale) Copy(Span<float> cells)
     {
         lock (_gate)
         {
             if (_newest < 0)
             {
                 cells.Fill(float.NaN);
-                return (0, 0);
+                return default;
             }
 
             var oldest = (int)((_newest + 1) % Columns) * Rows;
             _cells.AsSpan(oldest).CopyTo(cells);
             _cells.AsSpan(0, oldest).CopyTo(cells[(_cells.Length - oldest)..]);
-            return ((_newest + 1) * TicksPerColumn, _rate / 2);
+            return ((_newest + 1) * TicksPerColumn, _scale);
         }
     }
 
@@ -116,22 +126,40 @@ public sealed class Spectrogram
 
     private Span<float> CellsOf(long column) => _cells.AsSpan((int)(column % Columns) * Rows, Rows);
 
-    private static void Merge(Span<float> cells, ReadOnlySpan<double> power)
+    private void FindBins(int bins)
     {
-        var bins = power.Length - 1;
+        if (_binsAreFor == (_rate, bins)) { return; }
+        _binsAreFor = (_rate, bins);
+        _scale = _range.Of(_rate / 2, _rate / 2 / bins);
+        var binsPerHz = bins / (_rate / 2);
         for (var row = 0; row < Rows; row++)
         {
             // The bins with their middle in the row. A short frame has fewer bins than there are rows: then the nearest one.
-            var first = (int)Math.Ceiling((double)row * bins / Rows);
-            var end = row == Rows - 1 ? bins + 1 : (int)Math.Ceiling((double)(row + 1) * bins / Rows);
+            var first = FirstBinFrom(row);
+            var end = row < Rows - 1 ? FirstBinFrom(row + 1) : Math.Min(bins, (int)Math.Floor(BinAt(Rows) + Rounding)) + 1;
+            _bins[row] = first < end ? (first, end) : (Nearest(row), Nearest(row) + 1);
+        }
+
+        double BinAt(double row) => _scale.Hz(row / Rows) * binsPerHz;
+        int FirstBinFrom(int row) => Math.Max(0, (int)Math.Ceiling(BinAt(row) - Rounding));
+        int Nearest(int row) => Math.Clamp((int)Math.Round(BinAt(row + 0.5)), 0, bins);
+    }
+
+    private void Merge(Span<float> cells, ReadOnlySpan<double> power)
+    {
+        for (var row = 0; row < Rows; row++)
+        {
+            var (first, end) = _bins[row];
             var highest = 0.0;
-            if (first >= end) { highest = power[(int)Math.Round((row + 0.5) * bins / Rows)]; }
             for (var k = first; k < end; k++) { highest = Math.Max(highest, power[k]); }
             // A silent frame is not the same as no frame.
             var decibels = (float)Math.Max(10 * Math.Log10(highest), Silence);
             if (!(cells[row] >= decibels)) { cells[row] = decibels; }
         }
     }
+
+    /// <summary>A bin at the edge of two rows must not go to the lower one because of the last digit of a number.</summary>
+    private const double Rounding = 1e-9;
 
     /// <summary>The lowest value of a cell, in decibels.</summary>
     public const double Silence = -400;

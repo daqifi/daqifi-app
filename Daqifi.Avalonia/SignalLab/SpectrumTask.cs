@@ -40,8 +40,11 @@ public sealed class SpectrumTask : LabTask
 
     /// <param name="signal">The signal to transform.</param>
     /// <param name="settings">How to transform it.</param>
-    public SpectrumTask(SignalKey signal, SpectrumSettings settings)
+    /// <param name="range">The frequencies of <see cref="OverTime"/>.</param>
+    public SpectrumTask(SignalKey signal, SpectrumSettings settings, FrequencyRange range = default)
     {
+        // In equal steps, also for a logarithmic axis: the user can change the axis, and the last 30 s must stay.
+        OverTime = new Spectrogram(columns: 600, ticksPerColumn: TimeSpan.TicksPerSecond / 20, range with { IsLog = false });
         Signal = signal;
         Settings = settings;
         _values = new double[settings.Length];
@@ -57,7 +60,7 @@ public sealed class SpectrumTask : LabTask
     public SpectrumState State => _state;
 
     /// <summary>How the spectrum changed in the last 30 s. Each frame alone, without the average.</summary>
-    public Spectrogram OverTime { get; } = new(columns: 600, ticksPerColumn: TimeSpan.TicksPerSecond / 20);
+    public Spectrogram OverTime { get; }
 
     protected override void Run(SignalLabEngine engine)
     {

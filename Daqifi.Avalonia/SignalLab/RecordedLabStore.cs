@@ -18,6 +18,8 @@ public sealed record RecordedLabState
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
     public bool IsOverTime { get; init; }
+    public double? SpectrumFromHz { get; init; }
+    public double? SpectrumToHz { get; init; }
     public TriggerKind TriggerKind { get; init; }
     public double? TriggerLevel { get; init; }
     public double? TriggerHysteresis { get; init; }

@@ -29,6 +29,7 @@ public sealed class AlarmTask(SignalKey signal, AlarmDetector detector, Action? 
     private volatile AlarmState _state = AlarmState.Quiet;
     private SampleRing? _ring;
     private long _position;
+    private bool _isOver;
 
     public SignalKey Signal { get; } = signal;
 
@@ -53,12 +54,23 @@ public sealed class AlarmTask(SignalKey signal, AlarmDetector detector, Action? 
     internal override void EndRun(SignalLabEngine engine) => EndRun();
 
     /// <summary>The stream stopped. The alarm stays in <see cref="State"/> as one that is over.</summary>
-    public void EndRun()
+    public void EndRun() => End(untilNextRun: false);
+
+    /// <summary>The device left the stream. A late sample of it must not raise the alarm: there is none after it to end it.</summary>
+    internal void EndUntilNextRun() => End(untilNextRun: true);
+
+    internal override void StartRun()
+    {
+        lock (_gate) { _isOver = false; }
+    }
+
+    private void End(bool untilNextRun)
     {
         lock (_gate)
         {
             // The last samples first. After the stop the alarm would start with them, and never end.
             var isNew = _ring is not null && LookAtNewSamples(_ring);
+            _isOver |= untilNextRun;
             if (detector.End()) { Publish(hasChanged: true, isRaised: false); }
             else if (!isNew) { return; }
         }
@@ -74,6 +86,12 @@ public sealed class AlarmTask(SignalKey signal, AlarmDetector detector, Action? 
 
     private bool LookAtNewSamples(SampleRing ring)
     {
+        if (_isOver)
+        {
+            _position = ring.Written;
+            return false;
+        }
+
         var (before, count) = (detector.Count, 0);
         var hasChanged = false;
         while ((count = ring.ReadFrom(ref _position, _values, _ticks)) > 0) { hasChanged |= detector.Feed(_values.AsSpan(0, count)); }

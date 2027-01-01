@@ -16,6 +16,10 @@ public sealed record SignalLabSettings
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
     public bool IsOverTime { get; init; }
+
+    /// <summary>The frequencies that the spectrum shows, or null for an end that the user did not give.</summary>
+    public double? SpectrumFromHz { get; init; }
+    public double? SpectrumToHz { get; init; }
     public int HistogramSeconds { get; init; } = 10;
     public TriggerKind TriggerKind { get; init; }
     public TriggerMode TriggerMode { get; init; }

@@ -145,12 +145,13 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     {
         var run = Reference.OverTime[index];
         var (values, ticks) = Make(run.Signal);
-        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns)!.OverTime!;
+        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns,
+            range: new FrequencyRange(run.FromHz, run.ToHz, run.IsLog))!.OverTime!;
         var cells = new float[run.Columns * Spectrogram.Rows];
-        var (_, maximumHz) = spectrogram.Copy(cells);
+        var scale = spectrogram.Copy(cells).Scale;
         Compare("Spectrum over time", name, run.Checks, check => check.What switch
         {
-            "ridge" => (Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) * maximumHz / Spectrogram.Rows,
+            "ridge" => scale.Hz((Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) / Spectrogram.Rows),
             "empty" => float.IsNaN(Column(check.At)[0]) ? 1 : 0,
             "cell" => cells[check.At],
             _ => throw new ArgumentException(check.What),
@@ -634,7 +635,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
 
     private sealed record RecordedRun(string Name, string Signal, WindowKind Window, int Length, bool Hold, Check[] Checks);
 
-    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks);
+    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks, double? FromHz = null, double? ToHz = null, bool IsLog = false);
 
     private sealed record SimpleRun(string Name, string Signal, Check[] Checks);
 
