@@ -19,9 +19,10 @@
             <Setter Property="MinHeight" Value="40"/>
             <Setter Property="VerticalContentAlignment" Value="Center"/>
         </Style>
+        <!-- The box stands at the top of the control, so the text must too. A center puts a text of one line below its box. -->
         <Style Selector="CheckBox">
             <Setter Property="MinHeight" Value="44"/>
-            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="VerticalContentAlignment" Value="Top"/>
         </Style>
         <Style Selector="TextBlock.text">
             <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
@@ -148,7 +149,7 @@
                             <DataTemplate x:DataType="setups:SetupInputRow">
                                 <CheckBox IsChecked="{Binding IsChosen, Mode=TwoWay}" IsEnabled="{Binding CanChoose}"
                                           AutomationProperties.Name="{Binding Title}" AutomationProperties.HelpText="{Binding Detail}">
-                                    <StackPanel Margin="4,4">
+                                    <StackPanel Margin="4,2,4,4">
                                         <TextBlock Classes="text" Text="{Binding Title}"/>
                                         <TextBlock Classes="note" Text="{Binding Detail}"
                                                    IsVisible="{Binding Detail, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>
@@ -158,9 +159,9 @@
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                     <StackPanel Orientation="Horizontal" Spacing="16" IsVisible="{Binding HasTemperature}">
-                        <RadioButton Content="°C" GroupName="SetupTemperature" MinHeight="44" VerticalContentAlignment="Center" IsChecked="{Binding !IsFahrenheit, Mode=OneWay}"
+                        <RadioButton Content="°C" GroupName="SetupTemperature" MinHeight="44" Padding="8,6,0,0" VerticalContentAlignment="Top" IsChecked="{Binding !IsFahrenheit, Mode=OneWay}"
                                      AutomationProperties.Name="Degrees Celsius"/>
-                        <RadioButton Content="°F" GroupName="SetupTemperature" MinHeight="44" VerticalContentAlignment="Center" IsChecked="{Binding IsFahrenheit, Mode=TwoWay}"
+                        <RadioButton Content="°F" GroupName="SetupTemperature" MinHeight="44" Padding="8,6,0,0" VerticalContentAlignment="Top" IsChecked="{Binding IsFahrenheit, Mode=TwoWay}"
                                      AutomationProperties.AutomationId="SetupFahrenheit" AutomationProperties.Name="Degrees Fahrenheit"/>
                     </StackPanel>
 
@@ -172,7 +173,7 @@
                                     <Grid ColumnDefinitions="*,92,28" ColumnSpacing="8" IsVisible="{Binding IsShown}">
                                         <CheckBox IsChecked="{Binding IsChosen, Mode=TwoWay}" AutomationProperties.Name="{Binding Title}"
                                                   AutomationProperties.HelpText="{Binding Alarm.Reason}">
-                                            <StackPanel Margin="4,4">
+                                            <StackPanel Margin="4,2,4,4">
                                                 <TextBlock Classes="text" Text="{Binding Title}"/>
                                                 <TextBlock Classes="note" Text="{Binding Alarm.Reason}"
                                                            IsVisible="{Binding Alarm.Reason, Converter={x:Static conv:StringConverters.IsNotNullOrEmpty}}"/>

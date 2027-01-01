@@ -350,7 +350,7 @@
                     BorderThickness="0,1,0,0"
                     Padding="28,12">
                 <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Grid ColumnDefinitions="Auto,Auto,Auto,*" VerticalAlignment="Center">
                         <TextBlock FontSize="10" FontWeight="SemiBold"
                                    Foreground="{DynamicResource TextTertiary}"
                                    VerticalAlignment="Center">
@@ -358,7 +358,7 @@
                             <Run Text=" SAVED"/>
                         </TextBlock>
                         <!-- Upstream DataTrigger on ActiveProfileName == null → NotNullToVis -->
-                        <TextBlock FontSize="10" FontWeight="SemiBold"
+                        <TextBlock Grid.Column="1" FontSize="10" FontWeight="SemiBold"
                                    Foreground="{DynamicResource StatusGreen}"
                                    VerticalAlignment="Center"
                                    AutomationProperties.AutomationId="ActiveProfileIndicator"
@@ -368,7 +368,8 @@
                             <Run Text="{Binding ActiveProfileName, Mode=OneWay}"/>
                             <Run Text=" ACTIVE"/>
                         </TextBlock>
-                        <Border Margin="12,0,0,0"
+                        <Border Grid.Column="2" Margin="12,0,0,0"
+                                VerticalAlignment="Center"
                                 Padding="8,3"
                                 CornerRadius="3"
                                 Background="#3D2A0A"
@@ -380,14 +381,14 @@
                                        Foreground="{DynamicResource StatusAmber}"/>
                         </Border>
                         <!-- Downstream-only (#520): why the last tile click did nothing. -->
-                        <TextBlock Text="{Binding Notice}"
+                        <TextBlock Grid.Column="3" TextWrapping="Wrap" Text="{Binding Notice}"
                                    IsVisible="{Binding HasNotice}"
                                    AutomationProperties.AutomationId="ProfileNotice"
                                    FontSize="10" FontWeight="SemiBold"
                                    Foreground="{DynamicResource StatusAmber}"
                                    VerticalAlignment="Center"
                                    Margin="12,0,0,0"/>
-                    </StackPanel>
+                    </Grid>
                     <Button Grid.Column="1"
                             Theme="{StaticResource PillButton}"
                             Content="READY-MADE SETUPS"

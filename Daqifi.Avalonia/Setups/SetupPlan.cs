@@ -61,7 +61,13 @@ internal sealed class SetupPlan
         lines.Add(Rate == _device.StreamingFrequency ? $"Keeps {Counted(Rate)}." : $"Sets {Counted(Rate)}. It is {_device.StreamingFrequency.ToString("N0", CultureInfo.CurrentCulture)} now.");
         if (Rate < _setup.Rate) { lines.Add($"The setup is made for {Counted(_setup.Rate)}, but this board can't go that fast."); }
         foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.IsProfileActive)) { lines.Add($"Turns off the profile {profile.Name}, which stays in the list."); }
-        foreach (var math in _math) { lines.Add($"Adds the math channel {math.Name}."); }
+        foreach (var math in _math)
+        {
+            var known = _lab?.Math.Channels.FirstOrDefault(c => MathChannelsViewModel.IsPut(c, math.Name, math.Formula, _device.DeviceSerialNo));
+            if (known is null) { lines.Add($"Adds the math channel {math.Name}."); }
+            else if (!known.IsVisible) { lines.Add($"Shows the math channel {known.Name} again."); }
+        }
+
         var added = _alarms.Count(a => _lab?.Alarms.Alarms.Any(known => known.IsOn && IsSame(a, known.Definition)) != true);
         if (added > 0) { lines.Add(added == 1 ? "Adds 1 alarm." : $"Adds {added} alarms."); }
         foreach (var alarm in _alarmsToTurnOff) { lines.Add($"Turns off your alarm {alarm.Name} {alarm.LimitInText}, because its input has other values after this."); }

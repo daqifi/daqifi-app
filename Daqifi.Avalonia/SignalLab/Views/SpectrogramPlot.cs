@@ -1,5 +1,6 @@
 using System.Globalization;
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Media;
 using Avalonia.Media.Imaging;
 using Avalonia.Media.Immutable;
@@ -36,9 +37,10 @@ public sealed class SpectrogramPlot : LabPlot
     private readonly SteadyRange _range = new();
     private readonly int[] _levels = new int[LevelCount];
     private float[] _cells = [];
+    private float[] _shown = [];
     private uint[] _pixels = [];
     private WriteableBitmap? _bitmap;
-    private (Spectrogram?, long Version, bool IsLog, double Low, double High) _drawn;
+    private (Spectrogram?, long Version, bool IsLog, double Low, double High, PixelSize Size) _drawn;
     private (long EndTicks, FrequencyScale Scale) _extent;
 
     static SpectrogramPlot()
@@ -68,15 +70,18 @@ public sealed class SpectrogramPlot : LabPlot
     protected override void Draw(DrawingContext context)
     {
         if (Spectrogram is not { } spectrogram) { return; }
-        Paint(spectrogram);
-        if (_bitmap is null || _extent.Scale.ToHz <= 0) { return; }
-
         var axis = Layout("888.8 kHz", AxisFontSize, AxisBrush).Width;
         var left = Math.Ceiling(axis) + 14;
         var hasScale = Bounds.Width >= WidthForScale;
         var right = hasScale ? 64 : RightMargin;
         var area = new Rect(left, TopMargin, Math.Max(0, Bounds.Width - left - right), Math.Max(0, Bounds.Height - TopMargin - BottomMargin));
         if (area.Width < 40 || area.Height < 30) { return; }
+
+        var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
+        // One pixel of the screen for each pixel of the picture, or the draw leaves out rows, and a pure tone is one row high.
+        Paint(spectrogram, new PixelSize(
+            Math.Min(spectrogram.Columns, (int)Math.Ceiling(area.Width * scaling)), Math.Min(Spectrogram.Rows, (int)Math.Ceiling(area.Height * scaling))));
+        if (_bitmap is null || _extent.Scale.ToHz <= 0) { return; }
 
         using (context.PushRenderOptions(new RenderOptions { BitmapInterpolationMode = BitmapInterpolationMode.LowQuality }))
         {
@@ -97,8 +102,36 @@ public sealed class SpectrogramPlot : LabPlot
     /// <summary>The row of the cells at a part of the height, 0 at the bottom.</summary>
     private int RowAt(double part) => Math.Clamp((int)(_extent.Scale.PartOf(Axis.Hz(part)) * Spectrogram.Rows), 0, Spectrogram.Rows - 1);
 
-    /// <summary>Makes the picture again when there is a new column, another range or another axis.</summary>
-    private void Paint(Spectrogram spectrogram)
+    /// <summary>
+    /// Makes a smaller picture of the cells, with its top row first. Each pixel has the highest cell of its place, so a thin line
+    /// and a short sound stay.
+    /// </summary>
+    /// <param name="rows">The first and the last row of the cells in each row of the picture.</param>
+    internal static void Shrink(ReadOnlySpan<float> cells, int columns, ReadOnlySpan<(int First, int Last)> rows, int width, Span<float> picture)
+    {
+        picture.Fill(float.NaN);
+        for (var column = 0; column < columns; column++)
+        {
+            var x = (int)((long)column * width / columns);
+            for (var y = 0; y < rows.Length; y++)
+            {
+                ref var highest = ref picture[y * width + x];
+                for (var row = rows[y].First; row <= rows[y].Last; row++)
+                {
+                    var cell = cells[column * Spectrogram.Rows + row];
+                    // Also when there is no number yet.
+                    if (!(highest >= cell) && !float.IsNaN(cell)) { highest = cell; }
+                }
+            }
+        }
+    }
+
+    /// <summary>The rows of the cells in each row of a picture of this height. The part of a pixel keeps a row at its edge out.</summary>
+    private (int First, int Last)[] RowsOf(int height) =>
+        [.. Enumerable.Range(0, height).Select(y => (RowAt(1 - (y + 0.999) / height), RowAt(1 - (y + 0.001) / height)))];
+
+    /// <summary>Makes the picture again when there is a new column, another range, another axis or another size.</summary>
+    private void Paint(Spectrogram spectrogram, PixelSize size)
     {
         var version = spectrogram.Version;
         var hasNew = _drawn.Item1 != spectrogram || _drawn.Version != version;
@@ -109,38 +142,37 @@ public sealed class SpectrogramPlot : LabPlot
             if (_cells.Length != spectrogram.Columns * Spectrogram.Rows)
             {
                 _cells = new float[spectrogram.Columns * Spectrogram.Rows];
-                _pixels = new uint[_cells.Length];
-                _bitmap?.Dispose();
-                _bitmap = null;
             }
 
             _extent = spectrogram.Copy(_cells);
         }
 
         FitRange();
-        var wanted = (spectrogram, version, IsLogFrequency, _range.Low, _range.High);
+        var wanted = (spectrogram, version, IsLogFrequency, _range.Low, _range.High, size);
         if (_bitmap is not null && _drawn == wanted) { return; }
         _drawn = wanted;
 
-        var columns = spectrogram.Columns;
-        _bitmap ??= new WriteableBitmap(new PixelSize(columns, Spectrogram.Rows), new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
-        var factor = (Palette.Length - 1) / (_range.High - _range.Low);
-        for (var y = 0; y < Spectrogram.Rows; y++)
+        if (_bitmap?.PixelSize != size)
         {
-            var row = RowAt(1 - (y + 0.5) / Spectrogram.Rows);
-            for (var x = 0; x < columns; x++)
-            {
-                var cell = _cells[x * Spectrogram.Rows + row];
-                _pixels[y * columns + x] = float.IsNaN(cell) ? 0 : Palette[(int)Math.Clamp((cell - _range.Low) * factor, 0, Palette.Length - 1)];
-            }
+            _bitmap?.Dispose();
+            _bitmap = new WriteableBitmap(size, new Vector(96, 96), PixelFormat.Bgra8888, AlphaFormat.Premul);
+            _shown = new float[size.Width * size.Height];
+            _pixels = new uint[_shown.Length];
+        }
+
+        Shrink(_cells, spectrogram.Columns, RowsOf(size.Height), size.Width, _shown);
+        var factor = (Palette.Length - 1) / (_range.High - _range.Low);
+        for (var i = 0; i < _shown.Length; i++)
+        {
+            _pixels[i] = float.IsNaN(_shown[i]) ? 0 : Palette[(int)Math.Clamp((_shown[i] - _range.Low) * factor, 0, Palette.Length - 1)];
         }
 
         using var target = _bitmap.Lock();
         unsafe
         {
-            for (var y = 0; y < Spectrogram.Rows; y++)
+            for (var y = 0; y < size.Height; y++)
             {
-                _pixels.AsSpan(y * columns, columns).CopyTo(new Span<uint>((byte*)target.Address + y * target.RowBytes, columns));
+                _pixels.AsSpan(y * size.Width, size.Width).CopyTo(new Span<uint>((byte*)target.Address + y * target.RowBytes, size.Width));
             }
         }
     }

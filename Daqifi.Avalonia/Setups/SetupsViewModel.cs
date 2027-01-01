@@ -249,7 +249,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         if (!connected.SequenceEqual(Devices.Select(d => d.Value), ReferenceEqualityComparer.Instance))
         {
             Devices.Clear();
-            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, device.DeviceDisplayName)); }
+            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, DeviceLabels.For(device))); }
         }
 
         DeviceCount = Devices.Count;
@@ -351,6 +351,23 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
     }
 
     private void Refuse(string problem) => Problem = problem;
+
+    /// <summary>
+    /// A setup turns off the alarms on the inputs that it changes. When the user goes back to an earlier profile, those
+    /// alarms stay off, because the app cannot know whose choice that was. So it says which alarms on the inputs of
+    /// <paramref name="devices"/> are off, or returns an empty text.
+    /// </summary>
+    internal string AlarmsOffNotice(string profile, IEnumerable<IStreamingDevice> devices)
+    {
+        var inputs = devices.SelectMany(d => d.DataChannels.ToList()).Where(c => c.IsActive && !c.IsOutput).Select(SetupPlan.KeyOf).ToHashSet();
+        var off = (Lab()?.Alarms.Alarms ?? []).Where(a => !a.IsOn && inputs.Contains(a.Definition.Signal)).ToList();
+        return off.Count switch
+        {
+            0 => string.Empty,
+            1 => $"{profile} is on. Your alarm {off[0].Name} {off[0].LimitInText} is off. To use it, turn it on in the list of alarms.",
+            _ => $"{profile} is on. {off.Count} of your alarms on its inputs are off. To use them, turn them on in the list of alarms.",
+        };
+    }
 
     // --- The setups of the user ---
 
