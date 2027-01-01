@@ -1247,6 +1247,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         SdCardOutcome? outcome = null;
         LoggingSession? importedSession = null;
         var showDialog = true;
+        var otherParts = SdCardLogPart.OthersOf(file, DeviceFiles);
 
         try
         {
@@ -1265,7 +1266,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 await MarkImportedAsync(device);
             }
 
-            outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
+            outcome = SdCardImportReport.WithPartsToImport(
+                SdCardImportReport.DescribeImport(file.DisplayName, result),
+                [.. otherParts.Where(part => !part.IsImported && !part.IsImportedWithDataLeftOut)]);
         }
         catch (OperationCanceledException ex)
         {
@@ -1508,12 +1511,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             {
                 var ct = BeginCancellableBusy();
                 using var progress = ShowProgress(file, "Exporting");
+                var otherParts = SdCardLogPart.OthersOf(file, DeviceFiles);
 
                 var (result, written, earlierContentLost) = await WriteCsv(device, file, destination, progress, ct);
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
-                report = SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone);
+                report = SdCardImportReport.WithPartsToExport(
+                    SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone),
+                    otherParts);
             }
             catch (OperationCanceledException)
             {

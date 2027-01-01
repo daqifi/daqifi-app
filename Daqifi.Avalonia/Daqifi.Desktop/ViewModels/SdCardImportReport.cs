@@ -1,6 +1,7 @@
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -61,6 +62,28 @@ internal static class SdCardImportReport
             IsIncomplete = title is not ("Import Complete" or "Nothing to Import"),
         };
     }
+
+    /// <summary>
+    /// Adds the other logs of the same recording to the words of an import. A user who imports only the first log has
+    /// the start of the recording, and the title must not say that it is complete.
+    /// </summary>
+    internal static SdCardOutcome WithPartsToImport(SdCardOutcome outcome, IReadOnlyList<SdCardFile> parts) => parts.Count == 0
+        ? outcome
+        : outcome with
+        {
+            Title = outcome.Title == "Import Complete" ? "More Logs to Import" : outcome.Title,
+            Message = $"{outcome.Message}\n\n{OtherParts(parts, "To have all of it, import " + (parts.Count == 1 ? "this log" : "these logs") + " too:")}",
+            IsIncomplete = true,
+        };
+
+    /// <summary>As <see cref="WithPartsToImport"/>, for the CSV of one log. The app does not know which other logs the user exported.</summary>
+    internal static SdCardOutcome WithPartsToExport(SdCardOutcome outcome, IReadOnlyList<SdCardFile> parts) => parts.Count == 0 || outcome.IsFailure
+        ? outcome
+        : outcome with { Message = $"{outcome.Message}\n\n{OtherParts(parts, "Each log needs its own CSV:")}" };
+
+    private static string OtherParts(IReadOnlyList<SdCardFile> parts, string advice) =>
+        $"This recording has {parts.Count} more {(parts.Count == 1 ? "log" : "logs")} on the SD card. {advice}"
+        + Listed(parts.Select(part => part.DisplayName), parts.Count);
 
     /// <summary>Words an import that threw.</summary>
     /// <param name="fileName">The log on the card.</param>
