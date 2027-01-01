@@ -390,6 +390,8 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.NotNull(Setups.Device);
         var second = Connect("SETUPS-2");
         Choose("Freezer monitor");
+        // The names that the boards have everywhere else, not their whole serial numbers.
+        Assert.Equal(ConnectionManager.Instance.ConnectedDevices.Select(DeviceLabels.For), Setups.Devices.Select(d => d.Label));
         Setups.Device = null;
         Assert.False(Setups.ApplyCommand.CanExecute(null));
         Setups.Device = Setups.Devices.Single(d => ReferenceEquals(d.Value, second));

@@ -249,7 +249,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         if (!connected.SequenceEqual(Devices.Select(d => d.Value), ReferenceEqualityComparer.Instance))
         {
             Devices.Clear();
-            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, device.DeviceDisplayName)); }
+            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, DeviceLabels.For(device))); }
         }
 
         DeviceCount = Devices.Count;
