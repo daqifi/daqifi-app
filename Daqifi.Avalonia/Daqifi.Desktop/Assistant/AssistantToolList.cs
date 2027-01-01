@@ -114,10 +114,14 @@ public static class AssistantToolList
         }
         catch (JsonException ex)
         {
-            // The text of .NET names its types, which say nothing to an assistant.
-            var wrong = ex.Message.Split([" contained in type", " for type", " to Daqifi.", "Path: "], StringSplitOptions.None)[0].Trim();
-            var known = string.Join(", ", type.Properties.Select(p => p.Name));
-            throw new AssistantRefusal($"The arguments are wrong: {wrong} {(ex.Path is { Length: > 1 } path ? $"({path[2..]}) " : string.Empty)}The tool has these: {(known.Length > 0 ? known : "none")}.");
+            // Not the text of the exception: it names the types of .NET, which say nothing to an assistant.
+            var given = json.ValueKind == JsonValueKind.Object ? json.EnumerateObject().Select(p => p.Name).ToList() : [];
+            var unknown = given.Except(type.Properties.Select(p => p.Name)).ToList();
+            var missing = type.Properties.Where(p => p.IsRequired).Select(p => p.Name).Except(given).ToList();
+            var wrong = unknown.Count > 0 ? $"there is no {string.Join(", ", unknown)}"
+                : missing.Count > 0 ? $"{string.Join(", ", missing)} is missing"
+                : ex.Path is { Length: > 2 } path ? $"{path[2..]} has a wrong value" : "they have a wrong form";
+            throw new AssistantRefusal($"The arguments are wrong: {wrong}. The tool has: {(type.Properties.Count > 0 ? string.Join(", ", type.Properties.Select(p => p.Name)) : "no arguments")}.");
         }
     }
 
