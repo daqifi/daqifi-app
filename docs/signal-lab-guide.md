@@ -52,6 +52,8 @@ device, the button is there when you have kept captures. The button with the bel
 - `TIME` shows how the spectrum changes: the time to the right, the frequency up, and a bright colour for a high level. It has the
   last 30 seconds of a live signal, or the part of a recording that the plot above shows. An empty strip means that samples are
   missing. On a phone, press `dB` two times.
+- **FROM** and **TO** in the settings show a part of the frequencies. Use them with `TIME` to see two tones that are near to each other,
+  for example 100 to 140 Hz, and use more samples in a frame too.
 - Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
 
 The window is in the settings of the spectrum:

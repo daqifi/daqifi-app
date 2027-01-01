@@ -42,6 +42,8 @@ public sealed class SessionSampleWriter : IDisposable
     private readonly BlockingCollection<DataSample> _buffer = new();
     private readonly ManualResetEventSlim _consumerGate = new(true);
     private readonly int _pollMilliseconds;
+    private readonly TimeSpan _tellFaultAfter;
+    private volatile SavingFault? _fault;
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
@@ -115,9 +117,10 @@ public sealed class SessionSampleWriter : IDisposable
     /// have a shorter <paramref name="pollMilliseconds"/>.</summary>
     internal SessionSampleWriter(
         IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks,
-        int pollMilliseconds = POLL_MILLISECONDS)
+        int pollMilliseconds = POLL_MILLISECONDS, TimeSpan? tellFaultAfter = null)
     {
         _pollMilliseconds = pollMilliseconds;
+        _tellFaultAfter = tellFaultAfter ?? SavingFault.TellAfter;
         _newRecordingsInChunks = newRecordingsInChunks;
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
@@ -126,6 +129,24 @@ public sealed class SessionSampleWriter : IDisposable
         _consumerThread.Start();
     }
     #endregion
+
+    /// <summary>
+    /// The database took no samples for <see cref="SavingFault.TellAfter"/>, or null: it takes them again. Raised one
+    /// time for each of the two, on the thread of the writer.
+    /// </summary>
+    internal event Action<SavingFault?>? FaultChanged;
+
+    /// <summary>What <see cref="FaultChanged"/> told last. It outlives a recording: the next one can have the same fault.</summary>
+    internal SavingFault? Fault => _fault;
+
+    private void SetFault(SavingFault? fault)
+    {
+        if (fault is null == _fault is null) { return; }
+        _fault = fault;
+        // A listener that throws must not stop the writes.
+        try { FaultChanged?.Invoke(fault); }
+        catch (Exception ex) { _appLogger.Error(ex, "A listener of the sample writer failed."); }
+    }
 
     #region Enqueue
     /// <summary>
@@ -327,6 +348,11 @@ public sealed class SessionSampleWriter : IDisposable
         // counter itself is the field _pollsUntilRetry so WaitForIdle/tests can observe it.
         var consecutiveFailures = 0;
 
+        // When the first failed write of the streak began. A locked database fails only after 30 s, so the
+        // failure itself comes too late to count from.
+        var attempt = (At: DateTime.Now, Tick: Environment.TickCount64);
+        var firstFailed = attempt;
+
         while (!_consumerCts.IsCancellationRequested)
         {
             try
@@ -368,6 +394,7 @@ public sealed class SessionSampleWriter : IDisposable
                         consecutiveFailures = 0;
                         _pollsUntilRetry = 0;
                         _discardRequested = false;
+                        SetFault(null);
                         continue;
                     }
 
@@ -395,6 +422,7 @@ public sealed class SessionSampleWriter : IDisposable
                         continue;
                     }
 
+                    attempt = (DateTime.Now, Environment.TickCount64);
                     using (var context = _loggingContext.CreateDbContext())
                     {
                         // Start a new transaction for the insert
@@ -432,6 +460,7 @@ public sealed class SessionSampleWriter : IDisposable
                         }
                         consecutiveFailures = 0;
                         _pollsUntilRetry = 0;
+                        SetFault(null);
 
                         SampleStorage.AfterCommit(context, inChunks, _appLogger);
                     }
@@ -459,9 +488,15 @@ public sealed class SessionSampleWriter : IDisposable
                 consecutiveFailures++;
                 if (consecutiveFailures == 1)
                 {
+                    firstFailed = attempt;
                     _appLogger.Error(ex,
                         "Failed in Consumer Thread; retaining the batch for retry. Further " +
                         "consecutive failures of this batch are suppressed until it succeeds.");
+                }
+
+                if (Environment.TickCount64 - firstFailed.Tick >= _tellFaultAfter.TotalMilliseconds)
+                {
+                    SetFault(new SavingFault(firstFailed.At, ex));
                 }
 
                 // Re-attempt with bounded exponential backoff (in poll cycles): 1, 2, 4, 8, ...

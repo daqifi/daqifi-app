@@ -251,6 +251,41 @@ public sealed class StreamStallWatchTests
         Assert.Equal(3, harness.Device.ReceivedStreamFrameCount);
     }
 
+    /// <summary>What an alarm asks before it believes that the board got the level of an output.</summary>
+    [Fact]
+    public void A_real_device_is_silent_when_no_frame_came_for_a_second_and_a_stop_keeps_the_answer()
+    {
+        var now = 5_000L;
+        using var harness = CoreDecodingHarness.Create();
+        harness.Device.StreamTicks = () => now;
+        var input = harness.EnableAnalog(0);
+        IStreamingDevice device = harness.Device;
+        now += 60_000;
+        Assert.False(device.IsStreamSilent);
+
+        harness.Device.InitializeStreaming();
+        now += 900;
+        Assert.False(device.IsStreamSilent);
+        harness.Core.Feed(CoreDecodingHarness.FloatFrame(CoreDecodingHarness.FirstCounter, 1f));
+        now += 900;
+        Assert.False(device.IsStreamSilent);
+        now += 200;
+        Assert.True(device.IsStreamSilent);
+        harness.Core.Feed(CoreDecodingHarness.FloatFrame(CoreDecodingHarness.FirstCounter + harness.TicksPerSample, 1f));
+        Assert.False(device.IsStreamSilent);
+
+        harness.Device.StopStreaming();
+        now += 60_000;
+        Assert.False(device.IsStreamSilent);
+
+        harness.Device.InitializeStreaming();
+        now += 1_100;
+        harness.Device.StopStreaming();
+        Assert.True(device.IsStreamSilent);
+        harness.Device.RemoveChannel(input);
+        Assert.False(device.IsStreamSilent);
+    }
+
     /// <summary>Advances the clock a second at a time, polling each second, and returns the last poll.</summary>
     private IReadOnlyList<(IStreamingDevice Device, TimeSpan SilentFor)> PollEachSecond(int seconds)
     {

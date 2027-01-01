@@ -177,6 +177,31 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <inheritdoc />
     public long ReceivedStreamFrameCount => Interlocked.Read(ref _receivedStreamFrameCount);
 
+    /// <summary>A good link has shorter pauses than this nearly always. At a slow rate it is some sample periods.</summary>
+    private const int SilentAfterMs = 1000;
+    private const int SilentAfterSamplePeriods = 4;
+
+    // When this stream started and when it was told to stop, on the clock of _ownFrameSeenAt. 0 is never.
+    private long _streamStartedAt;
+    private long _streamStoppedAt;
+    private long _silentAfterMs = SilentAfterMs;
+
+    /// <summary>The clock of the times here, in milliseconds. The tests replace it.</summary>
+    internal Func<long> StreamTicks { get; set; } = static () => Environment.TickCount64;
+
+    /// <inheritdoc />
+    public virtual bool IsStreamSilent
+    {
+        get
+        {
+            var started = Interlocked.Read(ref _streamStartedAt);
+            if (started == 0 || !DataChannels.ToList().Exists(c => c is { IsActive: true, IsOutput: false })) { return false; }
+            var stopped = Interlocked.Read(ref _streamStoppedAt);
+            var heard = Math.Max(started, Interlocked.Read(ref _ownFrameSeenAt));
+            return (stopped == 0 ? StreamTicks() : stopped) - heard > Interlocked.Read(ref _silentAfterMs);
+        }
+    }
+
     // The last raw stream frame of this session and whether the device counter wrapped on it. Core
     // raises the raw frame before it decodes the frame, and StreamFrameDecoded after, on the same
     // thread, so OnCoreStreamFrameDecoded finds the raw frame of the frame it completes here.
@@ -1545,7 +1570,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
-        Interlocked.Exchange(ref _ownFrameSeenAt, Environment.TickCount64);
+        Interlocked.Exchange(ref _ownFrameSeenAt, StreamTicks());
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
         _hasSeenStreamFrameCounter = true;
@@ -2520,6 +2545,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // Again, because a drop during the preparation starts a reconnect too.
         RefuseStartInReconnect();
+        Interlocked.Exchange(ref _streamStoppedAt, 0);
+        Interlocked.Exchange(ref _silentAfterMs, Math.Max(SilentAfterMs, SilentAfterSamplePeriods * 1000 / Math.Max(1, StreamingFrequency)));
+        Interlocked.Exchange(ref _streamStartedAt, StreamTicks());
         coreStreamingDevice.StartStreaming();
         RefuseStartInReconnect();
         IsStreaming = coreStreamingDevice.IsStreaming;
@@ -2640,6 +2668,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     public void StopStreaming()
     {
         if (!IsStreaming) return;
+
+        // First: the stop itself can take a while, and no frame comes after it.
+        Interlocked.Exchange(ref _streamStoppedAt, StreamTicks());
 
         // Allow computer sleep again. A drop does not get here, because it has already set
         // IsStreaming to false; OnConnectionLost releases for it (#696).

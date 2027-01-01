@@ -371,6 +371,16 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         Refresh();
     }
 
+    /// <summary>
+    /// One device left the stream, so its signals are not past a limit now. An output of another device that they switched
+    /// gets its level after <see cref="AlarmOutputs.Silence"/>, as for each signal without samples.
+    /// </summary>
+    public void EndRunOf(string deviceSerial)
+    {
+        engine.EndRunOf(deviceSerial);
+        Refresh();
+    }
+
     /// <summary>The stream starts, after the engine is done with the samples of the last one.</summary>
     public void StartRun()
     {

@@ -41,6 +41,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         _isDecibels = settings.IsDecibels;
         _isLogFrequency = settings.IsLogFrequency;
         _isOverTime = settings.IsOverTime;
+        (_fromHz, _toHz) = (settings.SpectrumFromHz, settings.SpectrumToHz);
     }
 
     public static IReadOnlyList<LabChoice<WindowKind>> WindowChoices { get; } =
@@ -83,7 +84,18 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     private bool _isDecibels;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Range))]
     private bool _isLogFrequency;
+
+    /// <summary>The lowest frequency that shows, or null for the lowest one there is.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Range), nameof(FromText), nameof(RangeHint))]
+    private double? _fromHz;
+
+    /// <summary>The highest frequency that shows, or null for half of the sample rate.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Range), nameof(ToText), nameof(RangeHint))]
+    private double? _toHz;
 
     /// <summary>Shows how the spectrum changes with time, in place of the curve.</summary>
     [ObservableProperty]
@@ -100,7 +112,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     /// <summary>The newest spectrum, or null.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasResult))]
+    [NotifyPropertyChangedFor(nameof(HasResult), nameof(RangeHint))]
     private SpectrumFrame? _frame;
 
     /// <summary>How far the wait for the first full frame is, from 0 to 1.</summary>
@@ -166,6 +178,19 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
 
     public string WindowHint => Window.Hint;
 
+    /// <summary>The frequencies that show. The numbers and the peaks are of all of them.</summary>
+    public FrequencyRange Range => new(FromHz, ToHz, IsLogFrequency);
+
+    public string FromText { get => TextOf(FromHz); set => FromHz = ReadHz(value, FromHz); }
+
+    public string ToText { get => TextOf(ToHz); set => ToHz = ReadHz(value, ToHz); }
+
+    /// <summary>Why all the frequencies show and not those in the two boxes, or an empty text.</summary>
+    public string RangeHint => FromHz >= ToHz ? "The first number must be lower than the second one. All frequencies show."
+        : Frame is { } frame && Range.IsOutside(frame.MaximumHz)
+            ? $"At this sample rate there is nothing above {LabFormat.Rate(frame.MaximumHz)}. All frequencies show."
+            : string.Empty;
+
     protected override string WhatItShows => "the spectrum";
 
     [RelayCommand]
@@ -194,6 +219,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         IsDecibels = state.IsDecibels;
         IsLogFrequency = state.IsLogFrequency;
         IsOverTime = state.IsOverTime;
+        (FromHz, ToHz) = (state.SpectrumFromHz, state.SpectrumToHz);
     }
 
     /// <summary>Shows the spectrum of a recording, or <paramref name="message"/> when there is none.</summary>
@@ -211,7 +237,7 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
         ShowNumbers(frame);
     }
 
-    protected override LabTask CreateTask(SignalKey key) => new SpectrumTask(key, Settings);
+    protected override LabTask CreateTask(SignalKey key) => new SpectrumTask(key, Settings, Range);
 
     protected override bool Take(LabTask task, bool withNumbers)
     {
@@ -273,6 +299,15 @@ public sealed partial class SpectrumViewModel : LabToolViewModel
     partial void OnIsLogFrequencyChanged(bool value) => Save();
 
     partial void OnIsOverTimeChanged(bool value) => Save();
+
+    partial void OnFromHzChanged(double? value) => RestartAndSave();
+
+    partial void OnToHzChanged(double? value) => RestartAndSave();
+
+    private static string TextOf(double? hz) => hz?.ToString("G6", CultureInfo.CurrentCulture) ?? string.Empty;
+
+    /// <summary>The number in a box. An empty box, or 0, is the end of the axis.</summary>
+    private static double? ReadHz(string? text, double? last) => LimitsViewModel.Read(text, last) is > 0 and var hz ? hz : null;
 
     private void ShowNumbers(SpectrumFrame frame)
     {

@@ -44,7 +44,7 @@ public sealed partial class RecordedLabViewModel
         {
             Recording = id, Tool = IsTest ? RecordedTool.Limits : Tool, IsTest = IsTest, TestId = Test.Selected?.Id, Signal = signal.Identity,
             Window = Spectrum.Window.Value, Length = Spectrum.Length.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
-            IsOverTime = Spectrum.IsOverTime,
+            IsOverTime = Spectrum.IsOverTime, SpectrumFromHz = Spectrum.FromHz, SpectrumToHz = Spectrum.ToHz,
             TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,
             CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
             LimitKind = Limits.Kind.Value, LimitLevel = Limits.Level, LimitHysteresis = Limits.Hysteresis,

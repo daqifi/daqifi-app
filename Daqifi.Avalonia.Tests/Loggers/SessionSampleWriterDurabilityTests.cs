@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
@@ -136,6 +137,56 @@ public abstract class SessionSampleWriterDurabilityTests : IDisposable
         Assert.False(writer.HasUnsavedSamples);
         using var context = Verification();
         Assert.Single(context.AllSamples());
+    }
+
+    /// <summary>
+    /// A database that takes nothing for some time is told one time, and again when it takes the samples. Before, only
+    /// the text log knew it, and the screen went on as if it recorded.
+    /// </summary>
+    [Fact]
+    public async Task A_database_that_stays_away_is_told_one_time_and_so_is_its_return()
+    {
+        var told = new ConcurrentQueue<SavingFault?>();
+        using var writer = new SessionSampleWriter(
+            _contexts, _appLogger, () => _compact, pollMilliseconds: 10, tellFaultAfter: TimeSpan.FromMilliseconds(300));
+        writer.FaultChanged += told.Enqueue;
+        writer.FaultChanged += _ => throw new InvalidOperationException("A listener that fails must not stop the writer.");
+        writer.Add(Sample(1));
+        await Eventually.True(() => CountSamples() == 1, "the first sample was not stored");
+        Assert.Empty(told);
+
+        var before = DateTime.Now;
+        _contexts.FailCreates = true;
+        writer.Add(Sample(2));
+        await Eventually.True(() => !told.IsEmpty, "nobody was told");
+        var fault = Assert.Single(told);
+        Assert.NotNull(fault);
+        Assert.Same(fault, writer.Fault);
+        Assert.InRange(fault.Since, before, DateTime.Now - TimeSpan.FromMilliseconds(250));
+        var attempts = _contexts.CreateCount;
+        await Eventually.True(() => _contexts.CreateCount > attempts, "it does not try again");
+        Assert.Single(told);
+
+        _contexts.FailCreates = false;
+        await Eventually.True(() => told.Count == 2, "nobody was told of the return");
+        Assert.Null(told.Last());
+        Assert.Null(writer.Fault);
+        Assert.Equal(2, CountSamples());
+    }
+
+    /// <summary>A lock of a moment is no news: it ends by itself, and nothing is lost.</summary>
+    [Fact]
+    public async Task A_short_failure_is_not_told()
+    {
+        var told = 0;
+        using var writer = NewWriter();
+        writer.FaultChanged += _ => told++;
+        _contexts.FailCreates = true;
+        writer.Add(Sample(1));
+        await Eventually.True(() => _contexts.CreateCount >= 2, "the failed batch was not retried");
+        _contexts.FailCreates = false;
+        Assert.True(writer.WaitForIdle(TimeSpan.FromSeconds(10)));
+        Assert.Equal(0, told);
     }
 
     /// <summary>

@@ -586,6 +586,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
                     // Database logging
                     DbLogger = new DatabaseLogger(GetLoggingContextFactory());
+                    DbLogger.SavingFaultChanged += fault => Dispatcher.UIThread.Post(() => ShowSavingFault(fault));
                     DbLogger.RecordingGone += LoggedData.OnPlottedRecordingGone;
                     LoggingManager.Instance.RecordingReplaced += LoggedData.OnRecordingReplaced;
                     LoggingManager.Instance.AddLogger(DbLogger);
@@ -1972,6 +1973,20 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // caller is a property setter, so there is nothing here that can await a modal.
         // The dialog's own failures are caught rather than left as an unobserved task fault.
         _ = ShowLoggingProblem(title, message);
+    }
+
+    private NotificationCenter.Slot? _savingFaultNotice;
+
+    /// <summary>
+    /// Says that the samples do not get into the database: a message box, because the user can be about to leave a long
+    /// recording alone, and a notice that goes away when the database takes them again.
+    /// </summary>
+    internal void ShowSavingFault(SavingFault? fault)
+    {
+        _savingFaultNotice ??= _notificationCenter.NewSlot();
+        var message = fault is null ? null : SavingFaultText.Describe(fault, onPhone: false);
+        _savingFaultNotice.Show(message is null ? null : new Notifications { Message = message });
+        if (message is not null) { _ = ShowLoggingProblem("Recording Is Not Being Saved", message); }
     }
 
     /// <summary>Shows the logging-problem dialog, and never lets its own failure escape.</summary>
