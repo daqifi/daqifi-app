@@ -38,6 +38,10 @@ public sealed record RecordedLabState
     /// <summary>The value that is 0 dB in the bands, or null for 1.</summary>
     public double? BandReference { get; init; }
 
+    /// <summary>The tool was the peaks, and <see cref="Tool"/> is the spectrum: see <see cref="IsTest"/>.</summary>
+    public bool IsPeaks { get; init; }
+    public bool IsPeaksDecibels { get; init; } = true;
+
     /// <summary>
     /// The tool was the test, and <see cref="Tool"/> is the limits. An older app would not know the name of the test, and
     /// would take the file for a damaged one.

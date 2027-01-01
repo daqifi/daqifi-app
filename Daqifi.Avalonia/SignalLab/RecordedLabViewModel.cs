@@ -18,6 +18,7 @@ public enum RecordedTool
     Limits,
     Test,
     Bands,
+    Peaks,
 }
 
 /// <summary>A tool in the list of the phone.</summary>
@@ -71,6 +72,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Capture = new CaptureViewModel(null, new SignalLabSettings(), static () => 0, () => Signals, library ?? CaptureLibrary.CreateDefault());
         Spectrum.Changed += Compute;
         Bands.Changed += Compute;
+        Peaks = new PeaksViewModel(Spectrum);
+        Peaks.Changed += Compute;
         Capture.Changed += Compute;
         Limits = new LimitsViewModel(alarmOf ?? KeptAlarmOf);
         Limits.Changed += Compute;
@@ -87,6 +90,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     [
         new(RecordedTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
         new(RecordedTool.Bands, "Frequency bands", "mdi-chart-bar"),
+        new(RecordedTool.Peaks, "Peaks over time", "mdi-chart-timeline-variant"),
         new(RecordedTool.Histogram, "Histogram", "mdi-chart-histogram"),
         new(RecordedTool.Capture, "Triggered capture", "mdi-pulse"),
         new(RecordedTool.Limits, "Limits", "mdi-format-vertical-align-top"),
@@ -96,6 +100,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public SpectrumViewModel Spectrum { get; }
 
     public BandsViewModel Bands { get; } = new();
+
+    public PeaksViewModel Peaks { get; }
 
     public HistogramViewModel Histogram { get; }
 
@@ -117,7 +123,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsBands), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace), nameof(HasBoxes))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsBands), nameof(IsPeaks), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace), nameof(HasBoxes))]
     private RecordedTool _tool;
 
     public RecordedToolChoice SelectedTool
@@ -148,6 +154,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public bool IsSpectrum { get => Tool == RecordedTool.Spectrum; set => Choose(RecordedTool.Spectrum, value); }
 
     public bool IsBands { get => Tool == RecordedTool.Bands; set => Choose(RecordedTool.Bands, value); }
+
+    public bool IsPeaks { get => Tool == RecordedTool.Peaks; set => Choose(RecordedTool.Peaks, value); }
 
     public bool IsHistogram { get => Tool == RecordedTool.Histogram; set => Choose(RecordedTool.Histogram, value); }
 
@@ -191,6 +199,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         _last = null;
         _lastSpectrum = null;
         _lastBands = null;
+        _lastPeaks = null;
+        _lastEarlier = null;
         _lastStatistics = null;
         _foundLimits = null;
         _foundTest = null;
@@ -276,6 +286,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         Spectrum.Show(value);
         Bands.Show(value);
+        Peaks.Show(value);
         Histogram.Show(value);
         Capture.Show(value);
         Limits.Show(value);
@@ -327,6 +338,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
         if (Tool == RecordedTool.Spectrum) { FindSpectrum(part); }
         else if (Tool == RecordedTool.Bands) { FindBands(part); }
+        else if (Tool == RecordedTool.Peaks) { FindPeaks(part); }
         else { FindHistogram(part); }
     }
 
@@ -468,6 +480,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Range = RangeHint = Warning = string.Empty;
         Spectrum.ShowRecorded(null, message);
         Bands.ShowNothing(message);
+        Peaks.ShowNothing(message);
         Histogram.ShowRecorded(null, message);
         Capture.ShowRecorded(null, message);
         Limits.ShowNothing(message);

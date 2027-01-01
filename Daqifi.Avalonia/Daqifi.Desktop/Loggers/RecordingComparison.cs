@@ -4,6 +4,7 @@ using CommunityToolkit.Mvvm.Input;
 using Daqifi.SignalLab;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
+using Microsoft.EntityFrameworkCore;
 using OxyPlot;
 using OxyPlot.Axes;
 using OxyPlot.Series;
@@ -107,6 +108,15 @@ public sealed partial class RecordingComparison : ObservableObject
     private string _comparisonShiftText = "0";
 
     public bool IsComparing => ComparedSession is not null;
+
+    /// <summary>Another recording shows, or none, or it moved. Then <see cref="ForLab"/> has another answer.</summary>
+    internal event Action? Placed;
+
+    /// <summary>The compared recording for the lab, or null while none shows.</summary>
+    internal ComparedPart? ForLab(IDbContextFactory<LoggingContext> contexts) => _compared is not { } compared ? null : new ComparedPart(
+        new DatabaseRecording(compared.Session, contexts), compared.Session.Name,
+        compared.Sources.ToDictionary(pair => new SignalKey(pair.Key.DeviceSerialNo, pair.Key.ChannelName), pair => new SignalKey(pair.Value.DeviceSerialNo, pair.Value.ChannelName)),
+        compared.FirstTime.Ticks - (long)Math.Round(_comparisonShift * TimeSpan.TicksPerMillisecond));
 
     /// <summary>
     /// Shows <paramref name="session"/> pale under the open recording, from the same start. The same session a second
@@ -212,6 +222,7 @@ public sealed partial class RecordingComparison : ObservableObject
 
         PlotModelFactory.LayOutValueAxes(model);
         PlaceComparedAgain();
+        Placed?.Invoke();
     }
 
     /// <summary>Ends the comparison when its recording is not one of <paramref name="listed"/> any more.</summary>
@@ -238,6 +249,7 @@ public sealed partial class RecordingComparison : ObservableObject
         ComparisonNote = string.Empty;
         _compared = null;
         ComparisonShiftText = "0";
+        Placed?.Invoke();
         foreach (var item in _plot.Legend) { item.Change = null; }
         if (_comparedLines.Count == 0) { return; }
         foreach (var line in _comparedLines.Values) { _plot.Model?.Series.Remove(line); }
@@ -269,6 +281,7 @@ public sealed partial class RecordingComparison : ObservableObject
         _usedShiftText = value;
         _comparisonShift = seconds * 1000;
         PlaceComparedAgain();
+        if (_compared is not null) { Placed?.Invoke(); }
     }
 
     /// <summary>
