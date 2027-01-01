@@ -161,7 +161,8 @@ fails to apply, `PlotView.OnApplyTemplate` silently no-ops and the plot renders
   not touch such a port, and says that it is busy.
 - An unplugged board shows in `DAQiFi/Logs/DAQifiAppLog.log` as "connection lost unexpectedly".
 - macOS asks for access to the local network on the first search. If the user refuses, the search finds
-  nothing and says nothing.
+  nothing and says nothing. A connect then fails with "No route to host", and the message names the setting
+  (`LocalNetworkAccess`). The same message shows for an address that no device has.
 
 ---
 
