@@ -8,6 +8,7 @@ using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -208,6 +209,29 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         Assert.False(_viewModel.IsRecordingOutcomeWarning);
     }
 
+    /// <summary>A disconnect ended the log and said nothing.</summary>
+    [Theory]
+    [InlineData(MessageBoxResult.Yes, true, false)]
+    [InlineData(MessageBoxResult.No, false, true)]
+    [InlineData(MessageBoxResult.Cancel, false, false)]
+    [InlineData(MessageBoxResult.None, false, false)]
+    public async Task A_disconnect_during_a_log_asks_and_ends_the_log_only_after_stop(MessageBoxResult answer, bool goesOn, bool stops)
+    {
+        var messages = new MessageBoxes(answer);
+        _viewModel.MessageBox = messages;
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        _viewModel.IsRecording = true;
+        var before = _transport.Commands.Count();
+
+        await _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
+
+        Assert.Equal(DisconnectDuringCardLogQuestion.Text(_device.DeviceDisplayName), Assert.Single(messages.Shown));
+        var sent = _transport.Commands.Skip(before).ToList();
+        if (goesOn) { Assert.Empty(sent); }
+        Assert.Equal(stops, sent.Contains(ScpiMessageProducer.StopStreaming.Data.Trim()));
+        Assert.Equal(goesOn || stops, _device.IsDisconnected);
+    }
+
     /// <summary>The question is for the end only: during the log it could cost samples.</summary>
     [Fact]
     public async Task The_board_is_asked_only_after_the_stop()
@@ -287,6 +311,17 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         Assert.True(clock.GetTimestamp() / (double)clock.TimestampFrequency >= awake);
     }
 
+    private sealed class MessageBoxes(MessageBoxResult answer) : IMessageBoxService
+    {
+        public List<string> Shown { get; } = [];
+
+        public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            Shown.Add(messageBoxText);
+            return Task.FromResult(answer);
+        }
+    }
+
     private sealed class SdDevice : AbstractStreamingDevice
     {
         internal SdDevice(TestCoreDevice core) => CoreDevice = core;
@@ -297,6 +332,8 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         public override bool Connect() => true;
 
-        public override bool Disconnect() => true;
+        public bool IsDisconnected { get; private set; }
+
+        public override bool Disconnect() => IsDisconnected = base.Disconnect();
     }
 }

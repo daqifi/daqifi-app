@@ -1250,7 +1250,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     /// <summary>
     /// The question before a connect takes over a board that is in use. The main view shows it over
-    /// each tab, because the user can change the tab while a connect runs.
+    /// each tab, because the user can change the tab while a connect runs. The question before a disconnect
+    /// that could end a log on the SD card uses it too: no connect runs then.
     /// </summary>
     public ConfirmOverlayViewModel TakeOverQuestionOverlay { get; } = new();
 
@@ -2902,12 +2903,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </para>
     /// </remarks>
     [RelayCommand(CanExecute = nameof(IsConnected))]
-    private void Disconnect()
+    private async Task Disconnect()
     {
         var device = _connected;
         if (device == null) { return; }
         var name = device.ShortLabel;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
+
+        if (IsLoggingToDevice)
+        {
+            var answer = await TakeOverQuestionOverlay.ShowChoiceAsync(
+                DisconnectDuringCardLogQuestion.Title, DisconnectDuringCardLogQuestion.Text(name),
+                DisconnectDuringCardLogQuestion.Keep.ToUpperInvariant(), DisconnectDuringCardLogQuestion.Stop.ToUpperInvariant());
+            // The cable can come out while the question is open.
+            if (answer == ConfirmChoice.Cancel || _disposed || !ReferenceEquals(_connected, device)) { return; }
+            device.KeepsSdCardLogOnDisconnect = answer == ConfirmChoice.Affirmative;
+        }
 
         if (HasSeveralBoards && BoardOf(device) is { } board)
         {
@@ -2918,10 +2929,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsStreaming) { StopStream(); }
         // Backstop, as in Dispose: StopStream runs only while the shell believes it is streaming.
         StopCountingSamples();
+        var keepsLog = device.KeepsSdCardLogOnDisconnect && device.IsLoggingToSdCard;
         ForgetConnectedDevice();
         ReleaseDevice(device);
 
-        Status = Devices.Count > 0
+        Status = keepsLog ? DisconnectDuringCardLogQuestion.KeptStatus(name)
+            : Devices.Count > 0
             ? $"Disconnected from {name}. Tap a device to connect again."
             : $"Disconnected from {name}. Tap Scan to find devices.";
     }
@@ -2968,6 +2981,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _connectDefault.Cancel();
         CancelChannelChangeWait();
         EndDeviceLogStopConfirmation();
+        // The question about a log on the SD card: the cable came out while it was open.
+        if (TakeOverQuestionOverlay.HasAlternative) { TakeOverQuestionOverlay.Cancel(); }
         _connected = null;
         Boards.Clear();
         IsAddingDevice = false;

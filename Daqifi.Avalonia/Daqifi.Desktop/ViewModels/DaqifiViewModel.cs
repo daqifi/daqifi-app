@@ -1028,8 +1028,25 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     }
     #endregion
 
+    /// <summary>The drawer's DISCONNECT. It asks first when the device records to its SD card.</summary>
     [RelayCommand]
-    private void DisconnectDevice(IStreamingDevice? deviceToDisconnect)
+    private async Task DisconnectDevice(IStreamingDevice? device)
+    {
+        if (device is AbstractStreamingDevice logging && _loggingDevices.IsKnownToBeSdLogging(device)
+            && !ConnectionManager.Instance.IsDeviceBeingUpdated(device))
+        {
+            var answer = await MessageBox.ShowChoiceAsync(
+                DisconnectDuringCardLogQuestion.Text(device.DeviceDisplayName), DisconnectDuringCardLogQuestion.Title,
+                DisconnectDuringCardLogQuestion.Keep, DisconnectDuringCardLogQuestion.Stop, MessageBoxImage.Warning);
+            // The cable can come out while the question is open.
+            if (answer is not (MessageBoxResult.Yes or MessageBoxResult.No) || !ConnectedDevices.Contains(device)) { return; }
+            logging.KeepsSdCardLogOnDisconnect = answer == MessageBoxResult.Yes;
+        }
+
+        DisconnectNow(device);
+    }
+
+    private void DisconnectNow(IStreamingDevice? deviceToDisconnect)
     {
         if (deviceToDisconnect == null)
         {
@@ -1319,7 +1336,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     releasing.ReleaseInBackground = true;
                 }
 
-                DisconnectDevice(device);
+                DisconnectNow(device);
 
                 if (releasing != null)
                 {
