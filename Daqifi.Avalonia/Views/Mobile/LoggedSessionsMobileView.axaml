@@ -338,6 +338,14 @@
                                 IsVisible="{Binding IsIncompleteImport}">
                           <TextBlock Text="INCOMPLETE IMPORT" Classes="chipWarn" />
                         </Border>
+                        <!-- Says that the import read all of the log and left data out. -->
+                        <Border Classes="chip"
+                                BorderThickness="1"
+                                BorderBrush="{DynamicResource StatusAmber}"
+                                ToolTip.Tip="{Binding PartialImportTooltip}"
+                                IsVisible="{Binding IsPartialImport}">
+                          <TextBlock Text="PARTIAL IMPORT" Classes="chipWarn" />
+                        </Border>
                         <!-- Says that the stream had gaps, so samples are missing (#662). -->
                         <Border Classes="chip"
                                 BorderThickness="1"

@@ -217,7 +217,7 @@ public sealed class WorkbookExporter(IDbContextFactory<LoggingContext> contexts)
 
         if (sheets > 1) { Note($"The recording is longer than one sheet, so it goes on in the sheets up to “{DataSheets.Name(sheets)}”."); }
         if (session.HasGaps) { Note(session.GapsTooltip); }
-        if (session.IsIncompleteImport) { Note("The import of this recording did not finish, so its end is missing."); }
+        if (session.ImportNote is { } note) { Note(note); }
 
         file.BeginRow();
         foreach (var title in new[] { "Channel", "Samples", "Minimum", "Maximum", "Average" }) { file.Text(title, CellStyle.Header); }

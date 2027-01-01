@@ -286,14 +286,16 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
     /// </param>
     /// <param name="name">The name the session keeps.</param>
     /// <param name="rawCounts">Whether its analog values are raw ADC counts, not volts (#801).</param>
-    /// <param name="leftOutData">The log has data that the session has not. The row then names the log as <see cref="LoggingSession.PartialSourceLogPath"/> (#1286).</param>
+    /// <param name="leftOutOf">The name of the file when it has data that the session has not. The row then names the log as
+    /// <see cref="LoggingSession.PartialSourceLogPath"/> (#1286), or this file when it names no log.</param>
     /// <returns>
     /// <c>false</c> when the row was gone or the database refused the write. The caller must then not
     /// report a finished import: the row still says <see cref="SessionStatus.Importing"/>, which the
     /// next launch flags as failed.
     /// </returns>
-    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts, bool leftOutData = false)
+    internal bool Finish(LoggingSession session, long samples, SessionStatus status, string name, bool rawCounts, string? leftOutOf = null)
     {
+        var leftOutData = leftOutOf != null;
         try
         {
             // One UPDATE rather than read-modify-write, so nothing is lost to a concurrent writer
@@ -306,7 +308,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
                     .SetProperty(s => s.Status, status)
                     .SetProperty(s => s.Name, name)
                     .SetProperty(s => s.AnalogValuesAreRawCounts, rawCounts)
-                    .SetProperty(s => s.PartialSourceLogPath, s => leftOutData ? s.SourceLogPath : null)
+                    .SetProperty(s => s.PartialSourceLogPath, s => leftOutData ? s.SourceLogPath ?? leftOutOf : null)
                     .SetProperty(s => s.SourceLogPath, s => leftOutData ? null : s.SourceLogPath)) > 0;
 
             if (!recorded)
