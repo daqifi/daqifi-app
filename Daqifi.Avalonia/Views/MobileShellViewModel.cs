@@ -1322,49 +1322,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 RejectStaleTarget(endpoint, device.Port, mismatch);
             }
-            else if (WifiNoAnswer.IsConnectFailure(device))
-            {
-                // The board took the connection, so the network is good: only switching it off
-                // and on helps (#1262).
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, no answer", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}";
-            }
-            else if (WifiNoAnswer.ClosedAtOnce(device))
-            {
-                // Another app holds the board's one connection, or its console stopped answering
-                // (#1262). The network is good either way.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
-            }
-            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
-            {
-                // The board replied over this network, so the network is good.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
-                    BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
-            }
             else
             {
-                // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
-                // lists the SD card (#593).
-                var reason = MobileFailureText.DescribeConnectFailure(device.LastConnectError);
-                var detail = device.LastConnectError is SocketException socket
-                    ? $"SocketException {socket.SocketErrorCode}"
-                    : device.LastConnectError?.GetType().Name ?? "no exception";
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect refused by {label}: {reason} ({detail})", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label} — {reason}. " +
-                         "Make sure that both devices are on the same WiFi network.";
+                (Status, var logEntry) = MobileFailureText.ExplainFailedConnect(device, label);
+                AppLogger.Instance.AddBreadcrumb("device", logEntry, BreadcrumbLevel.Warning);
             }
         }
         catch (Exception ex)
         {
             ReportFailure($"Mobile: the connect to {label} threw", ex);
-            Status = $"Could not connect to {label} — {MobileFailureText.DescribeConnectFailure(ex)}. " +
-                     "Make sure that both devices are on the same WiFi network.";
+            Status = MobileFailureText.NoConnection(label, ex);
         }
     }
 
