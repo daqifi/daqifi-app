@@ -391,6 +391,27 @@ public sealed class ImportedLogMarkTests : IDisposable
             ["SD Import - log_20261224_101500", "SD Import - log_20261224_101500 (part 2)"], Stored().Select(s => s.Name).Order());
     }
 
+    /// <summary>The person decides on this text whether to erase what can be the only copy.</summary>
+    [Theory]
+    [InlineData("whole", "The app has all of this log, in Logged Data.")]
+    [InlineData("cut", "The app has only a part of this log. The rest is only on the card.")]
+    [InlineData("session deleted", "The app does not show this log as imported. If you need the data, import the log first.")]
+    [InlineData("not imported", "The app does not show this log as imported. If you need the data, import the log first.")]
+    public async Task The_question_before_a_delete_says_if_the_app_has_the_log(string kind, string expected)
+    {
+        if (kind == "cut") { _cut.Add(FileA); }
+        var vm = await Pane(FileA);
+        if (kind != "not imported") { await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]); }
+        if (kind == "session deleted") { Delete(Assert.Single(Stored())); }
+
+        var delete = vm.DeleteFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await Eventually.True(() => vm.ConfirmOverlay.IsOpen);
+
+        Assert.EndsWith("You cannot undo this. " + expected, vm.ConfirmOverlay.Message, StringComparison.Ordinal);
+        vm.ConfirmOverlay.NegativeCommand.Execute(null);
+        await delete;
+    }
+
     /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
     [Fact]
     public async Task A_log_with_no_time_in_its_name_is_never_marked()

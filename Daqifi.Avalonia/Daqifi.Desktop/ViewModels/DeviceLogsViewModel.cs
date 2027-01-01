@@ -1632,6 +1632,13 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         ClearImportOutcome();
 
+        // The question says that the app has the log, so a mark of a session that the user deleted must not count (INV-IMP-9).
+        if (file.IsImported || file.IsImportedWithDataLeftOut)
+        {
+            await MarkImportedAsync(device);
+            if (!ReferenceEquals(SelectedDevice, device) || !DeviceFiles.Contains(file) || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        }
+
         bool confirmed;
         _deleteAsked = file;
         try
@@ -1673,7 +1680,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>What the user must know before a delete: which log, its size, and that it is final.</summary>
     internal static string DeleteQuestion(SdCardFile file) =>
         $"{file.DisplayName}\nSize: {(file.SizeInBytes is null ? "unknown" : file.SizeDisplay)}\n\n" +
-        "You cannot undo this. The data stays in this app only if you imported the log.";
+        "You cannot undo this. " + file switch
+        {
+            { IsImported: true } => "The app has all of this log, in Logged Data.",
+            { IsImportedWithDataLeftOut: true } => "The app has only a part of this log. The rest is only on the card.",
+            { IsEmpty: true } => "The log has no data.",
+            // Not "the app does not have it": it cannot recognize the log of a device that lists no size or serial number.
+            _ => "The app does not show this log as imported. If you need the data, import the log first.",
+        };
 
     /// <summary>
     /// Sends the delete and lists the card again. Returns what to tell the user, or null when the
