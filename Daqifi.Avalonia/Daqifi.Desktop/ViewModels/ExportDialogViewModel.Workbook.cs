@@ -1,7 +1,5 @@
 using System.Globalization;
 using System.IO;
-using Avalonia.Platform.Storage;
-using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Exporter.Workbook;
@@ -26,13 +24,11 @@ public partial class ExportDialogViewModel
     public Func<string, Task<bool>> OpenFile { get; init; } = ExternalLaunch.OpenFileAsync;
 
     /// <summary>True to export an Excel workbook, one for each session.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ExportAsCsv))]
-    [NotifyPropertyChangedFor(nameof(CanOpenWorkbook))]
-    private bool _exportAsWorkbook;
-
-    /// <summary>True for a CSV file, which is what no other choice means.</summary>
-    public bool ExportAsCsv => !ExportAsPage && !ExportAsWorkbook;
+    public bool ExportAsWorkbook
+    {
+        get => FileType == ExportFileType.Workbook;
+        set => Choose(ExportFileType.Workbook, value);
+    }
 
     /// <summary>True to start the export when the dialog opens, and to open the workbook after it.</summary>
     public bool OpenWhenDone { get; private set; }
@@ -58,8 +54,6 @@ public partial class ExportDialogViewModel
         ExportAllSelected = true;
         ExportAsWorkbook = true;
     }
-
-    partial void OnExportAsWorkbookChanged(bool value) => MovePathToFileType();
 
     partial void OnExportSucceededChanged(bool value) => OnPropertyChanged(nameof(CanOpenWorkbook));
 
@@ -114,19 +108,5 @@ public partial class ExportDialogViewModel
         ExportAllSelected = false;
         ExportAverageSelected = true;
         AverageQuantityText = average.ToString(CultureInfo.CurrentCulture);
-    }
-
-    private FilePickerSaveOptions WorkbookPickerOptions(string destination)
-    {
-        var sessionId = _sessionsIds[0];
-        return new FilePickerSaveOptions
-        {
-            Title = "Export as an Excel workbook",
-            SuggestedFileName = ExportLocationError is null && destination.EndsWith("." + ExportFileNamer.WorkbookExtension, StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileName(destination)
-                : Path.ChangeExtension(SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId), ExportFileNamer.WorkbookExtension),
-            DefaultExtension = ExportFileNamer.WorkbookExtension,
-            FileTypeChoices = [new FilePickerFileType("Excel workbook") { Patterns = ["*." + ExportFileNamer.WorkbookExtension] }.IgnoringCase()],
-        };
     }
 }
