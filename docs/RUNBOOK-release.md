@@ -209,10 +209,10 @@ answers. Then read the line of the first frame:
 adb logcat -d -s DOTNET | grep "first frame"
 ```
 
-The end of the line says `(594 methods compiled)` with the present profile. Record the profile again
+The end of the line says `(598 methods compiled)` with the present profile. Record the profile again
 when the number is above 1,500: the start is then about 0.15 s slower. Without a profile it is about
 9,000. A new version of Avalonia or .NET, or much new code on the first screen, makes the number go up.
-The number was the same in five starts (594 or 595), so one start is sufficient. The start time is not:
+The number was the same in five starts (598 to 600), so one start is sufficient. The start time is not:
 it changes with the phone and its temperature.
 
 The line does not show the pages after the first screen. After a large change of the connection, the

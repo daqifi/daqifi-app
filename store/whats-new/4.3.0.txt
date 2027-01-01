@@ -1,0 +1,7 @@
+• Compare two recordings on one graph.
+• Open a recording in a spreadsheet app, or share it as an Excel file.
+• Stream and record from several devices at once.
+• An alarm can switch an output and start a recording.
+• Long SD card imports are about three times faster, and you can cancel them.
+• TalkBack reads the names of text boxes.
+• Many fixes for names, alarms and small screens.

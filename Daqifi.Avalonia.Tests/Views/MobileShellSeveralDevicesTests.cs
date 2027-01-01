@@ -30,13 +30,14 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         {
             Core = new TestCoreDevice(name, Transport, NullLogger.Instance);
             Core.Connect();
-            Core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 2, AnalogInRes = 65535 });
+            Core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 2, AnalogInRes = 65535, DigitalPortNum = 4 });
             Device = new ShellTestDevice(name);
             Device.Metadata = Device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 } };
             Device.AttachCore(Core);
             Device.SyncFromCore(Core);
             Device.IpAddress = ip;
             Device.DeviceSerialNo = serial;
+            foreach (var channel in Device.DataChannels) { channel.DeviceSerialNo = serial; }
             Device.FriendlyName = name;
         }
 
@@ -279,6 +280,40 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         _shell.DisconnectCommand.Execute(null);
         Assert.False(_shell.IsConnected);
         Assert.False(_kiln.Device.IsStreaming);
+    }
+
+    /// <summary>The alarms saw the pins of the selected device only, so the output of a device that the user let go stayed on.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task An_alarm_switches_the_output_of_each_device_and_lets_it_go_at_the_end(bool isSelected)
+    {
+        _shell.SelectBoard(_shell.Boards[isSelected ? 0 : 1]);
+        var pin = _kiln.Device.DataChannels.OfType<DigitalChannel>().Single(c => c.Index == 3);
+        pin.IsOutput = true;
+        Start();
+        var alarms = _shell.SignalLab.Alarms;
+        alarms.BeginAdd(_shell.SignalLab.Signals.First(s => s.Key.DeviceSerial == _kiln.Device.DeviceSerialNo));
+        alarms.EditLevel = "3";
+        alarms.EditOutput = alarms.EditOutputs.Single(o => o.Value?.Pin == Daqifi.SignalLab.AlarmOutputs.KeyOf(pin));
+        alarms.SaveCommand.Execute(null);
+        var ticks = 0L;
+        await Eventually.True(() =>
+        {
+            _kiln.Publish(0, 4, ticks += 1000);
+            alarms.Outputs.Refresh();
+            return pin.IsDigitalOn;
+        });
+        Assert.True(_kiln.Transport.WaitForSentText("DIO:PORt:STATe 3,1", TimeSpan.FromSeconds(10)), _kiln.Transport.SentText);
+        _kiln.Transport.ClearSent();
+
+        // The Device sheet lets the selected device go. STOP ends the stream of both.
+        if (isSelected) { _shell.DisconnectCommand.Execute(null); }
+        else { _shell.StreamToggleCommand.Execute(null); }
+        Assert.Equal(isSelected, _shell.IsStreaming);
+        Assert.True(_kiln.Transport.WaitForSentText("DIO:PORt:STATe 3,0", TimeSpan.FromSeconds(10)), _kiln.Transport.SentText);
+        Assert.False(pin.IsDigitalOn);
+        Assert.Empty(alarms.Outputs.ProblemOf(Daqifi.SignalLab.AlarmOutputs.KeyOf(pin)));
     }
 
     [Fact]
