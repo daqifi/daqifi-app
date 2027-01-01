@@ -52,6 +52,8 @@ on:
   # Every job, once a night on main. A pull request skips a Mac job that cannot see its change
   # (the mac-jobs job), and its Mac takes the screens without the layout checks. This run does
   # neither, and it also covers a commit that an administrator merged past the queue.
+  # GitHub starts a schedule late, sometimes by hours. Start it by hand when a release waits for it:
+  # that run does the same.
   schedule:
     - cron: '23 8 * * *'
   workflow_dispatch:
@@ -982,9 +984,9 @@ jobs:
           # See the note above the step: the five runs go side by side.
           DETERMINISM_PARALLEL: '5'
           # The screens only. The layout checks save no picture, and they took about 230 of the
-          # 245 s of a run, five times over. The layout job runs them on Linux, and the nightly
-          # run runs them here too.
-          PARITY_SCREENS_ONLY: ${{ github.event_name == 'schedule' && '0' || '1' }}
+          # 245 s of a run, five times over. The layout job runs them on Linux. The nightly run, and one
+          # that a person starts by hand, for example before a release, run them here too.
+          PARITY_SCREENS_ONLY: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '0' || '1' }}
         run: |
           set -euo pipefail
           bash tools/parity-audit/run.sh --determinism "${PARITY_OUT}"
