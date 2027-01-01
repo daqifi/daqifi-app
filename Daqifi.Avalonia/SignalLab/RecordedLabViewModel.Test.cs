@@ -3,8 +3,6 @@ namespace Daqifi.SignalLab;
 /// <summary>Whether the recording passes a test of the user.</summary>
 public sealed partial class RecordedLabViewModel
 {
-    private (IRecording Recording, RecordedTest Result)? _foundTest;
-
     /// <summary>
     /// Checks the whole recording, wherever the plot and the cursors are: a pass of the part that happens to show would
     /// look like a pass of the recording.
@@ -19,9 +17,9 @@ public sealed partial class RecordedLabViewModel
             return;
         }
 
-        if (_foundTest is { } found && found.Recording == recording && ReferenceEquals(found.Result.Test, test))
+        if (_last.Test.TryGet((recording, test), out var known))
         {
-            Test.Show(recording, found.Result, _origin);
+            Test.Show(recording, known, _origin);
             return;
         }
 
@@ -31,7 +29,7 @@ public sealed partial class RecordedLabViewModel
             if (RecordedTest.Run(recording, signals, test, token) is not { } result) { return ShowGone; }
             return () =>
             {
-                _foundTest = (recording, result);
+                _last.Test.Keep((recording, test), result);
                 Test.Show(recording, result, _origin);
             };
         });

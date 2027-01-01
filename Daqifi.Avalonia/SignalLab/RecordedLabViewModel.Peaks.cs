@@ -7,8 +7,6 @@ namespace Daqifi.SignalLab;
 public sealed partial class RecordedLabViewModel
 {
     private ComparedPart? _compared;
-    private (Part Part, SpectrumSettings Settings, SampleParts Samples, PeakTracks? Peaks)? _lastPeaks;
-    private (Part Part, SpectrumSettings Settings, ComparedPart Compared, long Origin, PeakTracks? Peaks, string Note)? _lastEarlier;
 
     /// <summary>The recording that the plot compares with, or null.</summary>
     internal ComparedPart? Compared => _compared;
@@ -18,7 +16,6 @@ public sealed partial class RecordedLabViewModel
     {
         if (compared == _compared) { return; }
         _compared = compared;
-        _lastEarlier = null;
         if (IsPeaks) { Compute(); }
     }
 
@@ -27,35 +24,34 @@ public sealed partial class RecordedLabViewModel
         // The peaks are always those of a mean. The highest value of each bin makes peaks of the noise.
         var settings = Spectrum.Settings with { Averaging = SpectrumAveraging.Average, AverageFrames = 1 };
         var (compared, origin) = (_compared, _origin);
-        var known = _lastPeaks is { } last && last.Part == part && last.Settings == settings ? _lastPeaks : null;
-        var earlier = _lastEarlier is { } other && other.Part == part && other.Settings == settings && other.Compared == compared && other.Origin == origin
-            ? _lastEarlier : null;
-        if (known is { } shown && (compared is null || earlier is not null))
+        var isKnown = _last.Peaks.TryGet((part, settings), out var found);
+        (PeakTracks? Peaks, string Note) earlier = (null, string.Empty);
+        var isEarlierKnown = compared is null || _last.Earlier.TryGet((part, settings, compared, origin), out earlier);
+        if (isKnown && isEarlierKnown)
         {
-            ShowPeaks(shown.Samples, shown.Peaks, earlier?.Peaks, compared?.Name, earlier?.Note ?? string.Empty);
+            ShowPeaks(found.Samples, found.Peaks, earlier.Peaks, compared?.Name, earlier.Note);
             return;
         }
 
         Peaks.IsStale = true;
-        var read = _last is { } kept && kept.Part == part ? kept.Samples : null;
+        _last.Samples.TryGet(part, out var read);
         Run(isFast: read is not null && compared is null, token =>
         {
-            var (samples, peaks) = (known?.Samples, known?.Peaks);
-            if (known is null)
+            if (!isKnown)
             {
-                read ??= RecordedPart.Read(part.Recording, part.Signal, part.From, part.To, MostSamples, token);
+                read ??= part.Read(token);
                 if (read is null) { return ShowGone; }
-                (samples, peaks) = (read.Parts, read.Peaks(settings, out var isGone, token));
+                found = (read.Parts, read.Peaks(settings, out var isGone, token));
                 if (isGone) { return ShowGone; }
             }
 
-            var (before, note) = compared is null ? (null, string.Empty) : Earlier(compared, part, origin, settings, peaks, token);
+            if (compared is not null) { earlier = Earlier(compared, part, origin, settings, found.Peaks, token); }
             return () =>
             {
-                if (read is not null) { _last = (part, read); }
-                _lastPeaks = (part, settings, samples!, peaks);
-                _lastEarlier = compared is null ? null : (part, settings, compared, origin, before, note);
-                ShowPeaks(samples!, peaks, before, compared?.Name, note);
+                if (read is not null) { _last.Samples.Keep(part, read); }
+                _last.Peaks.Keep((part, settings), found);
+                if (compared is not null) { _last.Earlier.Keep((part, settings, compared, origin), earlier); }
+                ShowPeaks(found.Samples, found.Peaks, earlier.Peaks, compared?.Name, earlier.Note);
             };
         });
     }
