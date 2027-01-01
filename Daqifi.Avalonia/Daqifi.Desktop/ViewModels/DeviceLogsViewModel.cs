@@ -1431,7 +1431,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             // The SD subsystem is unusable, not just this one file — every remaining file
             // would fail the same multi-second way, so stop rather than grinding through them.
-            if (failure.IsCardUnavailable)
+            // The same when this computer cannot store a file.
+            if (failure.IsCardUnavailable || failure.IsStorageUnavailable)
             {
                 outcome.AbortingFailure = failure;
                 outcome.AbortedOnFile = file.DisplayName;
