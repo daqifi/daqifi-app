@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Re-run a pull-request Build whose only failure is a macOS job that never got a runner.
+"""Re-run a Build whose only failure is a macOS job that never got a runner.
 
 Why this exists. GitHub sometimes never assigns a runner to a macOS job: it sits queued,
 then GitHub cancels it with no runner name and no steps ("The job was not acquired by
@@ -10,8 +10,9 @@ green pull-request runs. Each then waited for a person to press re-run: a median
 overall; 9.4 min over first attempts only).
 
 What it decides. `decide` re-runs the failed jobs ONLY when every one of these holds:
-  * the run is a pull_request run (a cancelled merge_group job has already ejected the
-    PR from the queue, and re-running cannot undo that);
+  * the run is for a pull request, or it is the nightly run or one started by hand (a
+    cancelled merge_group job has already ejected the PR from the queue, and re-running
+    cannot undo that);
   * the run concluded `failure`, not `cancelled` (a superseded or hand-cancelled run
     concludes `cancelled`);
   * it is attempt 1 or 2, so one commit is re-run at most twice by this script;
@@ -22,7 +23,7 @@ What it decides. `decide` re-runs the failed jobs ONLY when every one of these h
     conclusions: a real failure (re-running it only hides a flake, and autofix handles
     it), a job cancelled after it got a runner, an `action_required` that a re-run cannot
     approve, and any conclusion GitHub adds later are all refusals;
-  * no newer Build run exists for the same branch (the commit was superseded, so a
+  * no newer Build run of the same kind exists for the same branch (the commit was superseded, so a
     re-run would spend a macOS slot on a stale tree).
 Anything else, including an unexpected API shape, is a refusal: this script exists to
 save a person a click, never to change a verdict.
@@ -46,6 +47,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
+EVENTS = ("pull_request", "schedule", "workflow_dispatch")
 MAX_ATTEMPT = 2  # re-run after attempt 1 or 2; a third starve is worth a person's look
 
 Get = Callable[[str], Any]
@@ -66,8 +68,8 @@ def is_macos(job: dict) -> bool:
 
 
 def decide(run: dict, jobs: list[dict], newer_runs: list[dict]) -> tuple[bool, str]:
-    if run.get("event") != "pull_request":
-        return False, f"event is {run.get('event')!r}, not pull_request"
+    if run.get("event") not in EVENTS:
+        return False, f"event is {run.get('event')!r}, not one of {', '.join(EVENTS)}"
     if run.get("status") != "completed" or run.get("conclusion") != "failure":
         return False, (f"run is {run.get('status')}/{run.get('conclusion')}, "
                        "not completed/failure")
@@ -133,7 +135,7 @@ def main(argv: list[str] | None = None, get: Get | None = None,
         jobs = get(f"{base}/attempts/{run['run_attempt']}/jobs?per_page=100")["jobs"]
         branch = urllib.parse.quote(str(run.get("head_branch", "")), safe="")
         newer = get(f"/repos/{args.repo}/actions/workflows/{run['workflow_id']}/runs"
-                    f"?branch={branch}&event=pull_request&per_page=10")["workflow_runs"]
+                    f"?branch={branch}&event={run['event']}&per_page=10")["workflow_runs"]
     except Exception as error:  # noqa: BLE001 — cannot run is exit 2, never a pass
         print(f"::error::could not read run {args.run_id}: {type(error).__name__}: {error}")
         return 2
