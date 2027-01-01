@@ -31,13 +31,13 @@
             <ItemsControl.ItemTemplate>
               <DataTemplate x:DataType="exporter:ExportFileType">
                 <Button Theme="{StaticResource PillButton}" MinHeight="44" Padding="14,6"
-                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
                         AutomationProperties.Name="{Binding}"
                         Command="{Binding $parent[mobile:FileTypeChoice].((mobile:FileTypeChoiceViewModel)DataContext).PickCommand}"
                         CommandParameter="{Binding}">
                   <StackPanel>
-                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontSize="{DynamicResource FontSizeBody}" />
-                    <TextBlock Text="{Binding UsedIn}" TextWrapping="Wrap"
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" TextAlignment="Center" FontSize="{DynamicResource FontSizeBody}" />
+                    <TextBlock Text="{Binding UsedIn}" TextWrapping="Wrap" TextAlignment="Center"
                                IsVisible="{Binding UsedIn, Converter={x:Static ObjectConverters.IsNotNull}}"
                                FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
                   </StackPanel>

@@ -63,9 +63,9 @@ internal static partial class AvaloniaCapture
                     show();
                     Pump();
                     var pane = new Rect(view.Bounds.Size);
-                    // Without the one behind the card, which has no content.
+                    // Without the one behind the card, which has no content, and those of the scroll bar, which have no command.
                     var buttons = view.GetVisualDescendants().OfType<TCard>().Single()
-                        .GetVisualDescendants().OfType<Button>().Where(b => b.Content is not null).ToList();
+                        .GetVisualDescendants().OfType<Button>().Where(b => b is { Content: not null, Command: not null }).ToList();
                     var hidden = buttons.Where(button =>
                     {
                         button.BringIntoView();
