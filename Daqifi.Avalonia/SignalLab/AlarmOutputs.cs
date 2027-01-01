@@ -35,23 +35,47 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         /// <summary>The last level that went to the board in this run.</summary>
         public bool? Sent { get; set; }
 
-        /// <summary>The level before <see cref="Sent"/>, until the board sends something after it. Until then it is possibly still there.</summary>
-        public bool? Before { get; set; }
+        /// <summary>The levels that the output can have: the one at the last frame of the board, and each one that went out since then.</summary>
+        public HashSet<bool> Possible { get; } = [];
 
-        /// <summary>The level that the user was told not to be sure about. Its pin shows UNKNOWN until the board sends again.</summary>
-        public bool? Doubted { get; set; }
+        /// <summary>The levels that the user heard of since that frame. Until the next one the pin shows UNKNOWN.</summary>
+        public HashSet<bool> Told { get; } = [];
+
+        /// <summary>When the output first could have two levels since that frame. More switches do not start the time again.</summary>
+        public long? UnsureSince { get; set; }
 
         /// <summary>The board of the output. It stays here when the app gives the board up.</summary>
         public IStreamingDevice? Board { get; set; }
 
-        /// <summary>The frames that came from <see cref="Board"/> when <see cref="Sent"/> went out, and when that was.</summary>
+        /// <summary>The frames that came from <see cref="Board"/> when <see cref="Sent"/> went out.</summary>
         public long Frames { get; set; }
-        public long SentAt { get; set; }
 
         /// <summary>A frame that came since then shows that the link is good, and it takes the commands in their order.</summary>
         public bool IsHeard => Board is { } board && board.ReceivedStreamFrameCount != Frames;
 
-        public void Forget() => (Sent, Before, Doubted) = (null, null, null);
+        public void Send(bool level)
+        {
+            Sent = level;
+            Possible.Add(level);
+            if (Possible.Count > 1) { UnsureSince ??= Stopwatch.GetTimestamp(); }
+            Frames = Board?.ReceivedStreamFrameCount ?? 0;
+        }
+
+        /// <summary>The board sent a frame after the last level, so it has that one.</summary>
+        public void Confirm()
+        {
+            var sent = Sent;
+            Forget();
+            Sent = sent;
+            if (sent is { } level) { Possible.Add(level); }
+        }
+
+        public void Forget()
+        {
+            (Sent, UnsureSince) = (null, null);
+            Possible.Clear();
+            Told.Clear();
+        }
 
         public bool HasFailed { get; set; }
     }
@@ -170,11 +194,11 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     {
         if (line.IsHeard)
         {
-            if (line.Doubted is { } level) { PinOf(pin)?.ShowLevelOfBoard(level); }
-            (line.Before, line.Doubted) = (null, null);
+            if (line is { Sent: { } level, Told.Count: > 0 }) { PinOf(pin)?.ShowLevelOfBoard(level); }
+            line.Confirm();
         }
-        else if (line is { Sent: { } sent, Before: not null, Board.IsStreamSilent: true }
-            && (line.Task.IsSilent || Stopwatch.GetElapsedTime(line.SentAt) >= (silence ?? Silence)))
+        else if (line is { Sent: { } sent, UnsureSince: { } since, Told.Count: 0, Board.IsStreamSilent: true }
+            && (line.Task.IsSilent || Stopwatch.GetElapsedTime(since) >= (silence ?? Silence)))
         {
             Tell(pin, line, sent);
         }
@@ -205,40 +229,30 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     /// <param name="isSilent">Nobody looks after this, so a silent board is told now.</param>
     private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false)
     {
-        if (line.IsHeard) { (line.Before, line.Doubted) = (null, null); }
+        if (line.IsHeard) { line.Confirm(); }
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
         if (problem == NotConnected) { Tell(pin, line, level); }
         if (problem.Length > 0) { return; }
         // A noisy signal can switch for hours: the first one of a run is enough for the log.
         if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {pin.Name} to {Written(level)}."); }
-        if (line.Sent != level) { line.Before = line.Sent; }
-        line.Sent = level;
         line.Board = PinOf(pin)?.Owner;
-        (line.Frames, line.SentAt) = (line.Board?.ReceivedStreamFrameCount ?? 0, Stopwatch.GetTimestamp());
+        line.Send(level);
         // The pin shows each level that goes out, also into a link that is known to be dead.
-        if (line.Doubted is not null) { Doubt(pin, line, level); }
+        if (line.Told.Count > 0) { PinOf(pin)?.ShowLevelOfBoard(null); }
         if (isSilent) { Tell(pin, line, level); }
     }
 
     /// <summary>
-    /// The app gave the output <paramref name="level"/>, and nobody knows if the board got it. Tells the user when the
-    /// output can still have the other one.
+    /// The app gave the output <paramref name="level"/>, or tried to, and nobody knows if the board got it. Tells the
+    /// user one time when the output can still have the other one.
     /// </summary>
     private void Tell(SignalKey pin, Line line, bool level)
     {
-        if ((line.Before ?? line.Sent) is not { } last || last == level) { return; }
-        // One time: the stop of the run, which comes after this, must not tell it again.
-        (line.Sent, line.Before) = (level, null);
-        Doubt(pin, line, level);
-        LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(last)}: the device did not answer when the app set it to {Written(level)}. "
-            + "Check what is connected to it.");
-    }
-
-    private void Doubt(SignalKey pin, Line line, bool level)
-    {
-        line.Doubted = level;
+        if (!line.Possible.Contains(!level) || !line.Told.Add(!level)) { return; }
         PinOf(pin)?.ShowLevelOfBoard(null);
+        LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(!level)}: the device did not answer when the app set it to {Written(level)}. "
+            + "Check what is connected to it.");
     }
 
     private DigitalChannel? PinOf(SignalKey key) => Pins().FirstOrDefault(p => KeyOf(p) == key) as DigitalChannel;

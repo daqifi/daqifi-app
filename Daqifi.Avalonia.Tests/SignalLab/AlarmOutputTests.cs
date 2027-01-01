@@ -362,6 +362,52 @@ public sealed class AlarmOutputTests : IDisposable
         Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(test._leftOn));
     }
 
+    /// <summary>The input goes on past its limit and back, on another board. Each switch must not start the time again.</summary>
+    [Fact]
+    public void AlarmThatGoesOnSwitchingASilentBoard_TellsItOneTime_AndTheLevelThatCanStayOnAtTheEnd()
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(2));
+        test.Add();
+        test.Start();
+        test.Send(0, 1);
+        test.Eventually("0");
+        test._device.SendFrame();
+        test._device.Cut();
+        List<string> levels = ["0"];
+        for (var i = 0; i < 7; i++)
+        {
+            test.Send(0, i % 2 == 0 ? 4 : 1);
+            levels.Add(i % 2 == 0 ? "1" : "0");
+            test.Eventually([.. levels]);
+            test._alarms.CheckTasks();
+        }
+
+        Assert.Single(test._leftOn);
+        Assert.True(test._pin.IsLevelUnknown);
+        test._alarms.EndRun();
+        Assert.Single(test._leftOn, text => text.StartsWith("DIO3 is possibly still HIGH", StringComparison.Ordinal));
+        Assert.Equal(test._leftOn.Distinct(), test._leftOn);
+    }
+
+    /// <summary>The board confirmed LOW, and no frame came after the HIGH. The HIGH possibly went through, and the last LOW cannot.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConnectionLostBeforeTheNextFrame_TellsThatTheOutputCanBeOn(bool hasFrameAfterHigh)
+    {
+        Add();
+        Start();
+        Send(0, 1);
+        Eventually("0");
+        _device.SendFrame();
+        Send(0, 4);
+        Eventually("0", "1");
+        if (hasFrameAfterHigh) { _device.SendFrame(); }
+        _isConnected = false;
+        _alarms.EndRun();
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(_leftOn));
+    }
+
     /// <summary>
     /// After 5 s of silence the app gives the output its level. It told the user that LOW is not sure only when it gave
     /// the board up, up to 28 s later, and showed LOW until then (seen on a board).
