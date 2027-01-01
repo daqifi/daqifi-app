@@ -1,6 +1,6 @@
 """Compares an exported data file with the CSV export of the same recording, with the libraries that labs use.
 
-    python3 -m pip install h5py scipy pyarrow duckdb
+    python3 -m pip install h5py scipy pyarrow duckdb npTDMS
     python3 check_export.py recording.csv recording.h5
 
 The CSV file must have relative times, commas and all samples. ResearchExporterTests runs this with the Python of
@@ -66,7 +66,21 @@ def read_parquet(path):
     return channels, about
 
 
-READERS = {"h5": read_hdf5, "mat": read_matlab, "parquet": read_parquet}
+def read_tdms(path):
+    from nptdms import TdmsFile
+
+    data = TdmsFile.read(path)
+    channels = []
+    for group in data.groups():
+        time = group["time"][:]
+        for channel in group.channels()[1:]:
+            if "wf_increment" in channel.properties:
+                assert np.allclose(channel.time_track(), time - time[0], rtol=0, atol=channel.properties["wf_increment"] / 5)
+            channels.append((time, channel[:], channel.properties.get("unit_string")))
+    return channels, data.properties
+
+
+READERS = {"h5": read_hdf5, "mat": read_matlab, "parquet": read_parquet, "tdms": read_tdms}
 
 
 def main(csv_path, path):
