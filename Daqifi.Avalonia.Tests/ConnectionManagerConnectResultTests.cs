@@ -185,6 +185,22 @@ public class ConnectionManagerConnectResultTests
         Assert.Equal(keeps ? [existing] : [], manager.ConnectedDevices);
     }
 
+    /// <summary>INV-CON-4: a new connection that is lost as soon as it is there replaces nothing.</summary>
+    [Fact]
+    public async Task A_switch_to_a_connection_that_is_lost_at_once_keeps_the_old_one()
+    {
+        var manager = NewManager();
+        var existing = new DroppableTestDevice("SN-DUP", ConnectionType.Usb) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(existing)).IsConnected);
+        manager.DuplicateDeviceHandler = _ => Task.FromResult(DuplicateDeviceAction.SwitchToNew);
+
+        var result = await manager.Connect(new DroppableTestDevice("SN-DUP") { PretendLostOnceWired = true });
+
+        Assert.Equal(DAQiFiConnectionStatus.Error, result.Status);
+        Assert.True(existing.IsConnected);
+        Assert.Equal([existing], manager.ConnectedDevices);
+    }
+
     /// <summary>
     /// With no prompt installed — the state the manager is in until the connection dialog sets one —
     /// a duplicate is refused without ever opening the second connection, and reported as

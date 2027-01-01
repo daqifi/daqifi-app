@@ -507,13 +507,29 @@ public partial class ConnectionManager : ObservableObject
                     : DAQiFiConnectionStatus.Error;
             }
 
-            // A firmware update that began meanwhile keeps the old one, and the check below then ends the new one.
-            if (replaced is not null && device.IsConnected && ConnectedDevices.Contains(replaced)) { Disconnect(replaced); }
+            // The old connection goes only when the new one holds and reports its loss (INV-CON-4). Another board
+            // replaces nothing.
+            if (replaced is not null && CheckForDuplicateDevice(device)?.ExistingDevice == replaced)
+            {
+                SubscribeDeviceEvents(device);
+                if (!device.IsConnected)
+                {
+                    AppLogger.Instance.Warning(
+                        $"The new connection to {device.DeviceDisplayName} was lost at once; keeping the one it was to replace.");
+                    UnsubscribeDeviceEvents(device);
+                    device.Disconnect();
+                    return DAQiFiConnectionStatus.Error;
+                }
+
+                // A firmware update that began meanwhile keeps the old one, and the check below then ends the new one.
+                Disconnect(replaced);
+            }
 
             // Check again after connection (in case serial number wasn't available before connect)
             if (CheckForDuplicateDevice(device) != null)
             {
                 // Disconnect the device we just connected since it's a duplicate
+                UnsubscribeDeviceEvents(device);
                 device.Disconnect();
                 return DAQiFiConnectionStatus.AlreadyConnected;
             }
