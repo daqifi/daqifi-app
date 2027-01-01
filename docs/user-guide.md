@@ -252,6 +252,23 @@ The test says **PASS** or **FAIL**, and when the signal first went past a limit.
 
 The [signal lab guide](signal-lab-guide.md) explains every tool in more detail.
 
+## Let an AI assistant run a test
+
+This is in beta, and on a computer only. Claude, or another assistant that can use MCP servers, can work in the app for you: "Record the pump for 30 seconds, switch DIO0 on after 10, and tell me if it stays below 3.5 V." You see each step in the app, and the assistant explains the recording.
+
+1. Open **SETTINGS**, go to **AI ASSISTANT** and turn on **LET AN ASSISTANT CONNECT**.
+2. Connect your assistant one time. For Claude Code, click **COPY COMMAND** and run it in a terminal. For Claude Desktop and others, click **COPY SETTINGS** and put the text in the file with the MCP servers of the assistant. Then restart the assistant.
+3. Keep the app open, and ask the assistant. Without a device, ask it to connect the demo board.
+
+![Claude asks if it can run a test that switches an output](images/user-guide/assistant-question.png)
+
+- While an assistant is connected, a bar at the top shows its name and what it does. **STOP** ends what it started, sets the outputs that it switched to the level that the question showed, saves the recording and turns the access off.
+- The app asks you before the assistant switches an output, deletes something, replaces a name that you gave, or ends a recording that you started. If nobody answers for two minutes, nothing happens.
+- It can't update the firmware, change the WiFi settings or make an input an output. Set the direction of the pin yourself on **Channels** first.
+- DAQiFi has no AI of its own and sends nothing by itself. What the assistant reads from your recordings goes to the service behind that assistant.
+
+To work with a device without the app, use [the MCP server of DAQiFi Core](https://github.com/daqifi/daqifi-core/tree/main/src/Daqifi.Mcp).
+
 ## Profiles
 
 A profile remembers which channels are on and at which rate. Make one for each setup that you use again.

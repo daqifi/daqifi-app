@@ -213,6 +213,11 @@
         <!-- Neutralize the Fluent ToggleButton default accent-fill on :checked so the
              settings toggle doesn't light up blue when its drawer is open —
              the original MahApps RightWindowCommands stayed flat (#12). -->
+        <!-- Off during the question of an AI assistant. The theme would draw a gray box. -->
+        <Style Selector="Button.windowCommand:disabled /template/ ContentPresenter, ToggleButton.windowCommand:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
         <Style Selector="ToggleButton.windowCommand:checked /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
         </Style>

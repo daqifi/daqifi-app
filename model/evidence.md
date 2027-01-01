@@ -64,17 +64,17 @@ fix changes this file only, and never the text that a person approved.
 | INV-UPD-6 | Yes | `FirmwareUpdateOutcomeTests.The_success_dialog_names_the_version_from_the_post_restart_reply`, `FirmwareUpdateOutcomeTests.The_success_dialog_says_unknown_when_the_reply_has_no_version` |
 | INV-UPD-7 | Yes | `FirmwareUpdateOutcomeTests.Erased_settings_are_named_in_the_dialog_and_the_notification`, `FirmwareUpdateOutcomeTests.On_factory_wifi_an_erased_calibration_or_name_is_said`, `FirmwareUpdateOutcomeTests.Unknown_settings_give_the_cautious_text` |
 | INV-UPD-8 | Yes | `QuitDuringRunTests.Cancel_keeps_a_firmware_update_running`, `QuitDuringRunTests.Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device`, `QuitDuringRunTests.An_update_that_does_not_end_cannot_block_the_quit` |
-| INV-AI-1 | No | Not built yet. The document is a proposal. |
-| INV-AI-2 | No | Not built yet. The document is a proposal. |
-| INV-AI-3 | No | Not built yet. The document is a proposal. |
-| INV-AI-4 | No | Not built yet. The document is a proposal. |
-| INV-AI-5 | No | Not built yet. The document is a proposal. |
-| INV-AI-6 | No | Not built yet. The document is a proposal. |
-| INV-AI-7 | No | Not built yet. The document is a proposal. |
-| INV-AI-8 | No | Not built yet. The document is a proposal. |
-| INV-AI-9 | No | Not built yet. The document is a proposal. |
-| INV-AI-10 | No | Not built yet. The document is a proposal. |
-| INV-AI-11 | No | Not built yet. The document is a proposal. |
+| INV-AI-1 | Yes | `AssistantViewModelTests.INV_AI_1_Nobody_can_connect_until_the_person_turns_it_on` |
+| INV-AI-2 | Yes | `AssistantServerTests.A_second_window_does_not_take_the_access_away`, `AssistantServerTests.Only_one_assistant_works_at_a_time`. Not tried with a second user of the computer. |
+| INV-AI-3 | Yes | `AssistantViewModelTests.INV_AI_1_Nobody_can_connect_until_the_person_turns_it_on` |
+| INV-AI-4 | Yes | `AssistantViewModelTests.INV_AI_4_Stop_ends_the_connection_and_the_question_and_turns_the_access_off`, `AssistantServerTests.The_end_of_the_access_ends_a_call_that_runs`, `AssistantOutputsTests.The_end_gives_the_level_that_the_question_showed`, `AssistantOutputsTests.An_output_that_the_person_switched_since_then_stays`. The HeadlessBench state `assistant` stops a running test. |
+| INV-AI-5 | Yes | `AssistantViewModelTests.INV_AI_5_The_work_waits_for_the_answer`, `AssistantViewModelTests.INV_AI_5_No_answer_is_a_no` |
+| INV-AI-6 | Yes | `AssistantToolListTests.These_are_all_the_tools` |
+| INV-AI-7 | Yes | `AssistantViewModelTests.INV_AI_7_A_yes_is_for_one_question` |
+| INV-AI-8 | Yes | `AssistantToolListTests.These_are_all_the_tools`. The HeadlessBench state `assistant` compares what two tools read. |
+| INV-AI-9 | Yes | `RecordedTestTests.KeptTest_IsTheOneOfItsRecording_AndIsThereOnce` |
+| INV-AI-10 | Yes | `AssistantViewModelTests.An_error_of_the_app_is_a_failure_without_its_details`, `AssistantServerTests.A_refusal_has_its_reason_and_an_error_has_no_details` |
+| INV-AI-11 | Partly | The tools use the same commands as the buttons. No test of its own. |
 
 ## Findings
 

@@ -102,6 +102,23 @@ internal static partial class HeadlessBench
             var after = Ask("get_app_status");
             Step(1, row, "stop-in-a-test", sawHigh && isLow && !shell.IsRecording && saved && after.Error is not null,
                 "the output was LOW at once, the recording is saved, and the assistant cannot connect", null);
+
+            // The board goes away in the middle of a test.
+            shell.Assistant.IsAllowed = true;
+            PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
+            waits = Ask("run_test", """{"name":"Lost","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            shell.DisconnectDeviceCommand.Execute(shell.ConnectedDevices[0]);
+            var lost = Finish(waits);
+            var found = lost.Value is { } end && end.TryGetProperty("result", out var result) ? result : default;
+            Step(1, row, "lost-board", State(lost) == "failed" && found.ValueKind == JsonValueKind.Object && found.GetProperty("test").GetProperty("verdict").GetString() == "incomplete"
+                && found.GetProperty("possiblyStillOn").GetArrayLength() == 1,
+                $"{Message(lost)} Possibly still on: {(found.ValueKind == JsonValueKind.Object ? found.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
+
+            shell.Assistant.StopAssistantCommand.Execute(null);
             PumpFor(TimeSpan.FromSeconds(4));
             Step(1, row, "bar-goes", !bar.IsVisible, "the bar is gone some seconds after STOP", null);
         }
