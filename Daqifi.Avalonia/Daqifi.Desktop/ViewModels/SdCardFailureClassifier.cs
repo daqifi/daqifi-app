@@ -5,6 +5,7 @@ using Daqifi.Desktop.Device; // SdOperationBlockedException (the app's own quies
 using Daqifi.Desktop.Exporter; // DestinationFailureClassifier.IsDiskFull (a full local disk)
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers; // SdCardLogParseFailureClassifier (the file half of this classification)
+using Daqifi.Desktop.Models;
 using Microsoft.Data.Sqlite; // SqliteException (a fault of the local database, not the device)
 using Microsoft.EntityFrameworkCore; // DbUpdateException (how SaveChanges wraps a SqliteException)
 
@@ -698,6 +699,19 @@ public static class SdCardFailureClassifier
     public static SdCardFailure? ClassifyLocalStorageFault(Exception ex, bool onPhone = false)
     {
         ArgumentNullException.ThrowIfNull(ex);
+
+        if (ex is NoSpaceForSdCardLogException space)
+        {
+            var place = onPhone ? "this phone" : "the disk of this computer";
+            var status = $"The log needs {SdCardFile.SizeText(space.BytesNeeded)}, and {place} has {SdCardFile.SizeText(space.BytesFree)} free.";
+            // Not a fault of the storage for the other logs: a smaller one can have enough space.
+            return new SdCardFailure(
+                State: SdCardState.Error,
+                StatusMessage: status,
+                Guidance: $"{status} Nothing was downloaded. Make space on {(onPhone ? "the phone" : "the disk")}, then import the file again.",
+                IsExpectedDeviceCondition: true,
+                IsCardUnavailable: false);
+        }
 
         var sqlite = ex switch
         {

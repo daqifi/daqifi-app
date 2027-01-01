@@ -1,3 +1,6 @@
+using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Loggers;
+using System.Collections.Concurrent;
 using System.Text;
 using Daqifi.Avalonia.Android.Usb;
 using Daqifi.Core.Communication.Messages;
@@ -107,7 +110,25 @@ public sealed class UsbCdcStreamTests
 
         var result = await download.WaitAsync(StepTimeout);
         Assert.Equal("the log", await File.ReadAllTextAsync(result.FilePath!));
+        // The name by which a later start finds the file when the app is killed.
+        Assert.StartsWith(SdCardTempFiles.LogPrefix, Path.GetFileName(result.FilePath));
         File.Delete(result.FilePath!);
+        device.Disconnect();
+    }
+
+    /// <summary>A large log takes more than an hour over WiFi, and then the disk was full.</summary>
+    [Fact]
+    public async Task A_log_that_is_larger_than_the_free_space_is_refused_before_the_download()
+    {
+        var asked = new ConcurrentQueue<string>();
+        var (device, _) = ConnectedBoard(command => { asked.Enqueue(command); return null; });
+        device.UpdateSdCardFiles([new SdCardFile { FileName = "log.bin", RelativePath = "P001/log.bin", SizeInBytes = long.MaxValue }]);
+        asked.Clear();
+
+        var refused = await Assert.ThrowsAsync<NoSpaceForSdCardLogException>(() => device.DownloadSdCardFileAsync("P001/log.bin"));
+
+        Assert.Equal(long.MaxValue, refused.BytesNeeded);
+        Assert.Empty(asked);
         device.Disconnect();
     }
 

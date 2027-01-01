@@ -232,6 +232,7 @@ public static class App
         // background; never throws.
         DeletedSamplePurge.Request(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
         OldRecordings.StartIfTurnedOn(ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>(), AppLogger.Instance);
+        _ = Task.Run(() => SdCardTempFiles.DeleteLeftovers(AppLogger.Instance));
 
         // The MainWindow ctor constructs DaqifiViewModel, whose one-time init is gated on the
         // host having started (upstream: Application.Current as App != null).
@@ -395,6 +396,8 @@ public static class App
             var databaseReady = Task.Run(async () =>
             {
                 await MobileStartupWorkMayBegin();
+                // Before the database is ready, so no import or export can have begun.
+                SdCardTempFiles.DeleteLeftovers(AppLogger.Instance);
                 PrepareMobileDatabase(contexts, DatabasePath);
             });
             var serviceCollection = new ServiceCollection();

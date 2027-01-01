@@ -75,10 +75,16 @@ public partial class SdCardFile : ObservableObject
     {
         null => "Size unknown",
         0 => "Empty",
-        < 1024 => $"{SizeInBytes.Value} B",
-        < 1024L * 1024 => $"{SizeInBytes.Value / 1024.0:0.#} KB",
-        < 1024L * 1024 * 1024 => $"{SizeInBytes.Value / (1024.0 * 1024):0.#} MB",
-        _ => $"{SizeInBytes.Value / (1024.0 * 1024 * 1024):0.##} GB",
+        { } bytes => SizeText(bytes),
+    };
+
+    /// <summary>A size as the list of logs shows it.</summary>
+    internal static string SizeText(long bytes) => bytes switch
+    {
+        < 1024 => $"{bytes} B",
+        < 1024L * 1024 => $"{bytes / 1024.0:0.#} KB",
+        < 1024L * 1024 * 1024 => $"{bytes / (1024.0 * 1024):0.#} MB",
+        _ => $"{bytes / (1024.0 * 1024 * 1024):0.##} GB",
     };
 
     /// <summary>
