@@ -994,7 +994,8 @@
 				<!-- The alarms, over the trace or the lab and above the REC row. Also after the stream: the user
 				     must see one that came in the last second of a test. -->
 				<Panel ZIndex="2">
-					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" Classes.onCard="{Binding #EmptyCard.IsVisible}" />
+					<lab:AlarmNotices DataContext="{Binding SignalLab.Alarms}" Classes.onCard="{Binding #EmptyCard.IsVisible}"
+					                  GraphHeight="{Binding #PlotArea.Bounds.Height}" />
 				</Panel>
 				<!-- REC (#597), at the right of the plot's bottom strip, beside the sample count. The
 				     legend strip is along the top, and nothing covers the traces (#796). During a stream

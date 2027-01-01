@@ -493,9 +493,39 @@ internal static partial class HeadlessBench
             var notices = view.GetVisualDescendants().OfType<AlarmNotices>().Single();
             Step(1, "LAB-LOOK", "phone-alarm", hasAlarm && notices.IsEffectivelyVisible && notices.Bounds.Height > 40,
                 $"\"{alarms.Notices.FirstOrDefault()?.Title}\"", Capture(host, "lab-phone-alarm"), 0);
+            CheckNoticesLeaveTheGraph(notices);
             CheckPhoneWithNoStream();
             foreach (var notice in alarms.Notices.ToList()) { alarms.DismissCommand.Execute(notice); }
             shell.SignalLab.IsOpen = true;
+
+            // Four alarms at one time: a third of the graph, with the newest one whole, and the rest by scrolling.
+            void CheckNoticesLeaveTheGraph(AlarmNotices notices)
+            {
+                var more = Enumerable.Range(0, 3).Select(_ => alarms.Notices[0]).ToList();
+                more.ForEach(alarms.Notices.Add);
+                foreach (var scale in new[] { 1.0, 1.3 })
+                {
+                    FontScale.ApplyToApplication(scale);
+                    foreach (var (width, height, name) in new[] { (384, 800, "upright"), (820, 360, "side"), (640, 320, "small-side") })
+                    {
+                        (host.Width, host.Height) = (width, height);
+                        PumpFor(TimeSpan.FromMilliseconds(500));
+                        var graph = view.FindControl<Panel>("PlotArea")!.Bounds.Height;
+                        var scroller = notices.GetVisualDescendants().OfType<ScrollViewer>().First();
+                        var notice = notices.GetVisualDescendants().OfType<ItemsControl>().First().ContainerFromIndex(0)!.Bounds.Height;
+                        var isOk = scroller.Bounds.Height >= notice && scroller.Bounds.Height <= Math.Max(notice, graph / 3) + 1
+                            && scroller.Extent.Height > scroller.Viewport.Height;
+                        Step(1, "LAB-LOOK", $"phone-alarms-{name}-{scale}", isOk,
+                            $"{scroller.Bounds.Height:F0} of {graph:F0} px of the graph, one notice is {notice:F0} px",
+                            Capture(host, $"lab-phone-alarms-{name}-{scale}"), 0);
+                    }
+                }
+
+                FontScale.ApplyToApplication(1);
+                more.ForEach(_ => alarms.Notices.RemoveAt(alarms.Notices.Count - 1));
+                (host.Width, host.Height) = (384, 800);
+                PumpFor(TimeSpan.FromMilliseconds(500));
+            }
 
             // The test is over, and then the board is gone: the user still sees the alarm and what the lab has.
             void CheckPhoneWithNoStream()
