@@ -36,7 +36,7 @@ internal static partial class AvaloniaCapture
 
         var (savedWidth, savedHeight) = ((int)host.Width, (int)host.Height);
         var saving = typeof(MobileShellViewModel).GetField("_saving", hidden)!;
-        var savingFault = typeof(MobileShellViewModel).GetMethod("OnSavingFaultChanged", hidden)!;
+        var savingFault = typeof(MobileShellViewModel).GetMethod("TakeSavingFault", hidden)!;
         var fault = Activator.CreateInstance(savingFault.GetParameters()[0].ParameterType,
             new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
         vm.IsConnected = vm.IsStreaming = vm.IsRecording = true;
@@ -83,7 +83,7 @@ internal static partial class AvaloniaCapture
 
                 // A recording that is not saved as well: what is wrong and since when must be drawn, and the tap gives the rest.
                 savingFault.Invoke(vm, [fault]);
-                Pump();
+                vm.RecordingOutcome = (string)compose.Invoke(vm, [])!;
                 Pump();
                 var line = shell.GetVisualDescendants().OfType<TextBlock>()
                     .FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == vm.RecordingOutcome);

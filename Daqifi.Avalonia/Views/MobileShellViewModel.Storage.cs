@@ -83,7 +83,7 @@ public partial class MobileShellViewModel
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
         // The fault of the recording before this one can go on.
         _saving = null;
-        ReadSavingFault();
+        TakeSavingFault(Recorder.SavingFault);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
         _lowStorage = isStorageLow ? check.AvailableMegabytes : null;
         notice = ComposeNotice();
@@ -114,18 +114,20 @@ public partial class MobileShellViewModel
     /// <summary>
     /// The result of the stop tells it too, but that can be hours later, and the samples are in memory until then.
     /// </summary>
+    /// <remarks>
+    /// It reads the fault as it is now, so a call that waited since the recording before this one tells nothing old.
+    /// </remarks>
     private void OnSavingFaultChanged() => PostToUiThread(() =>
     {
-        if (IsRecording && ReadSavingFault()) { RecordingOutcome = ComposeNotice(); }
+        if (IsRecording && TakeSavingFault(Recorder.SavingFault)) { RecordingOutcome = ComposeNotice(); }
     });
 
     /// <summary>
-    /// Takes the fault as it is now, so a call that waited since the recording before this one tells nothing old.
     /// Returns whether there is something to tell: an end only after this recording told the fault.
     /// </summary>
-    private bool ReadSavingFault()
+    private bool TakeSavingFault(SavingFault? now)
     {
-        if (Recorder.SavingFault is { } fault)
+        if (now is { } fault)
         {
             _saving = ($"Not saved since {fault.Since:t}.", $"Not saved since {fault.Since:t}. Tap to read more.",
                 SavingFaultText.Describe(fault, onPhone: true));
