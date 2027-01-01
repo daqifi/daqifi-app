@@ -81,6 +81,9 @@ public sealed partial class RecordingComparison : ObservableObject
     private CancellationTokenSource? _compareCts;
     private CancellationTokenSource? _comparedDetailCts;
 
+    /// <summary>The read of the last <see cref="LineUpAsync"/>. It runs while <see cref="_comparedDetailCts"/> is the same.</summary>
+    private CancellationTokenSource? _lineUpCts;
+
     /// <summary>The reads of the compared recording, so that the owner can wait for them. It never fails.</summary>
     internal Task Reads { get; private set; } = Task.CompletedTask;
 
@@ -311,7 +314,7 @@ public sealed partial class RecordingComparison : ObservableObject
 
         var readOpen = _plot.OpenReader(from, to, DETAIL_PARTS);
         ForgetComparedDetail();
-        var cts = _comparedDetailCts = new CancellationTokenSource();
+        var cts = _lineUpCts = _comparedDetailCts = new CancellationTokenSource();
         IsReadingComparison = true;
         var (found, isFailed) = await ReadCompared(cts, token =>
         {
@@ -396,8 +399,18 @@ public sealed partial class RecordingComparison : ObservableObject
         RefreshChanges(from, to);
     }
 
+    /// <summary>
+    /// A zoom or a pan ended a moment ago. A search for the shift that the user started in that moment goes on, and it
+    /// reads what shows when it ends.
+    /// </summary>
+    internal void OnViewSettled(double visibleFrom, double visibleTo)
+    {
+        if (_comparedDetailCts is { } running && running == _lineUpCts) { return; }
+        ReadDetail(visibleFrom, visibleTo);
+    }
+
     /// <summary>For a zoom into a long recording: reads every sample of what shows, and draws it when it is there.</summary>
-    internal async void ReadDetail(double visibleFrom, double visibleTo)
+    private async void ReadDetail(double visibleFrom, double visibleTo)
     {
         if (_plot is not { Buckets: { } buckets, Repository: { } repository } || _compared is not { IsExact: false } compared || _comparedLines.Count == 0) { return; }
         var from = visibleFrom - _comparisonShift;
