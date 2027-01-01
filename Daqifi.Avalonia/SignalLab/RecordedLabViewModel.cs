@@ -435,7 +435,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             catch (Exception ex)
             {
                 AppLogger.Instance.Error(ex, "The signal lab could not read a recording");
-                show = () => ShowNothing("The samples could not be read. Close the panel and open it again.");
+                // Some tools have up to 4 million samples in memory. To open the panel again with as many would fail again.
+                show = () => ShowNothing(ex is OutOfMemoryException
+                    ? "There is not enough memory for so much of the recording. Close the panel, zoom in to a shorter time, and open it again."
+                    : "The samples could not be read. Close the panel and open it again.");
             }
 
             _post(() =>
