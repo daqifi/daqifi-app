@@ -42,7 +42,7 @@ public static class CaptureCsv
     }
 
     /// <summary>A spreadsheet runs a text that starts like a formula, and a channel can have any name.</summary>
-    private static string Header(string text, char delimiter)
+    internal static string Header(string text, char delimiter)
     {
         if (text.TrimStart() is ['=' or '+' or '-' or '@', ..]) { text = "'" + text; }
         return text.AsSpan().ContainsAny([delimiter, '"', '\r', '\n']) ? $"\"{text.Replace("\"", "\"\"")}\"" : text;

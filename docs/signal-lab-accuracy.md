@@ -51,6 +51,11 @@ converter, the amplifier and the clock of the board comes on top of it. So does 
 | Spectrum over time, 20 cells | tone from 50 to 250 Hz in 100 s, with a gap | | numpy.fft | < 0.00001 dB | 0.0001 dB |
 | Spectrum over time, 40 cells of two ranges | the same, 60 to 130 Hz, and 20 to 400 Hz logarithmic | | scipy.signal.spectrogram | < 0.00001 dB | 0.0001 dB |
 | Spectrum over time, frequency | the same, at 5 times | | the tone then | 2.0 Hz | 3 Hz: a row, and what the tone moves in a column |
+| Level in octaves and third-octaves | 5 tones of 10 mV to 1 V, each in the middle of a band | | the tones | 0.0019 % | 0.1 % |
+| Level of a band beside a tone | the same, at 1 V | 1.9 mV, 51 dB below the tone | 0 V | 1.9 mV | 6.2 mV, the Hann window |
+| Level in 29 third-octaves | noise of 1 V and a tone, 524 s | | numpy.fft of the whole signal | 1.8 % | 4 standard errors |
+| Level in 13 third-octaves above 20 Hz | the same | | scipy.signal.butter, order 8 | 0.5 % | 2 % and 4 standard errors |
+| Level in 4 bands of a user | the same | | scipy.signal.welch | < 1e-14 V | 1e-6 V |
 | Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
 | Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
 | Sample rate | 1 kHz, times with 30 % jitter | 999.984 Hz | 1000 Hz | 0.016 Hz | 0.073 Hz |
@@ -105,6 +110,9 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 - **AC RMS of a single pulse depends on its place in the frame**, because a window gives less weight to the
   ends. At the end of the frame it can be 0. The histogram has the exact RMS of each sample.
 - **No window is not for frequencies.** Without a window the frequency can be wrong by 0.3 bin near 0 Hz.
+- **A band is not a filter of an instrument.** Its ends are sharp, and those of a filter of IEC 61260 are not. For noise the two gave
+  nearly the same levels here. A tone that is near the end of a band is in one band here, and in two with a filter.
+- **A tone at the end of a band is in two bands**, when it is nearer to the end than two bins. The power of the two together is right.
 - **Two parts of a recording with rates that differ by less than 0.5 %** are put together with one rate.
 
 **Statistics**

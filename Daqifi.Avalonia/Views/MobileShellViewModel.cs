@@ -1375,37 +1375,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 Status = "Connection cancelled.";
             }
-            else if (device.LastConnectError is BoardNotTakenException notTaken)
-            {
-                Status = $"Could not connect to {label}. {notTaken.Message}";
-            }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
                 RejectStaleTarget(endpoint, device.Port, mismatch);
             }
-            else if (WifiNoAnswer.IsConnectFailure(device))
+            else if (WifiNoAnswer.Explain(device) is { } reached)
             {
-                // The board took the connection, so the network is good: only switching it off
-                // and on helps (#1262).
+                // The board was reached, so the network is good and the text gives other steps (#1262).
                 AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, no answer", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}";
-            }
-            else if (WifiNoAnswer.ClosedAtOnce(device))
-            {
-                // Another app holds the board's one connection, or its console stopped answering
-                // (#1262). The network is good either way.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
-            }
-            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
-            {
-                // The board replied over this network, so the network is good.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
+                    "device", $"Connect to {label}: reached, then failed ({device.LastConnectError?.GetType().Name})",
                     BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
+                Status = $"Could not connect to {label}. {reached}";
             }
             else
             {
@@ -1964,16 +1944,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Refresh the Sentry device context: the tags were set at connect time, when no
             // channel was enabled yet, so daqifi.active_channels reported 0 on events raised
             // mid-stream (observed on DAQIFI-DESKTOP-21).
-            // Count through ConnectionManager's helper, not inputs.Count. The two agree while no
-            // output is active, but the tag is set from three paths and must mean one thing
-            // regardless of which fired last.
-            foreach (var device in boards.Select(board => board.Device))
-            {
-                AppLogger.Instance.SetDeviceContext(
-                    device.DevicePartNumber, device.DeviceSerialNo, device.DeviceVersion,
-                    device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
-                    ConnectionManager.ActiveChannelCount(device));
-            }
+            foreach (var board in boards) { ConnectionManager.TagEventsWith(board.Device); }
         }
         Status = silent is not null ? (boards.Count > 1 ? $"{silent.Name} did not enter streaming." : "Device did not enter streaming.")
             : IsWaitingForFirstSample ? "Waiting for the first sample…"

@@ -51,10 +51,8 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, long Used
 
         var measured = all.Parts.Sum(p => p.Count);
         var parts = AtTheUsualRate(all.Parts);
-        var (_, longest, rate) = parts.MaxBy(p => p.Count);
-        var length = (int)Math.Min(settings.Length, 1L << BitOperations.Log2((ulong)longest));
-        var enough = EnoughUsed * parts.Sum(p => (double)p.Count);
-        while (length > ShortestFrame && parts.Where(p => p.Count >= length).Sum(p => (double)p.Count) < enough) { length /= 2; }
+        var rate = parts.MaxBy(p => p.Count).RateHz;
+        var length = LengthFor(parts, settings.Length);
 
         var isHeld = settings.Averaging == SpectrumAveraging.PeakHold;
         var analyzer = new SpectrumAnalyzer(settings with
@@ -86,6 +84,15 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, long Used
         return new RecordedSpectrum(analyzer.Result(), frames, used.Sum(p => p.Count), measured - parts.Sum(p => p.Count), overTime);
     }
 
+    /// <summary>The length of a frame: <paramref name="wanted"/>, or the longest one that leaves few samples of the parts out.</summary>
+    internal static int LengthFor(List<SamplePart> parts, int wanted)
+    {
+        var length = (int)Math.Min(wanted, 1L << BitOperations.Log2((ulong)parts.Max(p => p.Count)));
+        var enough = EnoughUsed * parts.Sum(p => (double)p.Count);
+        while (length > ShortestFrame && parts.Where(p => p.Count >= length).Sum(p => (double)p.Count) < enough) { length /= 2; }
+        return length;
+    }
+
     /// <summary>
     /// The columns have all of the time from the first sample to the last one. A frame is at the time of its middle, so half
     /// of a frame at each end of a part is empty.
@@ -108,7 +115,7 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, long Used
     }
 
     /// <summary>Gives the samples of <paramref name="parts"/> to each of <paramref name="cutters"/>.</summary>
-    private static void Cut(SampleSource source, List<SamplePart> parts, List<FrameCutter> cutters, CancellationToken cancellationToken)
+    internal static void Cut(SampleSource source, List<SamplePart> parts, List<FrameCutter> cutters, CancellationToken cancellationToken)
     {
         var (at, next) = (0L, 0);
         source((values, ticks) =>
@@ -130,7 +137,8 @@ public sealed record RecordedSpectrum(SpectrumFrame Frame, int Frames, long Used
         });
     }
 
-    private static List<SamplePart> AtTheUsualRate(IReadOnlyList<SamplePart> parts)
+    /// <summary>The parts at the sample rate that most of the samples have.</summary>
+    internal static List<SamplePart> AtTheUsualRate(IReadOnlyList<SamplePart> parts)
     {
         var byRate = parts.OrderBy(p => p.RateHz).ToArray();
         var (from, samples, most, low, high) = (0, 0L, 0L, 0.0, 0.0);

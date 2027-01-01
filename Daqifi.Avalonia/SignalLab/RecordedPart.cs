@@ -48,14 +48,32 @@ public sealed class RecordedPart
     /// <param name="isGone">The recording is not there any more.</param>
     public RecordedSpectrum? Spectrum(SpectrumSettings settings, int columns, FrequencyRange range, out bool isGone, CancellationToken cancellationToken)
     {
-        var wasThere = true;
-        var spectrum = RecordedSpectrum.Of(Parts, take =>
-        {
-            if (Samples is { } samples) { take(samples.Values, samples.Ticks); }
-            else { wasThere = _recording.ReadAll(_signal, _range.From, _range.To, block => take(block.Values, block.Ticks), cancellationToken); }
-        }, settings, cancellationToken, columns, range);
-        isGone = !wasThere;
+        var source = new Reader(this, cancellationToken);
+        var spectrum = RecordedSpectrum.Of(Parts, source.Read, settings, cancellationToken, columns, range);
+        isGone = source.IsGone;
         return spectrum;
+    }
+
+    /// <summary>The levels of all the samples in bands. Null when no frame fits between the gaps.</summary>
+    /// <param name="isGone">The recording is not there any more.</param>
+    public RecordedBands? Bands(BandChoice choice, int columns, out bool isGone, CancellationToken cancellationToken)
+    {
+        var source = new Reader(this, cancellationToken);
+        var bands = RecordedBands.Of(Parts, source.Read, choice, columns, cancellationToken);
+        isGone = source.IsGone;
+        return bands;
+    }
+
+    /// <summary>Gives the samples from the memory, or reads them again.</summary>
+    private sealed class Reader(RecordedPart part, CancellationToken cancellationToken)
+    {
+        public bool IsGone { get; private set; }
+
+        public void Read(SampleTaker take)
+        {
+            if (part.Samples is { } samples) { take(samples.Values, samples.Ticks); }
+            else { IsGone = !part._recording.ReadAll(part._signal, part._range.From, part._range.To, block => take(block.Values, block.Ticks), cancellationToken); }
+        }
     }
 
     private static RecordedSamples Join(List<RecordedSamples> blocks, int count)

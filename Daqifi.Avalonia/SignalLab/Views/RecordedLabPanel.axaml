@@ -82,6 +82,15 @@
                                 </StackPanel>
                             </RadioButton>
                             <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabTool"
+                                         IsChecked="{Binding IsBands, Mode=TwoWay}"
+                                         AutomationProperties.AutomationId="RecordedLabBands" AutomationProperties.Name="Frequency bands"
+                                         ToolTip.Tip="The level in octaves, third-octaves or your own bands">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-chart-bar" FontSize="13"/>
+                                    <TextBlock Classes="toolName" Text="BANDS"/>
+                                </StackPanel>
+                            </RadioButton>
+                            <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedLabTool"
                                          IsChecked="{Binding IsHistogram, Mode=TwoWay}"
                                          AutomationProperties.AutomationId="RecordedLabHistogram" AutomationProperties.Name="Histogram"
                                          ToolTip.Tip="How often each value occurs, and the statistics">
@@ -152,6 +161,32 @@
                                 <Button.Flyout>
                                     <Flyout Placement="TopEdgeAlignedLeft">
                                         <labviews:SpectrumSettingsView Width="230"/>
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Spacing="8" DataContext="{Binding Bands}"
+                                    IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsBands, FallbackValue=False}">
+                            <Border Classes="segments">
+                                <StackPanel Orientation="Horizontal">
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedBandValues"
+                                                 Content="dB" IsChecked="{Binding IsDecibels, Mode=TwoWay}"
+                                                 AutomationProperties.Name="Show decibels"/>
+                                    <RadioButton Theme="{StaticResource SegmentedToggle}" GroupName="RecordedBandValues"
+                                                 Content="LINEAR" IsChecked="{Binding IsLinear, Mode=TwoWay}"
+                                                 AutomationProperties.Name="Show RMS values"/>
+                                </StackPanel>
+                            </Border>
+                            <Button Theme="{StaticResource PillButton}" Padding="10,6" VerticalAlignment="Center"
+                                    AutomationProperties.AutomationId="RecordedBandSettings" AutomationProperties.Name="Band settings and export"
+                                    ToolTip.Tip="{Binding Kind, StringFormat='Band settings and export: {0}'}">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <i:Icon Value="mdi-tune-variant" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock Classes="settingName" Text="{Binding Kind}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft">
+                                        <labviews:BandSettingsView Width="230"/>
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
@@ -262,6 +297,8 @@
             <Panel Grid.Row="2">
                 <labviews:SpectrumView DataContext="{Binding Spectrum}"
                                        IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
+                <labviews:BandsView DataContext="{Binding Bands}"
+                                    IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsBands, FallbackValue=False}"/>
                 <labviews:HistogramView DataContext="{Binding Histogram}"
                                         IsVisible="{Binding $parent[labviews:RecordedLabPanel].((lab:RecordedLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
                 <labviews:CaptureView DataContext="{Binding Capture}"
