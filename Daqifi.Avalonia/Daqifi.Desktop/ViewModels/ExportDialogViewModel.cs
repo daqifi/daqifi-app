@@ -1158,11 +1158,12 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
                 AnalogValuesAreRawCounts = s.AnalogValuesAreRawCounts,
                 // SessionSaveState reads it.
                 SampleCount = s.SampleCount,
-                // The web page and the workbook show these.
+                // The web page, the workbook and the research files show these.
                 Name = s.Name,
                 Status = s.Status,
                 GapCount = s.GapCount,
                 MissingSeconds = s.MissingSeconds,
+                PartialSourceLogPath = s.PartialSourceLogPath,
             }).FirstOrDefaultAsync();
         return loggingSession;
     }

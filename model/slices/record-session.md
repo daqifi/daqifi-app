@@ -78,5 +78,5 @@ Check a change against each entry.
 
 - [x] Must a full disk of the computer refuse or stop a log on the card of the board? Decided by the maintainer on 2026-12-24: no. [#1581](https://github.com/daqifi/daqifi-app/pull/1581) is accepted (INV-REC-10).
 - [x] Must the phone get the same disk rule as the computer (INV-REC-10)? Built as recommended, with the same limits, in [#1658](https://github.com/daqifi/daqifi-app/pull/1658).
-- [ ] How soon must the app say that samples cannot be stored (INV-REC-4)? Recommended: after 10 seconds. Today it says so only after the stop. A full disk is the exception: both say that at once.
+- [ ] How soon must the app say that samples cannot be stored (INV-REC-4)? Recommended, and built so in [#1812](https://github.com/daqifi/daqifi-app/pull/1812): after 10 seconds. Both say at once that a disk is full.
 - [ ] Must a recording that was cut also carry a mark in the list (INV-REC-9)? Recommended: not now. One notice is enough, and the app shows it now.

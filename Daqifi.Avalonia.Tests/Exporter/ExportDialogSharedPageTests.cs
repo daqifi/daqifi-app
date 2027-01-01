@@ -76,6 +76,24 @@ public sealed class ExportDialogSharedPageTests : IDisposable
         Assert.DoesNotContain(HOST_NAME, text);
     }
 
+    /// <summary>The name of the original file stays private: it can name a board or a person.</summary>
+    [Fact]
+    public async Task The_page_says_that_an_import_left_data_out_and_not_from_which_file()
+    {
+        var session = Seed("Pump test");
+        using (var context = _contexts.CreateDbContext())
+        {
+            context.Sessions.ExecuteUpdate(set => set.SetProperty(s => s.PartialSourceLogPath, "original.csv"));
+        }
+
+        using var dialog = await OpenAsync(session);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        var text = new PageFile(await File.ReadAllTextAsync(dialog.ExportFilePath)).Everything();
+        Assert.Contains("Some data of the original file is not in this recording", text);
+        Assert.DoesNotContain("original.csv", text);
+    }
+
     [Theory]
     [InlineData("Pump test", false)]
     [InlineData("Pump test " + SERIAL, true)]

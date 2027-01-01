@@ -188,6 +188,7 @@ internal static partial class AvaloniaCapture
             ];
             if (chips.FirstOrDefault(text => text is not null && !HasText(row, text)) is { } missing) { return $"session {session.ID} does not show '{missing}'"; }
             if (HasText(row, "INCOMPLETE IMPORT") != session.IsIncompleteImport) { return $"session {session.ID} is wrong about INCOMPLETE IMPORT"; }
+            if (HasText(row, "PARTIAL IMPORT") != session.IsPartialImport) { return $"session {session.ID} is wrong about PARTIAL IMPORT"; }
             if (HasText(row, "GAPS") != session.HasGaps) { return $"session {session.ID} is wrong about GAPS"; }
             // The tooltip of a chip does not show on a phone, so a screen reader gets the details from the row.
             if (row.GetVisualDescendants().OfType<Button>().All(b => AutomationProperties.GetName(b) != session.AccessibilitySummary))
@@ -249,6 +250,7 @@ internal static partial class AvaloniaCapture
         SampleCount = 1_000 + 100 * id,
         Duration = TimeSpan.FromSeconds(10 + id),
         Status = id % 7 == 0 ? SessionStatus.ImportFailed : SessionStatus.Complete,
+        PartialSourceLogPath = id % 5 == 1 ? "log.csv" : null,
         GapCount = id % 4 == 0 ? id : null,
         MissingSeconds = id % 4 == 0 ? 0.1 * id : null,
         DeviceMetadata = Enumerable.Range(1, id % 3 == 0 ? 2 : 1).Select(device => new SessionDeviceMetadata
@@ -268,6 +270,7 @@ internal static partial class AvaloniaCapture
         SampleCount = session.SampleCount,
         Duration = session.Duration,
         Status = session.Status,
+        PartialSourceLogPath = session.PartialSourceLogPath,
         GapCount = session.GapCount,
         MissingSeconds = session.MissingSeconds,
         IsRecording = session.IsRecording,
