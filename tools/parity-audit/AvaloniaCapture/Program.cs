@@ -668,7 +668,7 @@ internal static partial class AvaloniaCapture
     // only grows while one series list is shown. Then it streams one digital input with no analog one,
     // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
     // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). Each
-    // analog input must have its name in the legend too, or be counted as "+N more" in a low window (#1351). It
+    // analog input must have its name in the legend too, or be counted as "+N more" in a low window or on a phone on its side (#1351). It
     // saves no screen, and it puts the view model, the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
@@ -729,7 +729,7 @@ internal static partial class AvaloniaCapture
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
                     // In a low window the legend says how many analog names it leaves out (#1351).
                     ok &= plot.NamedAnalogInputs + plot.UnnamedAnalogInputs == analog && (analog == 0 || plot.NamedAnalogInputs > 0)
-                        && (height < 300 || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
+                        && (height < 300 || width > height || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
                         ? width <= 240
                         : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
