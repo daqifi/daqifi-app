@@ -73,6 +73,21 @@ public sealed class AssistantOutputsTests : IDisposable
         Assert.Equal(["DIO0 of Bench (HIGH)"], await EndOf(_outputs.ReleaseAsync()));
 
         Assert.Equal(["DIO0 of Bench (HIGH)"], _told);
+        Assert.True(_pin.IsLevelUnknown);
+    }
+
+    [Fact]
+    public async Task INV_AI_12_The_app_shows_unknown_at_once_when_the_board_is_silent_and_the_level_when_it_answers()
+    {
+        _outputs.Set(_pin, isHigh: true, after: false);
+        _device.IsSilent = true;
+        var end = _outputs.ReleaseAsync();
+        Assert.True(_pin.IsLevelUnknown);
+
+        Assert.Empty(await EndOf(end));
+
+        Assert.False(_pin.IsLevelUnknown);
+        Assert.False(_pin.IsDigitalOn);
     }
 
     [Fact]

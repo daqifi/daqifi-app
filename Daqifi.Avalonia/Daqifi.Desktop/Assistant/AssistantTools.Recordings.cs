@@ -72,9 +72,10 @@ internal sealed partial class AssistantTools
         StartedAt = DateTime.SpecifyKind(session.SessionStart, DateTimeKind.Unspecified),
         DurationSeconds = session.Duration is { } duration ? Math.Round(duration.TotalSeconds, 3) : null,
         Samples = session.SampleCount,
-        IsComplete = session.Status == SessionStatus.Complete,
+        IsComplete = session.Status == SessionStatus.Complete && string.IsNullOrEmpty(session.TestEndedEarly),
         Missing = session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds)
-            : session.IsIncompleteImport ? session.IncompleteImportTooltip : null,
+            : session.IsIncompleteImport ? session.IncompleteImportTooltip
+            : session.TestEndedEarly is { Length: > 0 } early ? $"The test ended early. {early}" : null,
     };
 
     public Task<object> ListRecordingsAsync(ListRecordingsArgs args) => OnUi<object>(() =>

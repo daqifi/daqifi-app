@@ -304,6 +304,7 @@ internal sealed record RecordingInfo
     public DateTime StartedAt { get; init; }
     public double? DurationSeconds { get; init; }
     public long? Samples { get; init; }
+    /// <summary>No sample is missing, and the test that made the recording, if one did, ran to its end.</summary>
     public bool IsComplete { get; init; }
 
     /// <summary>What the app knows is missing, as a text.</summary>

@@ -14,6 +14,11 @@ internal sealed class TalkingBoard(int digitalChannels = 1) : CoreBackedBenchDev
     /// <summary>It says the levels in its stream. If not, it answers a question.</summary>
     public bool IsInStream { get; set; }
 
+    /// <summary>No stream data comes. The board can still answer.</summary>
+    public bool IsSilent { get; set; }
+
+    public override bool IsStreamSilent => IsSilent;
+
     private uint High()
     {
         // What came before the link went. A later command is lost.

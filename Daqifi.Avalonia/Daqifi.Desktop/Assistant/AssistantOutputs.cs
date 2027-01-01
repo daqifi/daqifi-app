@@ -32,12 +32,27 @@ internal sealed class AssistantOutputs(Func<TimeProvider> time, Action<IReadOnly
     {
         _held[output] = new Held(isHigh, after, name ?? output.Name);
         _ends.Remove(output);
-        return output.Drive(isHigh);
+        var wasSent = output.Drive(isHigh);
+        ShowIfSilent(output);
+        return wasSent;
     }
 
-    /// <summary>If the board says that the output has the level that <see cref="Set"/> sent. Null when another command came.</summary>
-    public Task<bool?> HasLevelAsync(DigitalChannel output, bool isHigh, TimeSpan limit) =>
-        OutputLevelCheck.HasLevelAsync(output, isHigh, limit, time());
+    /// <summary>A board that sends nothing now possibly does not get the command either, so the app shows UNKNOWN at once.</summary>
+    private static void ShowIfSilent(DigitalChannel output)
+    {
+        if (output.Owner is not { IsConnected: true, IsStreamSilent: false }) { output.ShowLevelOfBoard(null); }
+    }
+
+    /// <summary>
+    /// If the board says that the output has the level that <see cref="Set"/> sent. Null when another command came. The app
+    /// shows UNKNOWN for an output with no answer.
+    /// </summary>
+    public async Task<bool?> HasLevelAsync(DigitalChannel output, bool isHigh, TimeSpan limit)
+    {
+        var hasLevel = await OutputLevelCheck.HasLevelAsync(output, isHigh, limit, time());
+        if (hasLevel is { } isConfirmed) { output.ShowLevelOfBoard(isConfirmed ? isHigh : null); }
+        return hasLevel;
+    }
 
     /// <summary>
     /// Sends each output its level for the end at once, and then waits until the boards say that they have it. One that the
@@ -65,6 +80,7 @@ internal sealed class AssistantOutputs(Func<TimeProvider> time, Action<IReadOnly
     {
         if (!output.IsOutput || output.IsPwmEnabled || output.IsDigitalOn != held.Level) { return null; }
         var wasSent = TryDrive(output, held.After);
+        ShowIfSilent(output);
         // The person wants it HIGH after the work, and it was HIGH before.
         if (held is { Level: true, After: true }) { return null; }
         // LOW after LOW is asked too: the LOW of a step can be lost as well as this one.

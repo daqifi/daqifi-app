@@ -545,6 +545,9 @@ internal sealed partial class AssistantTools
         // After a STOP the levels went out already, and this waits for the same answers.
         var released = access.Outputs.ReleaseAsync(plan.After.Keys.Select(o => o.Pin));
         var saved = await SaveRecordingAsync(session);
+        // A live view from before the test goes on now. With a silent board it shows nothing, and the app could not ask the
+        // board for its levels while it waits for a stream.
+        if (silence.IsLate() && shell.IsPreviewing) { shell.IsLogging = false; }
         var left = await released;
         if (why.Length == 0 && left.Count > 0) { why = $"The board did not confirm the level at the end. Possibly still on: {string.Join(", ", left)}."; }
         var run = new TestRun { EndedEarly = why.Length > 0, WhyEarly = why.Length > 0 ? why : null, Outputs = switched, PossiblyStillOn = left };

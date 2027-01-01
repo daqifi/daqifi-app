@@ -27,9 +27,10 @@ public static class SimulatedBoard
     /// <param name="IsSilent">The link stays open, and nothing goes through it in either direction, as with a USB port without
     /// power. The outputs keep their levels. This one works at once.</param>
     /// <param name="HidesLevels">It never says which levels its digital lines have. It takes the commands for them.</param>
+    /// <param name="EndsStream">A stream ends, as when another program stops it. The board still answers.</param>
     /// <param name="IsDemo">It has the name of the demo board, and it describes itself in a capability document. Without
     /// that document the app waits 3 seconds for it at a connect and at a start.</param>
-    public sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0, bool IsDemo = false, bool IsSilent = false, bool HidesLevels = false);
+    public sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0, bool IsDemo = false, bool IsSilent = false, bool HidesLevels = false, bool EndsStream = false);
 
     /// <summary>The highest rate of the demo board. The computer or the phone makes the samples and draws them too.</summary>
     public const int DemoMaximumHz = 1000;
@@ -206,6 +207,12 @@ public static class SimulatedBoard
             {
                 while (!stop.IsCancellationRequested)
                 {
+                    if (behaviour().EndsStream)
+                    {
+                        Stop();
+                        return;
+                    }
+
                     using var frames = new MemoryStream();
                     var due = (long)(clock.Elapsed.TotalSeconds * rate);
                     for (sent = NextFrame(sent, due, rate); sent < due; sent++)

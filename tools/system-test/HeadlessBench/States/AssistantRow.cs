@@ -178,9 +178,9 @@ internal static partial class HeadlessBench
                 $"{Message(lost)} Possibly still on: {(found.ValueKind == JsonValueKind.Object ? found.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
 
             // INV-AI-12, as on a real board with the power of its USB port cut: the link stays open, and nothing goes through.
-            var (isSilent, isDemo, hidesLevels) = (false, true, false);
+            var (isSilent, isDemo, hidesLevels, endsStream) = (false, true, false, false);
             var levels = new System.Collections.Concurrent.ConcurrentQueue<(bool IsHigh, TimeSpan At)>();
-            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: isDemo, IsSilent: isSilent, HidesLevels: hidesLevels), TakeLevel);
+            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: isDemo, IsSilent: isSilent, HidesLevels: hidesLevels, EndsStream: endsStream), TakeLevel);
             ConnectAgain();
             waits = Ask("set_digital_output", """{"output":"DIO0","level":"high"}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
@@ -202,8 +202,8 @@ internal static partial class HeadlessBench
                 var silent = Finish(waits);
                 var told = silent.Value is { } s && s.TryGetProperty("result", out var silentResult) ? silentResult : default;
                 Step(1, row, name, State(silent) == "failed" && told.ValueKind == JsonValueKind.Object
-                    && told.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && told.GetProperty("possiblyStillOn").GetArrayLength() == 1
-                    && shell.NotificationList.Skip(notices).Count(n => n.Message.Contains("Possibly still on: DIO0", StringComparison.Ordinal)) == 1,
+                    && told.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && told.GetProperty("possiblyStillOn").GetArrayLength() == 1 && pin.IsLevelUnknown
+                    && !told.GetProperty("recording").GetProperty("isComplete").GetBoolean() && shell.NotificationList.Skip(notices).Count(n => n.Message.Contains("Possibly still on: DIO0", StringComparison.Ordinal)) == 1,
                     $"{Message(silent)} Possibly still on: {(told.ValueKind == JsonValueKind.Object ? told.GetProperty("possiblyStillOn").GetRawText() : "?")}", Capture(main, $"assistant-6-{name}"));
             }
 
@@ -219,6 +219,22 @@ internal static partial class HeadlessBench
             var high = levels.SkipWhile(l => !l.IsHigh).Take(2).ToArray();
             var held = high is [var up, { IsHigh: false } down] ? (down.At - up.At).TotalSeconds : double.NaN;
             Step(1, row, "end-in-time", State(hidden) == "failed" && held is > 1.3 and < 1.9, $"DIO0 was HIGH for {held:0.000} s of the 1.5 s. {Message(hidden)}", null);
+
+            // Another program ends the stream. The live view was on before the test, and the board still answers: it is LOW.
+            ConnectAgain();
+            Work("start_live_view");
+            waits = Ask("run_test", """{"name":"Ended","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            var wasLive = shell.IsPreviewing;
+            Click(main, card.FindControl<Button>("Yes")!);
+            PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            endsStream = true;
+            var ended = Finish(waits);
+            endsStream = false;
+            var ofEnded = ended.Value is { } e && e.TryGetProperty("result", out var endedResult) ? endedResult : default;
+            Step(1, row, "stream-ended", wasLive && State(ended) == "failed" && ofEnded.ValueKind == JsonValueKind.Object && ofEnded.GetProperty("possiblyStillOn").GetArrayLength() == 0
+                && pin is { IsLevelUnknown: false, IsDigitalOn: false } && !shell.IsPreviewing, $"{Message(ended)} DIO0 is LOW, and the board confirmed it.", null);
 
             // Two boards: the demo board goes on, and the one that is silent still counts as connected. The recording is long enough.
             isDemo = false;
