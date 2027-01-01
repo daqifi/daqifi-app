@@ -507,7 +507,12 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             {
                 var device = new DaqifiStreamingDevice(IPAddress.Loopback, port, "Manual IP Device")
                 {
-                    ChannelPopulationTimeout = boardKind is "silent" or "answers" ? SilentLoopbackBoard.StatusWait : null,
+                    ChannelPopulationTimeout = boardKind switch
+                    {
+                        "silent" => SilentLoopbackBoard.StatusWait,
+                        "answers" => SilentLoopbackBoard.StatusWaitWithReply,
+                        _ => null,
+                    },
                 };
                 Assert.False(await Task.Run(device.Connect));
                 return new ConnectionAttemptResult(device, DAQiFiConnectionStatus.Error);

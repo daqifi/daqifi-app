@@ -62,6 +62,7 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal([(-1500, 5), (-500, 6), (500, 7)], Points(line));
         _logger.Comparison.ComparisonShiftText = "later";
         Assert.Equal(-1500, Points(line)[0].X);
+        Assert.Equal("-1.5", _logger.Comparison.ComparisonShiftText);
 
         Item("AI0").IsVisible = false;
         Assert.False(line.IsVisible);
@@ -163,6 +164,50 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.True(_logger.Comparison.IsComparing);
     }
 
+    /// <summary>The CSV file of a recording has the label of each board, not its serial number.</summary>
+    [Fact]
+    public async Task Several_boards_of_an_import_are_found_by_their_labels()
+    {
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S2", "AI0", 2));
+        Label(1, "S1", "Left");
+        Label(1, "S2", "Right");
+        var import = Session(2, "CSV Import", Start, ("Right", "AI0", 12), ("Left", "AI0", 11));
+        Label(2, "Left", "Left");
+        Label(2, "Right", "Right");
+        var sameLabels = Session(3, "Two with one label", Start, ("S4", "AI0", 21), ("S5", "AI0", 22));
+        Label(3, "S4", "Left");
+        Label(3, "S5", "Left");
+        _logger.DisplayLoggingSession(open);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(import);
+
+        Assert.Equal([11.0, 12.0], _logger.LegendItems.OrderBy(item => item.DeviceSerialNo)
+            .Select(item => Points(Compared().Single(line => line.Under == item.ActualSeries))[0].Y));
+        Assert.Empty(_logger.Comparison.ComparisonNote);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(sameLabels);
+        Assert.Empty(Compared());
+    }
+
+    /// <summary>S1 has the label now that S2 had. The values of S1 are still not those of S2 (review of PR #1780).</summary>
+    [Fact]
+    public async Task A_board_that_is_in_both_recordings_is_not_taken_for_another_one_with_its_label()
+    {
+        var open = Session(1, "Open", Start, ("S1", "AI0", 1), ("S2", "AI0", 2));
+        Label(1, "S1", "Left");
+        Label(1, "S2", "Right");
+        var renamed = Session(2, "Renamed", Start, ("S1", "AI0", 11), ("S3", "AI0", 12));
+        Label(2, "S1", "Right");
+        Label(2, "S3", "Spare");
+        _logger.DisplayLoggingSession(open);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(renamed);
+
+        var line = Assert.Single(Compared());
+        Assert.Equal(11, Points(line)[0].Y);
+        Assert.Same(_logger.LegendItems.Single(item => item.DeviceSerialNo == "S1").ActualSeries, line.Under);
+    }
+
     /// <summary>A digital channel shares the lane of its channel, so there are no more lanes than channels.</summary>
     [Fact]
     public async Task A_digital_channel_is_drawn_in_its_own_lane()
@@ -226,6 +271,57 @@ public sealed class CompareSessionsTests : IDisposable
     /// A recording with more samples than the first read has: the line keeps a pulse of one sample, the mean counts
     /// every sample, and a zoom reads all the samples that show.
     /// </summary>
+    [Fact]
+    public async Task A_channel_that_was_named_meanwhile_is_found_by_its_input()
+    {
+        var open = Session(1, "Now", Start, ("S1", "Heart", 1), ("S1", "Tank", 2), ("S1", "AI3", 3), ("S1", "Pump", 4));
+        Units(1, new("Heart", "AI0", false), new("Tank", "AI1", true, "kg"), new("AI3", "AI2", false), new("Pump", "AI3", false));
+        var other = Session(2, "Before", Start, ("S1", "AI0", 11), ("S1", "AI1", 12), ("S1", "AI3", 13));
+        Units(2, new("AI0", "AI0", false), new("AI1", "AI1", false), new("AI3", "AI3", false));
+        _logger.DisplayLoggingSession(open);
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+
+        // The name wins: the "AI3" of now is on another input, and Pump, which is on that input now, has no partner.
+        Assert.Equal(["AI0 · Before", "AI3 · Before"], Compared().Select(line => line.Title).Order());
+        Assert.Equal(11, Points(Compared().Single(line => line.Under == Item("Heart").ActualSeries))[0].Y);
+        Assert.Equal(
+            "Same input, but another name: Heart (here AI0). Not compared, because the units differ: Tank (kg, here AI1, V).",
+            _logger.Comparison.ComparisonNote);
+
+        // Another board counts as it does for a name.
+        var board2 = Session(3, "Board 2", Start, ("S2", "AI0", 21));
+        UnitsOf("S2", 3, new RecordedChannel("AI0", "AI0", false));
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(board2);
+        Assert.Equal(21, Points(Assert.Single(Compared()))[0].Y);
+        // A recording that does not say its inputs has only its names.
+        await _logger.Comparison.CompareCommand.ExecuteAsync(Session(4, "Old", Start, ("S1", "AI0", 31)));
+        Assert.Empty(Compared());
+        Assert.Equal("The two sessions have no channel in common.", _logger.Comparison.ComparisonNote);
+    }
+
+    /// <summary>
+    /// AI0 of two boards in both recordings. Ref has its partner by name, and that does not make the other AI0 the only
+    /// one: Heart and Tank are on two different boards.
+    /// </summary>
+    [Fact]
+    public async Task An_input_of_two_boards_is_not_unique_when_one_has_its_partner_by_name()
+    {
+        var open = Session(1, "Now", Start, ("S1", "Ref", 1), ("S2", "Heart", 2));
+        Units(1, new RecordedChannel("Ref", "AI0", false));
+        UnitsOf("S2", 1, new RecordedChannel("Heart", "AI0", false));
+        var other = Session(2, "Before", Start, ("S1", "Ref", 11), ("S3", "Tank", 12));
+        Units(2, new RecordedChannel("Ref", "AI0", false));
+        UnitsOf("S3", 2, new RecordedChannel("Tank", "AI0", false));
+        _logger.DisplayLoggingSession(open);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+
+        var line = Assert.Single(Compared());
+        Assert.Equal(Item("Ref").ActualSeries, line.Under);
+        Assert.Equal(11, Points(line)[0].Y);
+    }
+
     [Fact]
     public async Task A_long_recording_keeps_its_pulses_and_a_zoom_shows_every_sample()
     {
@@ -347,12 +443,24 @@ public sealed class CompareSessionsTests : IDisposable
         _logger.RefreshVisibleRangeStats();
     }
 
-    private void Units(int session, params RecordedChannel[] channels)
+    private void Units(int session, params RecordedChannel[] channels) => UnitsOf("S1", session, channels);
+
+    private void UnitsOf(string board, int session, params RecordedChannel[] channels)
     {
         using var context = _contexts.CreateDbContext();
         context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
         {
-            LoggingSessionID = session, DeviceSerialNo = "S1", DeviceName = "Nq1", Channels = SessionDeviceMetadata.SerializeChannels([.. channels]),
+            LoggingSessionID = session, DeviceSerialNo = board, DeviceName = "Nq1", Channels = SessionDeviceMetadata.SerializeChannels([.. channels]),
+        });
+        context.SaveChanges();
+    }
+
+    private void Label(int session, string board, string label)
+    {
+        using var context = _contexts.CreateDbContext();
+        context.SessionDeviceMetadata.Add(new SessionDeviceMetadata
+        {
+            LoggingSessionID = session, DeviceSerialNo = board, DeviceName = "Nq1", DeviceLabel = label,
         });
         context.SaveChanges();
     }

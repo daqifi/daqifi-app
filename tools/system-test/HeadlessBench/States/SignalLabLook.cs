@@ -3,8 +3,10 @@ using System.Reflection;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Headless;
 using Avalonia.Input;
+using Avalonia.Layout;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
@@ -833,8 +835,13 @@ internal static partial class HeadlessBench
             .First(list => list.IsEffectivelyVisible && AutomationProperties.GetName(list) == "Largest peaks")
             .GetVisualDescendants().OfType<TextBlock>().Where(t => t.IsEffectivelyVisible).Select(ShownAt).ToList();
         var bottom = peaks.Max(p => p.Bottom);
-        Step(1, "LAB-LOOK", $"recorded-first-window-{id}", purity.All(p => p.Height > 0 && p.Top >= bottom),
-            $"{peaks.Count} texts of peaks end at {bottom:F0}; THD is at {purity[0].Top:F0}, SNR at {purity[1].Top:F0}", shot, 0);
+        var bar = main.GetVisualDescendants().OfType<ScrollViewer>()
+            .First(s => s.IsEffectivelyVisible && AutomationProperties.GetAutomationId(s) == "SpectrumPeakScroll")
+            .GetVisualDescendants().OfType<ScrollBar>().Where(b => b.IsEffectivelyVisible && b.Orientation == Orientation.Vertical).Select(ShownAt).FirstOrDefault();
+        var right = peaks.Max(p => p.Right);
+        Step(1, "LAB-LOOK", $"recorded-first-window-{id}", purity.All(p => p.Height > 0 && p.Top >= bottom) && bar.Width > 0 && bar.Left >= right,
+            $"{peaks.Count} texts of peaks end at {bottom:F0}; THD is at {purity[0].Top:F0}, SNR at {purity[1].Top:F0}; "
+            + $"the texts reach {right:F0}, the scroll bar goes from {bar.Left:F0} to {bar.Right:F0}", shot, 0);
         (main.Width, main.Height) = (width, height);
         PumpFor(TimeSpan.FromMilliseconds(300));
 

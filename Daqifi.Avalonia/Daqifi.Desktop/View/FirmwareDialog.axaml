@@ -52,6 +52,7 @@
                     <!-- Latest DAQiFi firmware (default path): no need to locate a .hex file. -->
                     <TextBlock Text="DAQiFi Firmware" Foreground="{StaticResource TextSecondary}" FontSize="11" Margin="2,0,2,4"/>
                     <ComboBox Theme="{StaticResource DarkComboBox}"
+                              AutomationProperties.Name="DAQiFi firmware"
                               AutomationProperties.AutomationId="BootloaderFirmwareSelector"
                               HorizontalAlignment="Stretch"
                               ItemsSource="{Binding AvailableFirmwares}"
@@ -62,7 +63,8 @@
                          the file the box shows, and an empty box goes back to the release above. -->
                     <TextBlock Text="Or browse for a firmware file" Foreground="{StaticResource TextTertiary}" FontSize="11" Margin="2,12,2,4"/>
                     <Grid ColumnDefinitions="*,85">
-                        <TextBox Grid.Column="0" Height="34" VerticalAlignment="Top" Margin="0,0,5,0" Text="{Binding FirmwareFilePath, Mode=TwoWay}"/>
+                        <TextBox Grid.Column="0" Height="34" VerticalAlignment="Top" Margin="0,0,5,0" Text="{Binding FirmwareFilePath, Mode=TwoWay}"
+                                 AutomationProperties.Name="Firmware file"/>
                         <Button Grid.Column="1" Content="Browse" Width="75" Height="34" VerticalAlignment="Top" Theme="{StaticResource DarkSecondaryButton}" Command="{Binding BrowseFirmwarePathCommand}"/>
                     </Grid>
                 </StackPanel>

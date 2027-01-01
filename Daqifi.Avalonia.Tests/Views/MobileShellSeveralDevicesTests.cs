@@ -200,6 +200,11 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         // Both have the default colour of AI0. The first device keeps it.
         Assert.Equal(MobileShellViewModel.SeriesColorArgb(_kiln.Input(0)), _shell.Series[0].ColorArgb);
         Assert.Equal(4, _shell.Series.Select(s => s.ColorArgb).Distinct().Count());
+        var colors = _shell.Series.Select(s => s.ColorArgb).ToList();
+        _pump.Input(0).Name = "Flow";
+        _shell.PollActiveSamples();
+        Assert.Equal(["AI0 Kiln", "AI1 Kiln", "Flow Pump", "AI1 Pump"], _shell.Series.Select(s => s.Name));
+        Assert.Equal(colors, _shell.Series.Select(s => s.ColorArgb));
         _kiln.Publish(0, 1.5, 1_000_000);
         _pump.Publish(0, 2.5, 1_000_000);
         Assert.Equal(1.5, _shell.Series[0].Latest);

@@ -63,11 +63,12 @@ internal sealed class ExportFileNamer
     /// <param name="directory">Directory the export is writing into.</param>
     /// <param name="sessionName">The session's display name, or null when it could not be resolved.</param>
     /// <param name="sessionId">The session's id, used for the fallback name and to keep it unique.</param>
-    internal string NextCsvPath(string directory, string? sessionName, int sessionId)
+    /// <param name="extension">The extension of the files of this export, without the dot.</param>
+    internal string NextPath(string directory, string? sessionName, int sessionId, string extension = CsvExtension)
     {
         var name = NextName(sessionName, sessionId,
-            candidate => Path.Exists(Path.Combine(directory, $"{candidate}.{CsvExtension}")));
-        return Path.Combine(directory, $"{name}.{CsvExtension}");
+            candidate => Path.Exists(Path.Combine(directory, $"{candidate}.{extension}")), extension);
+        return Path.Combine(directory, $"{name}.{extension}");
     }
 
     /// <summary>
@@ -78,7 +79,7 @@ internal sealed class ExportFileNamer
     internal const string CsvExtension = "csv";
 
     /// <summary>
-    /// As <see cref="NextCsvPath"/>, but returns only the file name (no directory) — for a destination
+    /// As <see cref="NextPath"/>, but returns only the file name (no directory) — for a destination
     /// that is a storage-provider folder rather than a path, such as an Android content URI, where the
     /// file is created by name (<c>IStorageFolder.CreateFileAsync</c>).
     /// </summary>
@@ -86,15 +87,15 @@ internal sealed class ExportFileNamer
         $"{NextName(sessionName, sessionId)}.{CsvExtension}";
 
     /// <summary>
-    /// As <see cref="NextCsvPath"/>, but returns the bare base name (no directory, no extension).
+    /// As <see cref="NextPath"/>, but returns the bare base name (no directory, no extension).
     /// </summary>
     /// <param name="sessionName">The session's display name, or null when it could not be resolved.</param>
     /// <param name="sessionId">The session's id, used for the fallback name and to keep it unique.</param>
     /// <param name="isTaken">Optional: true for a base name that cannot be used for another reason —
     /// a file of that name is already in the folder.</param>
-    internal string NextName(string? sessionName, int sessionId, Func<string, bool>? isTaken = null)
+    internal string NextName(string? sessionName, int sessionId, Func<string, bool>? isTaken = null, string extension = CsvExtension)
     {
-        var baseName = SafeName(sessionName, sessionId);
+        var baseName = SafeName(sessionName, sessionId, extension);
         var name = baseName;
         var n = 2;
         // The disambiguated name is itself recorded, so a session genuinely called "Run (2)"
@@ -102,7 +103,7 @@ internal sealed class ExportFileNamer
         while (!_used.Add(CollisionKey(name)) || isTaken?.Invoke(name) == true)
         {
             // The loop checks the result like any other name.
-            name = WithSuffix(baseName, n++, "." + CsvExtension, FallbackName(sessionId));
+            name = WithSuffix(baseName, n++, "." + extension, FallbackName(sessionId));
         }
 
         return name;
@@ -174,7 +175,8 @@ internal sealed class ExportFileNamer
     /// <summary>
     /// A session's display name reduced to a legal file name, with no disambiguation — for an
     /// export of ONE session, where there is nothing to collide with. The result has at most
-    /// <see cref="MaxBaseNameBytes"/>, so the name with <c>.csv</c> fits <see cref="MaxFileNameBytes"/>.
+    /// <see cref="MaxBaseNameBytes"/>, so the name with <c>.csv</c> fits <see cref="MaxFileNameBytes"/>. A longer
+    /// <paramref name="extension"/> makes that less.
     /// </summary>
     /// <remarks>
     /// The blank fallback is defensive rather than routine: <see cref="Logger.LoggingSession.Name"/>
@@ -189,12 +191,13 @@ internal sealed class ExportFileNamer
     /// would report success and write no file.
     /// </para>
     /// </remarks>
-    internal static string SafeName(string? sessionName, int sessionId)
+    internal static string SafeName(string? sessionName, int sessionId, string extension = CsvExtension)
     {
         if (string.IsNullOrWhiteSpace(sessionName)) { return FallbackName(sessionId); }
 
-        var name = FitFileName(ReplaceInvalidChars(sessionName), MaxBaseNameBytes);
-        if (IsWindowsDeviceName(name)) { name = FitFileName("_" + name, MaxBaseNameBytes); }
+        var maxBytes = MaxFileNameBytes - 1 - extension.Length;
+        var name = FitFileName(ReplaceInvalidChars(sessionName), maxBytes);
+        if (IsWindowsDeviceName(name)) { name = FitFileName("_" + name, maxBytes); }
         return name.Length == 0 ? FallbackName(sessionId) : name;
     }
 

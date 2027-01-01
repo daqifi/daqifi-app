@@ -48,15 +48,27 @@ Require only checks that run on `merge_group`. From `build.yml`:
 | `Desktop head on macOS` | macOS runner |
 | `Android head` | |
 | `iOS head` | macOS runner |
-| `Avalonia version lockstep` | needs the three head jobs, and carries `HeadlessBench scripted states` |
+| `Avalonia version lockstep` | needs the three head jobs, and carries `HeadlessBench scripted states` and `Layout checks` |
 
-`HeadlessBench scripted states` is not required by name, and need not be: `Avalonia
-version lockstep` needs it and fails (does not skip) unless it passed. That keeps this
-table, and the ruleset, unchanged when the rig moved out of the desktop job.
+`HeadlessBench scripted states` and `Layout checks` are not required by name, and need not
+be: `Avalonia version lockstep` needs them and fails (does not skip) unless they passed.
+That keeps this table, and the ruleset, unchanged.
 
-Two more jobs in `build.yml` are **not** to be required, and neither needs to be:
-`Merge-queue reuse check` runs on `merge_group` only, and `Record the green tree` runs on
-`pull_request` only. Both report as skipped (a pass) on the other event. See below.
+Three more jobs in `build.yml` are **not** to be required, and none needs to be:
+`Merge-queue reuse check` runs on `merge_group` only, `Record the green tree` runs on
+`pull_request` only, and `Mac jobs this change needs` only decides. See below.
+
+## A Mac job runs only when it can see the change
+
+The organization can use 5 Macs at a time. On 2026-12-31 the median wait for one was 16
+minutes, and in the week before it 30 queue entries failed because GitHub had no Mac for them.
+So `.github/scripts/mac_jobs_needed.py` reads the names of the changed files, and
+`Desktop head on macOS` and `iOS head` skip when the change cannot reach them. A skipped
+job counts as Success, so the required checks still report. The rules and their numbers are in
+the script. A folder that has no rule runs both jobs, and so does every kind of doubt.
+
+`build.yml` also runs each night on `main`, with every job. It finds what the rules missed. If it is
+red, correct the fault and add the file to the rules.
 
 ## Reusing a green PR run of the same tree
 
@@ -78,7 +90,7 @@ mechanism:
   completed/success; it ran from a branch of this repository (never a fork, because a
   fork's run executes the fork's workflow and could name an artifact after someone
   else's tree); it finished within 24 h; and every job succeeded, other than the reuse
-  check itself. Its self-test (`test_merge_queue_reuse.py`, run by `CI script
+  check itself, or is a Mac job that the change could not reach. Its self-test (`test_merge_queue_reuse.py`, run by `CI script
   self-tests`) has one case per refusal.
 - **Every failure mode gives a full build.** That covers a script error, an API error, a
   timeout and a missing token. The heavy jobs use `!cancelled() && reuse != 'true'`,

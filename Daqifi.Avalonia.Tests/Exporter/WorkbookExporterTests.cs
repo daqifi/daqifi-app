@@ -140,6 +140,42 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.True(Read(path)["Data"].Skip(1).Count() * 4 <= 120);
     }
 
+    /// <summary>
+    /// A read of a day of samples takes 45 s, so the average comes from the counts in the chunks. The samples of this
+    /// recording cannot be read, and the message must come all the same.
+    /// </summary>
+    [Fact]
+    public async Task A_recording_in_chunks_that_is_too_long_is_not_read()
+    {
+        using var context = _contexts.CreateDbContext();
+        var session = new LoggingSession { ID = ++_nextSessionId, Name = "Long", SessionStart = Start };
+        context.Sessions.Add(session);
+        context.SaveChanges();
+        context.Database.OpenConnection();
+        var connection = (Microsoft.Data.Sqlite.SqliteConnection)context.Database.GetDbConnection();
+        for (var part = 0; part < 3; part++)
+        {
+            // Two boards, and 100 times of each in each part.
+            var samples = Enumerable.Range(part * 100, 100).SelectMany(i => new[] { ("A", 0), ("B", 3) }.Select(board => new DataSample
+            {
+                LoggingSessionID = session.ID, DeviceName = board.Item1, DeviceSerialNo = board.Item1, ChannelName = "AI0", Color = "#FFD32F2F",
+                Type = ChannelType.Analog, TimestampTicks = Start.AddMilliseconds(i * 10 + board.Item2).Ticks, Value = i,
+            })).ToList();
+            using var transaction = connection.BeginTransaction();
+            SampleChunkStore.Append(connection, session.ID, samples);
+            transaction.Commit();
+        }
+
+        context.Database.ExecuteSqlRaw("UPDATE SampleChunks SET Data = CAST(substr(Data, 1, length(Data) - 1) || x'00' AS BLOB)");
+
+        var tooLong = await Assert.ThrowsAsync<WorkbookTooLongException>(() => new WorkbookExporter(_contexts) { MaxCells = 400 }
+            .ExportAsync(new LoggingSession { ID = session.ID, Name = "Long" }, Path.Combine(_root, "a.xlsx"), null, false));
+
+        // 600 times of 2 channels and 2 columns for the time.
+        Assert.Equal(6, tooLong.AverageWindow);
+        Assert.Empty(Files);
+    }
+
     [Fact]
     public async Task A_board_that_did_not_know_the_time_gives_text_and_not_a_wrong_date()
     {
@@ -220,6 +256,36 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.Equal(1, opened);
         // Not all samples, so a second click must not get this file.
         Assert.Null(dialog.OpenedWorkbook);
+    }
+
+    /// <summary>
+    /// Export All: a workbook for each session, with no name used twice and none too long for a file system. One
+    /// recording that is too long does not stop the others.
+    /// </summary>
+    [Fact]
+    public async Task Export_all_writes_a_workbook_for_each_session()
+    {
+        var longName = new string('n', 300);
+        LoggingSession[] sessions = [Seed("Pump", times: 5), Seed("Pump", times: 6), Seed("Long", times: 100), Seed(longName, times: 7)];
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "all.csv")).FullName;
+        await File.WriteAllTextAsync(Path.Combine(folder, "Pump.xlsx"), "keep me");
+        var dialog = new ExportDialogViewModel(_contexts, sessions) { MaxWorkbookCells = 200, ExportFilePath = folder };
+        Assert.True(dialog.ExportAsCsv);
+
+        dialog.ExportAsWorkbook = true;
+        Assert.Equal(folder, dialog.ExportFilePath);
+        await dialog.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        var names = Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(["Pump (2).xlsx", "Pump (3).xlsx", "Pump.xlsx", new string('n', 250) + ".xlsx"], names);
+        Assert.Equal("keep me", await File.ReadAllTextAsync(Path.Combine(folder, "Pump.xlsx")));
+        Assert.Equal(1 + 6, Read(Path.Combine(folder, "Pump (3).xlsx"))["Data"].Count);
+        Assert.False(dialog.ExportSucceeded);
+        Assert.StartsWith("Exported 3 of 4 sessions. 'Long.xlsx' was not written", dialog.ExportResultMessage);
+
+        // Try again does not put the average that Long needs on all of them.
+        dialog.RetryExportCommand.Execute(null);
+        Assert.False(dialog.ExportAverageSelected);
     }
 
     [Fact]

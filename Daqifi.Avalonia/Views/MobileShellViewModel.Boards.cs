@@ -53,7 +53,11 @@ internal sealed record BoardRun(
     StreamSilenceWatchdog Watchdog,
     EventHandler SampleHandler,
     OnChannelUpdatedHandler PlotHandler,
-    IReadOnlyList<ChannelSeries> Series);
+    IReadOnlyDictionary<(Daqifi.Core.Channel.ChannelType Type, int Index), ChannelSeries> SeriesByInput,
+    string LegendSuffix)
+{
+    public IEnumerable<ChannelSeries> Series => SeriesByInput.Values;
+}
 
 // More than one device on the phone (#761). One device is selected: the device bar, the channel
 // picker, the rate and the Device sheet are of that device. A stream runs on all of them.
@@ -209,7 +213,7 @@ public partial class MobileShellViewModel
         }
 
         foreach (var series in run.Series) { Series.Remove(series); }
-        _runChannelCount = Math.Max(0, _runChannelCount - run.Series.Count);
+        _runChannelCount = Math.Max(0, _runChannelCount - run.SeriesByInput.Count);
     }
 
     /// <summary>The connection of <paramref name="board"/> is gone. The run goes on with the other devices.</summary>
@@ -279,6 +283,20 @@ public partial class MobileShellViewModel
             }
             return result;
         }
+    }
+
+    /// <summary>
+    /// Gives the trace of <paramref name="channel"/> the name and the colour that the channel has now: the user can
+    /// change both in the Channels tab while the stream runs.
+    /// </summary>
+    private void FollowChannel(IChannel channel, BoardRun run)
+    {
+        if (!run.SeriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
+        series.Name = channel.Name + run.LegendSuffix;
+        var color = SeriesColorArgb(channel);
+        if (color == series.ChannelColorArgb) { return; }
+        series.ChannelColorArgb = color;
+        series.ColorArgb = UnusedColor(color, [.. Series.Where(other => other != series).Select(other => other.ColorArgb)]);
     }
 
     private void GoOnWithout(MobileConnectedBoard board, string what, bool drop)

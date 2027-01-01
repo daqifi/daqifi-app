@@ -88,12 +88,19 @@ internal sealed class SdCardSampleWriter(
     private bool _storedRawCounts;
 
     private readonly List<DataSample> _batch = [];
+    private bool _commitFailed;
 
     /// <summary>
     /// What to add to a UTC time of the log to get the clock reading to store. One offset for the whole
     /// log, so the distances between its samples stay as they are.
     /// </summary>
     internal TimeSpan UtcOffset { get; init; }
+
+    /// <summary>Gives how much of the log is read, for the progress.</summary>
+    internal Func<int?>? PercentRead { get; init; }
+
+    /// <summary>See <see cref="ImportProgress.IsSecondPass"/>.</summary>
+    internal bool IsSecondPass { get; set; }
 
     /// <summary>How many samples are committed.</summary>
     internal long Written { get; private set; }
@@ -213,7 +220,7 @@ internal sealed class SdCardSampleWriter(
     /// <summary>Commits the samples that wait, when they are a full batch.</summary>
     internal void CommitFullBatch()
     {
-        if (_batch.Count >= SdCardSessionImporter.BatchSize)
+        if (_batch.Count >= SdCardSessionImporter.NextBatchSize(Written))
         {
             Commit();
         }
@@ -231,12 +238,36 @@ internal sealed class SdCardSampleWriter(
         // writes the list that says so, when a channel is scaled. A session whose import stops then
         // never shows scaled values as volts (#1345), as for raw counts.
         var list = _sampled.Count > _committed && _sampled.Any(channel => channel.Scaled) ? ChannelList(_sampled, 0) : null;
+        _commitFailed = true; // until it did not
         store.CommitBatch(session, _batch, ct, RawCounts == _storedRawCounts ? null : RawCounts, list);
+        _commitFailed = false;
         _storedRawCounts = RawCounts;
         _committed = _sampled.Count;
         Written += _batch.Count;
         _batch.Clear();
-        progress?.Report(new ImportProgress(Written, null));
+        progress?.Report(new ImportProgress(Written, null) { PercentRead = PercentRead?.Invoke(), IsSecondPass = IsSecondPass });
+    }
+
+    /// <summary>
+    /// Commits the samples that wait when the read of the log stopped, so that a damaged log keeps all that was
+    /// read before the damage. It does not throw: the caller reports what stopped the import. A batch that the
+    /// database refused is not tried again.
+    /// </summary>
+    internal void CommitAfterFailure()
+    {
+        if (_commitFailed)
+        {
+            return;
+        }
+
+        try
+        {
+            Commit();
+        }
+        catch (Exception ex)
+        {
+            logger.Warning(ex, $"The last {_batch.Count} samples read from '{log.FileName}' could not be stored.");
+        }
     }
 
     /// <summary>

@@ -83,6 +83,34 @@ public abstract class SdCardImportAtomicityTests : IDisposable
         Assert.Equal(SdCardSessionImporter.BatchSize, persisted.SampleCount);
     }
 
+    /// <summary>
+    /// The batches grow with a long import, because the commits are most of its time. A damaged log still
+    /// keeps all that was read: the samples that waited for a full batch are stored too.
+    /// </summary>
+    [Theory]
+    [InlineData(2_500)]
+    [InlineData(29_999)]
+    [InlineData(150_000)]
+    public async Task An_import_that_throws_late_keeps_all_that_was_read(int readings)
+    {
+        await Assert.ThrowsAsync<InvalidDataException>(() => NewImporter().ImportSessionAsync(
+            Log("log_truncated.bin", ThrowAfter(readings)),
+            progress: null,
+            ct: CancellationToken.None));
+
+        var persisted = Assert.Single(AllSessions());
+        Assert.Equal(readings, SampleCountFor(persisted.ID));
+        Assert.Equal(readings, persisted.SampleCount);
+    }
+
+    [Theory]
+    [InlineData(0, 1_000)]
+    [InlineData(10_000, 1_000)]
+    [InlineData(50_000, 5_000)]
+    [InlineData(50_000_000_000, 10_000)]
+    public void A_batch_grows_with_the_import(long written, int next) =>
+        Assert.Equal(next, SdCardSessionImporter.NextBatchSize(written));
+
     [Fact]
     public async Task An_import_that_throws_before_committing_anything_leaves_no_session_behind()
     {

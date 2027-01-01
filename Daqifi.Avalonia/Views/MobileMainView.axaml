@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:v="clr-namespace:Daqifi.Avalonia.Views"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
@@ -224,7 +225,7 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,*,Auto" Background="{DynamicResource Surface}">
+  <views:CoverGrid ColumnDefinitions="Auto,*" RowDefinitions="Auto,*,Auto" Background="{DynamicResource Surface}">
 
     <!-- Top command bar (desktop chrome parity) — thin bar with right-aligned
          notifications + settings + help. Notifications mirrors the desktop bell +
@@ -358,8 +359,9 @@
          not on the text and the link icons (#1013 review, the same fix as #984). -->
     <Grid x:Name="SettingsOverlay" x:DataType="vm:SettingsViewModel"
           Grid.ColumnSpan="2" Grid.RowSpan="3"
-          IsVisible="False" ZIndex="30">
+          IsVisible="False" ZIndex="30" views:CoverGrid.IsCover="True">
       <Button Background="{DynamicResource Scrim}" HorizontalAlignment="Stretch"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
               VerticalAlignment="Stretch" BorderThickness="0" Click="OnCloseSettings" />
       <Border x:Name="SettingsDrawer" HorizontalAlignment="Right" VerticalAlignment="Stretch"
               Background="{DynamicResource SurfaceRaised}"
@@ -372,9 +374,10 @@
               <TextBlock Text="Settings" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
-            <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
+            <Button Grid.Column="1" Content="&#xD7;" FontSize="18" AutomationProperties.Name="Close"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
-                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings" />
+                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseSettings"
+                    views:CoverGrid.TakesFocus="True" />
           </Grid>
 
           <ScrollViewer x:Name="SettingsScroller" Grid.Row="1" Padding="24,0">
@@ -472,13 +475,13 @@
          scrolling the page (#1175). -->
     <Border x:Name="LicensesOverlay" x:DataType="mobile:MobileAboutViewModel"
             Grid.ColumnSpan="2" Grid.RowSpan="3"
-            IsVisible="False" ZIndex="31"
+            IsVisible="False" ZIndex="31" views:CoverGrid.IsCover="True"
             Background="{DynamicResource SurfaceRaised}">
       <Grid RowDefinitions="Auto,*">
         <Border Grid.Row="0" BorderBrush="{DynamicResource BorderDim}" BorderThickness="0,0,0,1"
                 Padding="8,8,16,8">
           <StackPanel Orientation="Horizontal" Spacing="4">
-            <Button Classes="topCommand" Click="OnCloseLicenses" AutomationProperties.Name="Back to Settings">
+            <Button Classes="topCommand" Click="OnCloseLicenses" AutomationProperties.Name="Back to Settings" views:CoverGrid.TakesFocus="True">
               <i:Icon Value="mdi-arrow-left" FontSize="20" />
             </Button>
             <TextBlock Text="Open-source licenses" VerticalAlignment="Center"
@@ -517,8 +520,9 @@
          source is a follow-up; the VM's producer API is ready for it. -->
     <Grid x:Name="NotificationsOverlay" x:DataType="mobile:MobileNotificationsViewModel"
           Grid.ColumnSpan="2" Grid.RowSpan="3"
-          IsVisible="False" ZIndex="30">
+          IsVisible="False" ZIndex="30" views:CoverGrid.IsCover="True">
       <Button Background="{DynamicResource Scrim}" HorizontalAlignment="Stretch"
+              AutomationProperties.AccessibilityView="Raw" Focusable="False"
               VerticalAlignment="Stretch" BorderThickness="0" Click="OnCloseNotifications" />
       <Border x:Name="NotificationsDrawer" HorizontalAlignment="Right" VerticalAlignment="Stretch"
               Background="{DynamicResource SurfaceRaised}"
@@ -531,9 +535,10 @@
               <TextBlock Text="Notifications" FontSize="{DynamicResource FontSizeHeadline}" FontWeight="Light"
                          Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,0" />
             </StackPanel>
-            <Button Grid.Column="1" Content="&#xD7;" FontSize="18"
+            <Button Grid.Column="1" Content="&#xD7;" FontSize="18" AutomationProperties.Name="Close"
                     Background="Transparent" BorderThickness="0" Cursor="Hand"
-                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseNotifications" />
+                    Foreground="{DynamicResource TextSecondary}" Click="OnCloseNotifications"
+                    views:CoverGrid.TakesFocus="True" />
           </Grid>
 
           <Rectangle Grid.Row="1" Height="1" Fill="{DynamicResource BorderDim}" Margin="0,18,0,0" />
@@ -594,5 +599,5 @@
          shell, not over Live Graph: the user can change the tab while a connect runs. -->
     <mobile:ConfirmQuestion x:Name="BoardInUseQuestion" Grid.ColumnSpan="2" Grid.RowSpan="3" ZIndex="50"
                             DataContext="{Binding #StreamView.((v:MobileShellViewModel)DataContext).TakeOverQuestionOverlay}" />
-  </Grid>
+  </views:CoverGrid>
 </UserControl>

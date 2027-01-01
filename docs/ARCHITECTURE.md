@@ -194,6 +194,9 @@ question `IsCancel="True"`: it gets the focus. If the question covers its pane, 
 `KeyboardNavigation.TabNavigation="Cycle"` on it: the bars of the window stay on, and Tab must not go there.
 A question that goes off the screen with its page is answered no.
 
+A phone page that opens over another one goes into a `CoverGrid`, with `CoverGrid.IsCover="True"`. A screen
+reader otherwise also reads the page below it: Avalonia gives it all that is visible, covered or not.
+
 Avalonia moves a `PropertyChanged` from a different thread to the UI thread. It does not do this for
 `CollectionChanged`. Change a bound collection only on the UI thread.
 

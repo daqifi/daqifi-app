@@ -2369,13 +2369,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    public void InitializeStreaming() => InitializeStreaming(static () => false);
+
+    /// <inheritdoc />
+    public void InitializeStreaming(Func<bool> waitForOthers) => StartCapture(DeviceMode.StreamToApp, () =>
     {
         RefuseStartInReconnect();
         try
         {
             if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
-            StartLiveStream();
+            StartLiveStream(waitForOthers);
         }
         catch (DeviceNotConnectedException ex)
         {
@@ -2418,7 +2421,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    private void StartLiveStream()
+    private void StartLiveStream(Func<bool> waitForOthers)
     {
         if (Mode != DeviceMode.StreamToApp)
         {
@@ -2457,6 +2460,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         foreach (var channel in DataChannels.OfType<AbstractChannel>().ToList())
         {
             channel.ResetRejectedScaleResults();
+        }
+
+        if (waitForOthers())
+        {
+            // A drop during the wait ends the start before a question that can get no answer.
+            RefuseStartInReconnect();
+            // Nothing may wait between this and the start command.
+            TakeFreeBoardAgain();
         }
 
         // Again, because a drop during the preparation starts a reconnect too.

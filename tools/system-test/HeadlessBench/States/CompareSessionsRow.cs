@@ -1,4 +1,5 @@
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -71,7 +72,10 @@ internal static partial class HeadlessBench
         var rows = main.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "StatsScroll");
         main.MouseWheel(rows.TranslatePoint(new Point(40, 9), main)!.Value, new Vector(0, -1));
         PumpFor(TimeSpan.FromMilliseconds(300));
-        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18, $"the statistics are at {rows.Offset.Y} px after one notch", null);
+        var first = rows.GetVisualDescendants().OfType<TextBlock>()
+            .FirstOrDefault(t => t.IsEffectivelyVisible && t.TranslatePoint(new Point(0, t.Bounds.Height / 2), rows) is { Y: > 0 and < 18 })?.Text;
+        Step(1, "COMPARE", "wheel", rows.Offset.Y == 18 && first == "Change of AI0",
+            $"the statistics are at {rows.Offset.Y} px after one notch, and the first row is \"{first}\"", null);
 
         var box = (TextBox)ByAutomationId(main, "ComparisonShiftBox")!;
         box.Focus();
@@ -82,6 +86,13 @@ internal static partial class HeadlessBench
         var moved = PumpUntil(() => item.Change?.MeanText != meanBefore, TimeSpan.FromSeconds(5));
         PumpFor(TimeSpan.FromMilliseconds(500));
         Step(1, "COMPARE", "shift", moved, $"after a shift of 0.4 s: mean {item.Change?.MeanText}", Capture(main, "compare-2-shift"));
+
+        // No number: the box goes back to the shift that the plot still has.
+        box.SelectAll();
+        main.KeyTextInput("abc");
+        main.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
+        PumpFor(TimeSpan.FromMilliseconds(200));
+        Step(1, "COMPARE", "no-number", box.Text == "0.4", $"after \"abc\" the box says \"{box.Text}\"", null);
 
         shell.DbLogger.Comparison.ComparisonShiftText = "0";
         Click(main, (Button)ByAutomationId(main, "LineUpButton")!);
@@ -116,6 +127,8 @@ internal static partial class HeadlessBench
         var opening = viewer.ViewSessionCommand.ExecuteAsync(after);
         PumpUntil(() => opening.IsCompleted, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(500));
+        var inViewer = ReadNames();
+        var focusInViewer = NameOfFocus();
         Tap("ViewerCompareButton");
         var choices = host.GetVisualDescendants().OfType<Button>()
             .Where(b => b.IsEffectivelyVisible && ReferenceEquals(b.Command, viewer.CompareWithCommand)).ToList();
@@ -123,7 +136,16 @@ internal static partial class HeadlessBench
             $"it offers {choices.Count} session", Capture(host, "compare-5-phone-pick"));
         if (choices.Count == 0) { host.Close(); return; }
 
+        var focusInPicker = NameOfFocus();
+        // Only the page on top, not the one behind it.
+        var inPicker = ReadNames();
+        Step(1, "COMPARE", "phone-screen-reader",
+            inViewer.Contains("Compare with another session") && !inViewer.Contains("Delete all") && inPicker.Contains("Compare with") && !inPicker.Contains("Compare with another session"),
+            $"it reads {inViewer.Count} names in the viewer and {inPicker.Count} in the choice", null);
+
         TapOn(choices[0]);
+        Step(1, "COMPARE", "phone-focus", (focusInViewer, focusInPicker, NameOfFocus()) == ("Close", "Cancel", "Compare with another session"),
+            $"it goes to {focusInViewer}, then to {focusInPicker}, and back to {NameOfFocus()}", null);
         var item = viewer.ViewerChannels.First(i => i.ChannelName == "AI0");
         var shown = PumpUntil(() => item.Change is not null, TimeSpan.FromSeconds(10));
         PumpFor(TimeSpan.FromMilliseconds(500));
@@ -150,10 +172,13 @@ internal static partial class HeadlessBench
                 if (!control.IsEffectivelyVisible || !new Rect(host.Bounds.Size).Contains(place)) { problems.Add($"{width}x{height}: {id} is at {place}"); }
             }
 
+            var name = host.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("comparedName"));
+            if (name.TextLayout.TextLines[0].HasCollapsed) { problems.Add($"{width}x{height}: the name of the compared session is cut"); }
+
             Capture(host, $"compare-8-phone-{width}x{height}{(hasKeyboard ? "-keyboard" : "")}");
         }
 
-        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
+        Step(1, "COMPARE", "phone-landscape", problems.Count == 0, problems.Count == 0 ? "the name, the shift and both buttons are whole in 4 sizes" : string.Join("; ", problems), null);
         KeyboardState.SetIsOpen((LoggedSessionsMobileView)host.Content!, false);
         (host.Width, host.Height) = (384, 700);
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -162,6 +187,22 @@ internal static partial class HeadlessBench
         PumpFor(TimeSpan.FromMilliseconds(300));
         Step(1, "COMPARE", "phone-ended", viewer.SessionPlotModel!.Series.Count == 3 && item.Change is null, "the close button takes it away", null);
         host.Close();
+
+        string? NameOfFocus() => host.FocusManager?.GetFocusedElement() is Control focused
+            ? ControlAutomationPeer.CreatePeerForElement(focused).GetName() : null;
+
+        List<string> ReadNames()
+        {
+            var names = new List<string>();
+            Read(ControlAutomationPeer.CreatePeerForElement(host));
+            return names;
+
+            void Read(AutomationPeer peer)
+            {
+                if (peer.GetName() is { Length: > 0 } name) { names.Add(name); }
+                foreach (var child in peer.GetChildren()) { Read(child); }
+            }
+        }
 
         void Tap(string id) => TapOn((Button)ByAutomationId(host, id)!);
 

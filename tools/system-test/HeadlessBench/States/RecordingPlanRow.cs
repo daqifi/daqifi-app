@@ -102,7 +102,7 @@ internal static partial class HeadlessBench
         {
             var stream = view.FindControl<MobileShellView>("StreamView")!;
             var shell = (MobileShellViewModel)stream.DataContext!;
-            shell.ManualIp = "127.0.0.1";
+            shell.ManualIp = BoardAddress.ToString();
             shell.ManualConnectCommand.Execute(null);
             PumpUntil(() => shell.IsConnected, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(1));

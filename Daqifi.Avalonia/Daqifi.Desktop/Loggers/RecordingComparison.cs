@@ -87,7 +87,7 @@ public sealed partial class RecordingComparison : ObservableObject
     private double _comparisonShift;
 
     /// <summary>What <see cref="ComparisonNote"/> says of the channels, whatever the shift is.</summary>
-    private string _comparedUnitsNote = string.Empty;
+    private string _comparedNote = string.Empty;
 
     /// <summary>The recording that shows pale under the open one, or null.</summary>
     [ObservableProperty]
@@ -115,9 +115,10 @@ public sealed partial class RecordingComparison : ObservableObject
     [RelayCommand(AllowConcurrentExecutions = true)]
     private async Task CompareAsync(LoggingSession? session)
     {
-        var isEnd = session is null || _plot.OpenSession is not { } open || _plot.Repository is null || IsSameRecording(session, ComparedSession) || IsSameRecording(session, open);
+        var open = _plot.OpenSession;
+        var isEnd = session is null || open is null || _plot.Repository is null || IsSameRecording(session, ComparedSession) || IsSameRecording(session, open);
         StopComparing();
-        if (isEnd || session is null || _plot.Repository is not { } repository) { return; }
+        if (isEnd || session is null || open is null || _plot.Repository is not { } repository) { return; }
 
         var cts = _compareCts = new CancellationTokenSource();
         ComparedSession = session;
@@ -125,7 +126,7 @@ public sealed partial class RecordingComparison : ObservableObject
         var items = _plot.Legend.ToList();
         var wanted = items.ConvertAll(item => new ComparedChannel(item.DeviceSerialNo, item.ChannelName, IsDigital(item), item.Unit));
         var read = ReadCompared(cts, token =>
-            ComparedRecording.Read(repository, session, wanted, _plot.Parts, token));
+            ComparedRecording.Read(repository, session, open, wanted, _plot.Parts, token));
         var (recording, isFailed) = await read;
         _plot.UiThread.Invoke(() =>
         {
@@ -175,15 +176,19 @@ public sealed partial class RecordingComparison : ObservableObject
     {
         if (_plot.Model is not { } model) { return; }
         _compared = recording;
+        var renamed = new List<string>();
         foreach (var item in items)
         {
-            if (!recording.Channels.Contains((item.DeviceSerialNo, item.ChannelName))) { continue; }
+            var key = (item.DeviceSerialNo, item.ChannelName);
+            if (!recording.Channels.Contains(key)) { continue; }
+            var name = recording.NameOf(key);
+            if (name != item.ChannelName) { renamed.Add($"{item.ChannelName} (here {name})"); }
             var open = item.ActualSeries;
             var line = new ChannelLineSeries
             {
                 IsDigital = IsDigital(item),
                 Under = open,
-                Title = $"{item.ChannelName} · {recording.Session.Name}",
+                Title = $"{name} · {recording.Session.Name}",
                 Color = OxyColor.FromAColor(COMPARED_ALPHA, open.Color),
                 StrokeThickness = open.StrokeThickness,
                 Dashes = open.Dashes,
@@ -191,15 +196,16 @@ public sealed partial class RecordingComparison : ObservableObject
                 XAxisKey = open.XAxisKey,
                 YAxisKey = open.YAxisKey,
             };
-            _comparedLines[(item.DeviceSerialNo, item.ChannelName)] = line;
+            _comparedLines[key] = line;
             // Under the lines of the open recording.
             model.Series.Insert(0, line);
         }
 
-        ComparisonNote = _comparedUnitsNote =
-            recording.OtherUnits.Count > 0 ? $"Not compared, because the units differ: {string.Join(", ", recording.OtherUnits)}."
-            : _comparedLines.Count == 0 ? "The two sessions have no channel in common."
-            : string.Empty;
+        List<string> notes = [];
+        if (renamed.Count > 0) { notes.Add($"Same input, but another name: {string.Join(", ", renamed)}."); }
+        if (recording.OtherUnits.Count > 0) { notes.Add($"Not compared, because the units differ: {string.Join(", ", recording.OtherUnits)}."); }
+        else if (_comparedLines.Count == 0) { notes.Add("The two sessions have no channel in common."); }
+        ComparisonNote = _comparedNote = string.Join(" ", notes);
 
         // The other recording can be much longer. The view stays on the open one.
         if (VisibleTime() is var (from, to) && double.IsFinite(from)) { TimeAxis(model)?.Zoom(from, to); }
@@ -246,11 +252,21 @@ public sealed partial class RecordingComparison : ObservableObject
         _comparedDetail = null;
     }
 
+    /// <summary>The last text that was a number. The plot shows this shift.</summary>
+    private string _usedShiftText = "0";
+
     partial void OnComparisonShiftTextChanged(string value)
     {
-        // The box itself puts the last number back over a text that is none.
+        if (value == _usedShiftText) { return; }
         var seconds = 0.0;
-        if (!string.IsNullOrWhiteSpace(value) && !LabFormat.TryRead(value, out seconds)) { return; }
+        if (!string.IsNullOrWhiteSpace(value) && !LabFormat.TryRead(value, out seconds))
+        {
+            // The box must not say something else than the plot shows.
+            ComparisonShiftText = _usedShiftText;
+            return;
+        }
+
+        _usedShiftText = value;
         _comparisonShift = seconds * 1000;
         PlaceComparedAgain();
     }
@@ -306,7 +322,7 @@ public sealed partial class RecordingComparison : ObservableObject
             IsReadingComparison = false;
             ComparisonNote = isFailed ? "The app could not read this session."
                 : found is null ? "No shift found: the two sessions do not look alike in what shows."
-                : _comparedUnitsNote;
+                : _comparedNote;
             if (found is null || found == ComparisonShiftText) { PlaceComparedAgain(); }
             else { ComparisonShiftText = found; }
         });

@@ -1,8 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
@@ -22,9 +20,7 @@ internal static partial class HeadlessBench
     {
         var lab = shell.SignalLab ?? throw new InvalidOperationException("the shell has no signal lab");
         var behaviour = new SimulatedBoard.Behaviour(SameHz: 50);
-        using var listener = new TcpListener(IPAddress.Loopback, BoardPort);
-        listener.Start();
-        new Thread(() => SimulatedBoard.Serve(listener, () => behaviour, static _ => { })) { IsBackground = true, Name = "simulated boards" }.Start();
+        using var listener = ServeSimulatedBoard(() => behaviour);
         try
         {
             var device = ConnectSimulated(shell);
@@ -65,7 +61,6 @@ internal static partial class HeadlessBench
         finally
         {
             StopAndDisconnect(shell);
-            listener.Stop();
         }
     }
 

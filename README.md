@@ -6,7 +6,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0083B7?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0083B7?style=flat-square)](LICENSE)
 
-**[Install](#install)** · **[First steps](#first-steps)** · **[Signal lab guide](docs/signal-lab-guide.md)** · **[Report a problem](https://github.com/daqifi/daqifi-app/issues)** · **[daqifi.com](https://daqifi.com/)**
+**[Install](#install)** · **[First steps](#first-steps)** · **[User guide](docs/user-guide.md)** · **[Report a problem](https://github.com/daqifi/daqifi-app/issues)** · **[daqifi.com](https://daqifi.com/)**
 
 The free, open-source app for [DAQiFi Nyquist](https://daqifi.com/) data acquisition devices. Connect a
 Nyquist over USB or WiFi, choose its channels, watch the signals live, record them, and send the result
@@ -65,6 +65,9 @@ installs, the firewall rule for IT administrators, and USB access on Linux.
 3. Tap **Connect** next to your Nyquist, then **Start streaming**.
 
 An Android device can also connect with a USB-C OTG cable.
+
+The [user guide](docs/user-guide.md) goes on from here, with pictures: sensors, alarms, SD card recordings, exports,
+the phone app and troubleshooting.
 
 ## Privacy
 

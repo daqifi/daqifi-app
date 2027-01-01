@@ -17,7 +17,7 @@ internal sealed record ComparedChannel(string DeviceSerialNo, string ChannelName
 // Downstream-only: no upstream counterpart.
 internal sealed class ComparedRecording
 {
-    private readonly Dictionary<(string, string), (string, string)> _sources;
+    private readonly Dictionary<(string, string), (string DeviceSerialNo, string ChannelName)> _sources;
     private readonly Dictionary<(string, string), bool> _holdsValue;
     private readonly SessionDataRepository.SampleEnvelope _all;
     private readonly DateTime _firstTime;
@@ -53,16 +53,21 @@ internal sealed class ComparedRecording
     /// <summary>The channels of the open recording that this one has too.</summary>
     public IReadOnlyCollection<(string DeviceSerialNo, string ChannelName)> Channels => _sources.Keys;
 
+    /// <summary>The name that a channel of the open recording has in this one.</summary>
+    internal string NameOf((string, string) key) => _sources[key].ChannelName;
+
     /// <summary>
     /// Reads the channels of <paramref name="session"/> that belong to <paramref name="wanted"/>. That is the channel
-    /// of the same name on the same board. A board that is not in the recording is replaced when the name is there
-    /// only once in both, for two boards that measure the same thing. A channel with another unit is left out, because both
-    /// recordings have one axis. It reads the database, so call it on a background thread.
+    /// of the same name on the same board. A board that is not in the recording is replaced by the one with its label: an
+    /// import of a CSV file knows the label of a board, but not its serial number. Without that one too, the name must be
+    /// there only once in both, for two boards that measure the same thing. A channel with no partner of its name gets the one
+    /// of the same input: the user can name a channel between two recordings. A channel with another unit is left out,
+    /// because both recordings have one axis. It reads the database, so call it on a background thread.
     /// </summary>
     /// <param name="parts">The parts of the time range that a long recording is reduced to.</param>
     /// <returns>Null when the database does not hold this recording any more.</returns>
     internal static ComparedRecording? Read(
-        SessionDataRepository repository, LoggingSession session, IReadOnlyList<ComparedChannel> wanted, int parts,
+        SessionDataRepository repository, LoggingSession session, LoggingSession open, IReadOnlyList<ComparedChannel> wanted, int parts,
         CancellationToken token)
     {
         var initial = repository.LoadInitialSession(session.ID, drawsPartialBatch: false);
@@ -72,7 +77,8 @@ internal sealed class ComparedRecording
             return repository.IsStillStored(session) ? new(session, default, [], [], [], new([], new(), []), isExact: true) : null;
         }
 
-        var (sources, otherUnits) = Match(initial.Channels, repository.LoadRecordedChannels(session.ID), session, wanted);
+        var (sources, otherUnits) = Match(initial.Channels, repository.LoadRecordedChannels(session.ID), session, wanted, repository.LoadRecordedChannels(open.ID),
+            SameLabel(wanted, initial.Channels, repository.LoadSessionDeviceLabels(open.ID), repository.LoadSessionDeviceLabels(session.ID)));
         var holdsValue = new Dictionary<(string, string), bool>();
         foreach (var channel in wanted)
         {
@@ -96,24 +102,81 @@ internal sealed class ComparedRecording
 
     private static (Dictionary<(string, string), (string, string)> Sources, List<string> OtherUnits) Match(
         IReadOnlyList<SessionChannelInfo> channels, IReadOnlyDictionary<(string DeviceSerialNo, string Name), RecordedChannel> recorded,
-        LoggingSession session, IReadOnlyList<ComparedChannel> wanted)
+        LoggingSession session, IReadOnlyList<ComparedChannel> wanted,
+        IReadOnlyDictionary<(string DeviceSerialNo, string Name), RecordedChannel> recordedOpen, IReadOnlyDictionary<string, string> sameLabel)
     {
+        var sameName = Partners(wanted, channels, sameLabel, channel => channel.ChannelName, other => other.ChannelName);
+        // With all channels, or an input that two boards have would look like the only one.
+        var sameInput = Partners(
+            wanted, channels, sameLabel,
+            channel => recordedOpen.GetValueOrDefault(channel.Key)?.Input,
+            other => recorded.GetValueOrDefault((other.DeviceSerialNo, other.ChannelName))?.Input);
+        // A name that both recordings have wins: these channels are not there for the inputs.
+        var named = sameName.Values.ToHashSet();
+        foreach (var (channel, other) in sameInput.ToList())
+        {
+            if (sameName.ContainsKey(channel) || named.Contains(other)) { sameInput.Remove(channel); }
+        }
+
         var sources = new Dictionary<(string, string), (string, string)>();
         var otherUnits = new List<string>();
         foreach (var channel in wanted)
         {
-            var sameName = channels.Where(other => other.ChannelName == channel.ChannelName
-                && other.Type == Daqifi.Core.Channel.ChannelType.Digital == channel.IsDigital).ToList();
-            var source = sameName.Find(other => other.DeviceSerialNo == channel.DeviceSerialNo)
-                ?? (sameName.Count == 1 && wanted.Count(other => other.ChannelName == channel.ChannelName) == 1 ? sameName[0] : null);
-            if (source is null) { continue; }
+            if ((sameName.GetValueOrDefault(channel) ?? sameInput.GetValueOrDefault(channel)) is not { } source) { continue; }
 
             var unit = source.RecordedUnit(recorded, session.AnalogValuesAreRawCounts ? DatabaseLogger.RAW_COUNTS_STATS_UNIT : null);
             if (unit == channel.Unit) { sources[channel.Key] = (source.DeviceSerialNo, source.ChannelName); }
-            else { otherUnits.Add($"{channel.ChannelName} ({channel.Unit ?? "no unit"}, here {unit ?? "no unit"})"); }
+            else
+            {
+                var name = source.ChannelName == channel.ChannelName ? string.Empty : $"{source.ChannelName}, ";
+                otherUnits.Add($"{channel.ChannelName} ({channel.Unit ?? "no unit"}, here {name}{unit ?? "no unit"})");
+            }
         }
 
         return (sources, otherUnits);
+    }
+
+    /// <summary>For each board of the open recording that is not in the other one: the only board with its label there.
+    /// A board that is in both belongs to itself, also when its label has changed.</summary>
+    private static Dictionary<string, string> SameLabel(
+        IReadOnlyList<ComparedChannel> wanted, IReadOnlyList<SessionChannelInfo> channels,
+        Dictionary<string, string> openLabels, Dictionary<string, string> labels)
+    {
+        var boards = channels.Select(channel => channel.DeviceSerialNo).ToHashSet();
+        var openBoards = wanted.Select(channel => channel.DeviceSerialNo).Concat(openLabels.Keys).ToHashSet();
+        var missing = wanted.Select(channel => channel.DeviceSerialNo).Distinct().Where(board => !boards.Contains(board));
+        var partners = new Dictionary<string, string>();
+        foreach (var board in missing)
+        {
+            if (openLabels.GetValueOrDefault(board) is not { } label || openLabels.Values.Count(other => other == label) > 1) { continue; }
+            var same = boards.Where(other => labels.GetValueOrDefault(other) == label).ToList();
+            if (same.Count == 1 && !openBoards.Contains(same[0])) { partners[board] = same[0]; }
+        }
+
+        return partners;
+    }
+
+    /// <summary>
+    /// The channel with the same text for each wanted one: of the same board, or of another board when the text is there
+    /// only once in both. A null text has no partner.
+    /// </summary>
+    private static Dictionary<ComparedChannel, SessionChannelInfo> Partners(
+        IReadOnlyList<ComparedChannel> wanted, IReadOnlyList<SessionChannelInfo> channels, IReadOnlyDictionary<string, string> sameLabel,
+        Func<ComparedChannel, string?> textOf, Func<SessionChannelInfo, string?> otherTextOf)
+    {
+        var partners = new Dictionary<ComparedChannel, SessionChannelInfo>();
+        foreach (var channel in wanted)
+        {
+            if (textOf(channel) is not { } text) { continue; }
+            var same = channels.Where(other => otherTextOf(other) == text
+                && other.Type == Daqifi.Core.Channel.ChannelType.Digital == channel.IsDigital).ToList();
+            var board = sameLabel.GetValueOrDefault(channel.DeviceSerialNo, channel.DeviceSerialNo);
+            var partner = same.Find(other => other.DeviceSerialNo == board)
+                ?? (same.Count == 1 && wanted.Count(other => textOf(other) == text) == 1 ? same[0] : null);
+            if (partner is not null) { partners[channel] = partner; }
+        }
+
+        return partners;
     }
 
     /// <summary>

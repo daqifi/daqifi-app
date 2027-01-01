@@ -50,6 +50,9 @@ public sealed class RecordedTracesTests : IDisposable
         var oven = phone.Single(trace => trace.Name == "Oven");
         Assert.Equal("°C", oven.Unit);
         Assert.Contains("Bench", oven.Tracker);
+        // Two boards can both have an "AI0", so each entry of the phone's legend says its board.
+        Assert.Contains("Oven, Bench", OpenOnPhone().Legend.Select(item => item.SpokenName));
+        Assert.All(OpenOnPhone().Legend, item => Assert.True(item.NamesDevice));
         // All have one colour, so the lines of the analog traces differ.
         var analog = phone.Where(trace => trace.Axis == PlotModelFactory.ANALOG_AXIS_KEY).ToList();
         Assert.Equal(analog.Count, analog.Select(trace => trace.Dashes).Distinct().Count());
@@ -63,6 +66,25 @@ public sealed class RecordedTracesTests : IDisposable
 
         Assert.Contains("Bench", Assert.Single(OnDesktop().Traces).Tracker);
         Assert.Equal(PlotModelFactory.TrackerFormat(null), Assert.Single(OnPhone().Traces).Tracker);
+        var entry = Assert.Single(OpenOnPhone().Legend);
+        Assert.False(entry.NamesDevice);
+        Assert.Equal("AI0", entry.SpokenName);
+    }
+
+    /// <summary>Beside the rates of two boards, a phone had room for "Sessi…" only.</summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, true)]
+    public void The_rates_of_several_boards_get_a_line_below_the_name(int boards, bool expected)
+    {
+        for (var i = 0; i < boards; i++) { Insert($"S{i}", null, new RecordedChannel("AI0", "AI0", Scaled: false)); }
+        var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
+
+        using var context = TestDatabase.Contexts(_database).CreateDbContext();
+        viewer.ViewerRate = context.Sessions.Include(session => session.DeviceMetadata).Single().FrequencyDisplay;
+
+        Assert.True(viewer.HasViewerRate);
+        Assert.Equal(expected, viewer.ViewerHasSeveralRates);
     }
 
     /// <summary>The first rows have the value 1, and the extremes come after all the rows of the first read.</summary>

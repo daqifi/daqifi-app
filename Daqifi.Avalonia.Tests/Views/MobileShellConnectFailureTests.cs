@@ -194,7 +194,7 @@ public sealed class MobileShellConnectFailureTests : IDisposable
     public async Task A_board_that_answers_but_sends_no_status_does_not_get_network_advice(string reply)
     {
         using var board = new SilentLoopbackBoard(reply);
-        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait;
+        _shell.ChannelPopulationTimeout = SilentLoopbackBoard.StatusWaitWithReply;
         _shell.ManualIp = "127.0.0.1";
         _shell.ManualPort = board.Port.ToString();
 

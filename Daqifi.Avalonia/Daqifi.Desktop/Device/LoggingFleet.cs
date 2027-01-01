@@ -1,3 +1,4 @@
+using Avalonia.Threading;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 
@@ -120,6 +121,10 @@ public static class LoggingFleet
     /// download its package then, and Core stops a stream of the device before it writes: the
     /// recording ended with no word, and the app went on to show it.
     /// </para>
+    /// <para>
+    /// The devices that stream to the app start at the same time (<see cref="StartTogether"/>), because one recording holds
+    /// them all. Each log on an SD card is a recording of its own, so those start one after the other.
+    /// </para>
     /// </remarks>
     /// <param name="devices">The connected fleet. Enumerated once, up front.</param>
     /// <param name="mode">The mode of the app.</param>
@@ -128,27 +133,46 @@ public static class LoggingFleet
         IEnumerable<IStreamingDevice> devices,
         DeviceMode mode,
         IAppLogger appLogger)
-        => Issue(devices, appLogger, "start logging on", device =>
+    {
+        ArgumentNullException.ThrowIfNull(devices);
+        ArgumentNullException.ThrowIfNull(appLogger);
+
+        const string what = "start logging on";
+        var fleet = devices.ToList();
+        // On the UI thread they start one after the other: a device can need that thread during its start.
+        if (mode != DeviceMode.StreamToApp || SynchronizationContext.Current is AvaloniaSynchronizationContext)
         {
-            if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
-            {
-                throw new FirmwareUpdateRunsException();
-            }
+            return Issue(fleet, appLogger, what, device => StartOne(device, mode, static () => false));
+        }
 
-            if (device.Mode != mode)
-            {
-                device.SwitchMode(mode);
-            }
+        var failures = StartTogether.Run(fleet, (device, waitForOthers) => StartOne(device, mode, waitForOthers));
+        var results = fleet.Zip(failures).ToList();
+        return new FleetCommandResult(
+            [.. results.Where(result => result.Second is null).Select(result => result.First)],
+            [.. results.Where(result => result.Second is not null).Select(result => Refuse(result.First, result.Second!, appLogger, what))]);
+    }
 
-            if (mode == DeviceMode.StreamToApp)
-            {
-                device.InitializeStreaming();
-            }
-            else
-            {
-                device.StartSdCardLogging();
-            }
-        });
+    private static void StartOne(IStreamingDevice device, DeviceMode mode, Func<bool> waitForOthers)
+    {
+        if (ConnectionManager.Instance.IsDeviceBeingUpdated(device))
+        {
+            throw new FirmwareUpdateRunsException();
+        }
+
+        if (device.Mode != mode)
+        {
+            device.SwitchMode(mode);
+        }
+
+        if (mode == DeviceMode.StreamToApp)
+        {
+            device.InitializeStreaming(waitForOthers);
+        }
+        else
+        {
+            device.StartSdCardLogging();
+        }
+    }
 
     /// <summary>Why the device whose firmware is updated does not start.</summary>
     internal const string FirmwareUpdateRunsMessage =
@@ -311,15 +335,20 @@ public static class LoggingFleet
             }
             catch (Exception ex)
             {
-                // Warning, not Error: a device declining a command is a device/environmental
-                // condition the app cannot prevent (no card, no link, wrong transport), and the
-                // repo routes those away from Sentry — same rule SdCardFailureClassifier applies.
-                appLogger.Warning(ex, $"Could not {what} {Describe(device)}.");
-                refusals.Add(new DeviceCommandRefusal(device, Describe(device), ex));
+                refusals.Add(Refuse(device, ex, appLogger, what));
             }
         }
 
         return new FleetCommandResult(succeeded, refusals);
+    }
+
+    private static DeviceCommandRefusal Refuse(IStreamingDevice device, Exception ex, IAppLogger appLogger, string what)
+    {
+        // Warning, not Error: a device declining a command is a device/environmental
+        // condition the app cannot prevent (no card, no link, wrong transport), and the
+        // repo routes those away from Sentry — same rule SdCardFailureClassifier applies.
+        appLogger.Warning(ex, $"Could not {what} {Describe(device)}.");
+        return new DeviceCommandRefusal(device, Describe(device), ex);
     }
 
     /// <summary>

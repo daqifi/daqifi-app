@@ -31,7 +31,7 @@
                 HorizontalAlignment="Center" VerticalAlignment="Top"
                 Foreground="{StaticResource StatusGreen}"/>
 
-        <TextBox Grid.Row="0" Grid.Column="1" Margin="14,0,0,0" Text="{Binding SuccessMessage}"
+        <TextBox Grid.Row="0" Grid.Column="1" Margin="14,0,0,0" Text="{Binding SuccessMessage}" AutomationProperties.Name="Message"
                  IsReadOnly="True" TextWrapping="Wrap" MaxWidth="400" MaxHeight="360"
                  ScrollViewer.VerticalScrollBarVisibility="Auto" BorderThickness="0" Background="Transparent"
                  FontSize="14" VerticalAlignment="Center" Foreground="{StaticResource TextPrimary}"/>

@@ -167,13 +167,19 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     public void SetChannels(IEnumerable<IChannel> channels)
     {
         _channels = [.. channels];
-        InputNames.Clear();
-        foreach (var name in _channels.Select(c => Written(c.Name)).Distinct()) { InputNames.Add(name); }
+        ListInputNames();
         HasInputs = _channels.Count > 0;
         SetDevices();
         foreach (var channel in Channels) { Restart(channel); }
         Check();
         Changed?.Invoke();
+    }
+
+    /// <summary>Not only when the channels change: the user can rename one at any time.</summary>
+    private void ListInputNames()
+    {
+        InputNames.Clear();
+        foreach (var name in _channels.Select(c => Written(c.Name)).Distinct()) { InputNames.Add(name); }
     }
 
     /// <summary>Adds the channels that were kept from the last run of the app.</summary>
@@ -223,6 +229,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     {
         _edited = null;
         IsEditing = IsAskingDelete = false;
+        ListInputNames();
         EditName = Enumerable.Range(1, int.MaxValue).Select(n => $"M{n}").First(name => NameError(name, null) is null);
         EditFormula = string.Empty;
         EditDevice = AnyDevice;
@@ -235,6 +242,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         _edited = channel;
         IsEditing = true;
         IsAskingDelete = false;
+        ListInputNames();
         EditName = channel.Name;
         EditFormula = channel.Formula;
         EditDevice = EditDevices.FirstOrDefault(d => d.Value == channel.Definition.Device) ?? AnyDevice;
