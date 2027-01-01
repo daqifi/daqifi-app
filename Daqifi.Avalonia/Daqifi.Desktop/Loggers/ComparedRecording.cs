@@ -53,6 +53,12 @@ internal sealed class ComparedRecording
     /// <summary>The channels of the open recording that this one has too.</summary>
     public IReadOnlyCollection<(string DeviceSerialNo, string ChannelName)> Channels => _sources.Keys;
 
+    /// <summary>The time of 0 in this recording.</summary>
+    internal DateTime FirstTime => _firstTime;
+
+    /// <summary>The channel of this recording for each channel of the open one.</summary>
+    internal IReadOnlyDictionary<(string DeviceSerialNo, string ChannelName), (string DeviceSerialNo, string ChannelName)> Sources => _sources;
+
     /// <summary>The name that a channel of the open recording has in this one.</summary>
     internal string NameOf((string, string) key) => _sources[key].ChannelName;
 

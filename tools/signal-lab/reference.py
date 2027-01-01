@@ -580,6 +580,42 @@ def bands():
     OUTPUT["bands"] = runs
 
 
+def peaks_over_time():
+    """Tones that move. `at` is the time in seconds. The numbers that the signal was made with come first, then SciPy."""
+    runs = []
+    rate, length = 1000.0, 1024
+    # The strongest first, as the app has them.
+    tones = [(1.0, 50.3, 0.0), (0.3, 120.0, 0.1), (0.1, 260.7, -0.05)]
+    SIGNALS["tones that move"] = signal(300_000, *[sine(a, f, 0.1 * i, slope) for i, (a, f, slope) in enumerate(tones)], noise(0.02, 51), dc=0.8)
+    x, _ = make("tones that move")
+    bin_width = rate / length
+    checks = [check("count", 3, 0, "three tones, and none in the noise")]
+    for i, (a, f, slope) in enumerate(tones):
+        checks.append(check(f"presence{i}", 1, 0, "the tone is there all the time"))
+        for at in (10, 75, 150, 225, 290):
+            checks.append(check(f"hz{i}", f + slope * at, 0.05 * bin_width, "the tone that the signal was made with: 0.05 bin", at))
+            checks.append(check(f"rms{i}", a / math.sqrt(2), 0.02 * a / math.sqrt(2), "the tone that the signal was made with: 2 %, with this noise", at))
+    runs.append(dict(name="tones that move", signal="tones that move", length=length, moments=400, checks=checks))
+
+    # One frame for each moment, against the highest place of the same frame in a transform with 4000 points in 4 bins.
+    checks = []
+    w = window("Hann", length)
+    for frame in (0, 123, 400, 583):
+        start = frame * length // 2
+        part = x[start:start + length]
+        part = (part - np.average(part, weights=w)) * w
+        for i, (a, f, slope) in enumerate(tones):
+            near = f + slope * (start + length / 2) / rate
+            edges = [near - 2 * bin_width, near + 2 * bin_width]
+            fine = np.abs(scipy.signal.zoom_fft(part, edges, 4000, fs=rate, endpoint=True)) * math.sqrt(2) / w.sum()
+            at = int(np.argmax(fine))
+            why = "scipy.signal.zoom_fft of the same frame"
+            checks.append(check(f"frameHz{i}", np.linspace(*edges, 4000)[at], 0.05 * bin_width, why + ": 0.05 bin, with this noise", frame))
+            checks.append(check(f"frameRms{i}", fine[at], 0.01 * fine[at], why + ": 1 %, with this noise", frame))
+    runs.append(dict(name="each frame", signal="tones that move", length=length, moments=100_000, checks=checks))
+    OUTPUT["peaksOverTime"] = runs
+
+
 def timings():
     runs = []
 
@@ -807,7 +843,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, purity, sweeps, recorded, over_time, bands, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
+        for group in [spectra, purity, sweeps, recorded, over_time, bands, peaks_over_time, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

@@ -1,0 +1,86 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:PeaksViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.PeaksView">
+
+    <!-- The peaks of a recording: their frequency over time, the level of the selected one over time, and the table. The
+         table is at the right of a wide view and below the pictures in a narrow one. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.number">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="24"/>
+        </Style>
+        <!-- A finger needs more room than a pointer. -->
+        <Style Selector="labviews|PeaksView.touch ListBoxItem">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <DockPanel IsVisible="{Binding HasRows}">
+            <Border x:Name="Table" DockPanel.Dock="Right" BorderBrush="{DynamicResource BorderDim}" BorderThickness="1,0,0,0">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="5*,5*,3*,4*" ColumnSpacing="6" Margin="8,8,20,4">
+                        <TextBlock Text="PEAK" Classes="title"/>
+                        <TextBlock Grid.Column="1" Text="LEVEL" Classes="title" ToolTip.Tip="The RMS value while the peak is there"/>
+                        <TextBlock Grid.Column="2" Text="THERE" Classes="title" ToolTip.Tip="The part of the time that the peak is there"/>
+                        <TextBlock Grid.Column="3" Text="CHANGE" Classes="title" IsVisible="{Binding IsComparing}"
+                                   ToolTip.Tip="{Binding EarlierName, StringFormat='The change of the level from {0} to this recording'}"/>
+                    </Grid>
+                    <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}" Background="Transparent"
+                             AutomationProperties.AutomationId="PeakRows" AutomationProperties.Name="The peaks, the strongest first">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:PeakRow">
+                                <Grid ColumnDefinitions="5*,5*,3*,4*" ColumnSpacing="6" Margin="8,0,20,0">
+                                    <TextBlock Text="{Binding Frequency}" Classes="number"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Level}" Classes="number"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Presence}" Classes="number"/>
+                                    <TextBlock Grid.Column="3" Text="{Binding Change}" Classes="number"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+
+            <Grid x:Name="Pictures" RowDefinitions="*,Auto,*">
+                <labviews:PeakPlot Rows="{Binding Rows}" Selected="{Binding Selected, Mode=TwoWay}" Scale="{Binding Scale}"
+                                   Origin="{Binding Origin}" Span="{Binding Span}"
+                                   Trace="{Binding Signal.Color, FallbackValue={x:Null}}" Unit="{Binding Unit}"
+                                   AutomationProperties.Name="The frequency of each peak over time"
+                                   Text="{DynamicResource TextPrimary}" AxisText="{DynamicResource TextSecondary}"
+                                   Grid="{DynamicResource BorderDim}" Chip="{DynamicResource SurfaceActive}"/>
+                <TextBlock x:Name="TrendTitle" Grid.Row="1" Text="{Binding SelectedText}" Margin="16,4,16,0"
+                           TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="PeakSelected"
+                           FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}"/>
+                <labviews:LevelTrendPlot x:Name="Trend" Grid.Row="2" Trend="{Binding SelectedTrend}" Earlier="{Binding SelectedEarlier}"
+                                         Scale="{Binding Scale}" Origin="{Binding Origin}"
+                                         Trace="{Binding Signal.Color, FallbackValue={x:Null}}" Unit="{Binding Unit}"
+                                         AutomationProperties.Name="The level of the selected peak over time"
+                                         Text="{DynamicResource TextPrimary}" AxisText="{DynamicResource TextSecondary}"
+                                         Grid="{DynamicResource BorderDim}" Chip="{DynamicResource SurfaceActive}"/>
+            </Grid>
+        </DockPanel>
+        <TextBlock Text="{Binding Message}" IsVisible="{Binding !HasRows}" Classes="emptyBody" Margin="16,0"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Panel>
+</UserControl>
