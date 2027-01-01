@@ -252,13 +252,23 @@ public sealed class SetupsViewModelTests : IDisposable
         public void StopRecording() { }
     }
 
+    [Theory]
+    [InlineData("My setup", "My setup.json")]
+    [InlineData("Setup 2", "Setup 2.json")]
+    [InlineData("Oven: 2", "Oven_ 2 setup.json")]
+    public void TheFileOfASetup_SaysSetupOnce(string name, string file) =>
+        Assert.Equal(file, SetupLibrary.FileNameOf(new ApplicationSetup { Name = name }));
+
     /// <summary>The flow of the water meter would be a wrong value on the graph of the freezer.</summary>
     [Fact]
     public void TheMathOfAnotherSetup_IsHidden_AndShowsAgainWithIt()
     {
         Connect();
         Choose("Water flow meter");
+        Assert.Contains("Adds the math channel Flow (L/min).", Setups.Changes);
         Apply();
+        Choose("Water flow meter");
+        Assert.DoesNotContain(Setups.Changes, line => line.Contains("math channel", StringComparison.Ordinal));
         Choose("Freezer monitor");
         Assert.Contains("Hides your math channel Flow (L/min), because its inputs have other values after this.", Setups.Changes);
         Apply();
@@ -266,6 +276,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.False(flow.IsVisible);
         Choose("Water flow meter");
         Assert.DoesNotContain(Setups.Changes, line => line.StartsWith("Hides", StringComparison.Ordinal));
+        Assert.Contains("Shows the math channel Flow (L/min) again.", Setups.Changes);
         Apply();
         Assert.Same(flow, Assert.Single(_lab.Math.Channels));
         Assert.True(flow.IsVisible);
@@ -379,6 +390,8 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.NotNull(Setups.Device);
         var second = Connect("SETUPS-2");
         Choose("Freezer monitor");
+        // The names that the boards have everywhere else, not their whole serial numbers.
+        Assert.Equal(ConnectionManager.Instance.ConnectedDevices.Select(DeviceLabels.For), Setups.Devices.Select(d => d.Label));
         Setups.Device = null;
         Assert.False(Setups.ApplyCommand.CanExecute(null));
         Setups.Device = Setups.Devices.Single(d => ReferenceEquals(d.Value, second));
