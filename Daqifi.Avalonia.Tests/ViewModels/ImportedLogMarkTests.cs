@@ -287,6 +287,7 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([false, true], vm.DeviceFiles.Select(f => f.IsImported));
         Assert.Contains("incomplete", string.Join(' ', _messages.Shown.Select(m => m.Title + m.Text)), StringComparison.OrdinalIgnoreCase);
         Assert.Equal([null, FileB], Stored().OrderBy(s => s.SessionStart).Select(s => s.SourceLogPath));
+        Assert.Equal([true, false], Stored().OrderBy(s => s.SessionStart).Select(s => s.IsPartialImport));
     }
 
     /// <summary>A card with cut recordings gave one more copy of each with every IMPORT ALL.</summary>
@@ -389,6 +390,48 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.All(vm.DeviceFiles, f => Assert.True(f.IsImported));
         Assert.Equal(
             ["SD Import - log_20261224_101500", "SD Import - log_20261224_101500 (part 2)"], Stored().Select(s => s.Name).Order());
+    }
+
+    /// <summary>The person decides on this text whether to erase what can be the only copy.</summary>
+    [Theory]
+    [InlineData("whole", "The app has all of this log, in Logged Data.")]
+    [InlineData("cut", "The app has only a part of this log. The rest is only on the card.")]
+    [InlineData("session deleted", "The app does not show this log as imported. If you need the data, import the log first.")]
+    [InlineData("not imported", "The app does not show this log as imported. If you need the data, import the log first.")]
+    public async Task The_question_before_a_delete_says_if_the_app_has_the_log(string kind, string expected)
+    {
+        if (kind == "cut") { _cut.Add(FileA); }
+        var vm = await Pane(FileA);
+        if (kind != "not imported") { await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]); }
+        if (kind == "session deleted") { Delete(Assert.Single(Stored())); }
+
+        var delete = vm.DeleteFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        await Eventually.True(() => vm.ConfirmOverlay.IsOpen);
+
+        Assert.EndsWith("You cannot undo this. " + expected, vm.ConfirmOverlay.Message, StringComparison.Ordinal);
+        vm.ConfirmOverlay.NegativeCommand.Execute(null);
+        await delete;
+    }
+
+    /// <summary>Review of PR #1833: the user can delete the session while the pane is hidden, and the question then told the old state.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_hidden_pane_takes_back_a_delete_question_that_is_not_open_yet(bool returns)
+    {
+        var database = new DatabaseThatCanFail();
+        var vm = await Pane(database, FileA);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        database.Gate.Reset();
+
+        var delete = vm.DeleteFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        vm.SetViewVisible(false);
+        if (returns) { vm.SetViewVisible(true); }
+        database.Gate.Set();
+        await delete.WaitAsync(TimeSpan.FromSeconds(30));
+        if (returns) { await vm.MarkImportedTask!; }
+
+        Assert.False(vm.ConfirmOverlay.IsOpen);
     }
 
     /// <summary>A board split a recording of 90 s, and the import of its first log said "Import Complete".</summary>
@@ -589,8 +632,14 @@ public sealed class ImportedLogMarkTests : IDisposable
         /// <summary>How many of the next reads fail.</summary>
         internal int Fails { get; set; }
 
-        public LoggingContext CreateDbContext() =>
-            Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
+        /// <summary>A read waits for it.</summary>
+        internal ManualResetEventSlim Gate { get; } = new(true);
+
+        public LoggingContext CreateDbContext()
+        {
+            Assert.True(Gate.Wait(TimeSpan.FromSeconds(30)));
+            return Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
+        }
     }
 
     /// <summary>Records each message box instead of a window.</summary>

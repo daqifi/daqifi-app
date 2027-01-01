@@ -610,13 +610,13 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         var session = result.Session;
         var persisted = _sessions.Finish(
             session, writer.Written, SessionStatus.Complete, SessionNameFor(session, writer.AnalogSource), writer.RawCounts,
-            result.HasIncompleteData);
+            result.HasIncompleteData ? logSession.FileName : null);
 
         IReadOnlyList<LoggingSession> replaced = [];
         if (persisted)
         {
             replaced = _sessions.RemoveIncompleteImportsOf(session, writer.RawCounts, ct);
-            if (result.HasIncompleteData) { (session.PartialSourceLogPath, session.SourceLogPath) = (session.SourceLogPath, null); } // as in the row
+            if (result.HasIncompleteData) { (session.PartialSourceLogPath, session.SourceLogPath) = (session.SourceLogPath ?? logSession.FileName, null); } // as in the row
         }
 
         if (writer.RawCounts)

@@ -820,7 +820,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         _isViewVisible = visible;
         // A question that the user cannot see must not stay open (#1286).
-        if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
+        if (!visible) { EndDeleteQuestion(); }
         RefreshIfStale();
         // The user can have deleted a session since the last visit. An operation reads the marks at its end.
         if (visible && HasFiles && !IsBusy) { MarkImportedTask = MarkImportedAsync(SelectedDevice); }
@@ -1057,10 +1057,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private void ShowListing(IStreamingDevice device)
     {
         // The question asks about the listing before this one, also when its row stays (#1286).
-        if (_deleteAsked is not null)
-        {
-            ConfirmOverlay.Cancel();
-        }
+        EndDeleteQuestion();
 
         var listed = SortNewestFirst(device.SdCardFiles).ToList();
         var gone = new List<SdCardFile>();
@@ -1432,7 +1429,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             // The SD subsystem is unusable, not just this one file — every remaining file
             // would fail the same multi-second way, so stop rather than grinding through them.
-            if (failure.IsCardUnavailable)
+            // The same when this computer cannot store a file.
+            if (failure.IsCardUnavailable || failure.IsStorageUnavailable)
             {
                 outcome.AbortingFailure = failure;
                 outcome.AbortedOnFile = file.DisplayName;
@@ -1615,6 +1613,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>The log that the open question asks about, or null.</summary>
     private SdCardFile? _deleteAsked;
 
+    /// <summary>The log that the next question asks about, while its mark is read again, or null.</summary>
+    private SdCardFile? _deletePending;
+
+    /// <summary>Takes the question back, also one that is not on the screen yet.</summary>
+    private void EndDeleteQuestion()
+    {
+        _deletePending = null;
+        if (_deleteAsked is not null) { ConfirmOverlay.Cancel(); }
+    }
+
     /// <summary>
     /// The SD card can be used and nothing else uses the device: no stream, no recording and no
     /// other operation of this pane.
@@ -1634,6 +1642,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (await RefuseWhileBusy()) return;
 
         ClearImportOutcome();
+
+        // The question says that the app has the log, so a mark of a session that the user deleted must not count (INV-IMP-9).
+        if (file.IsImported || file.IsImportedWithDataLeftOut)
+        {
+            _deletePending = file;
+            await MarkImportedAsync(device);
+            var isPending = ReferenceEquals(_deletePending, file);
+            _deletePending = null;
+            if (!isPending || !ReferenceEquals(SelectedDevice, device) || !DeviceFiles.Contains(file) || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+        }
 
         bool confirmed;
         _deleteAsked = file;
@@ -1676,7 +1694,14 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>What the user must know before a delete: which log, its size, and that it is final.</summary>
     internal static string DeleteQuestion(SdCardFile file) =>
         $"{file.DisplayName}\nSize: {(file.SizeInBytes is null ? "unknown" : file.SizeDisplay)}\n\n" +
-        "You cannot undo this. The data stays in this app only if you imported the log.";
+        "You cannot undo this. " + file switch
+        {
+            { IsImported: true } => "The app has all of this log, in Logged Data.",
+            { IsImportedWithDataLeftOut: true } => "The app has only a part of this log. The rest is only on the card.",
+            { IsEmpty: true } => "The log has no data.",
+            // Not "the app does not have it": it cannot recognize the log of a device that lists no size or serial number.
+            _ => "The app does not show this log as imported. If you need the data, import the log first.",
+        };
 
     /// <summary>
     /// Sends the delete and lists the card again. Returns what to tell the user, or null when the

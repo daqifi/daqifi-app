@@ -76,6 +76,25 @@ public sealed class AssistantToolsTests : IDisposable
     }
 
     [Fact]
+    public void A_recording_with_a_gap_or_left_out_data_or_an_early_end_is_not_complete()
+    {
+        static RecordingInfo Info(Action<LoggingSession> change)
+        {
+            var session = new LoggingSession { Name = "Run", Status = SessionStatus.Complete };
+            change(session);
+            return AssistantTools.Describe(session);
+        }
+
+        Assert.True(Info(_ => { }) is { IsComplete: true, Missing: null });
+        Assert.True(Info(s => s.GapCount = 2) is { IsComplete: false, Missing: not null });
+        Assert.True(Info(s => s.PartialSourceLogPath = "log.bin") is { IsComplete: false, Missing: not null });
+        var both = Info(s => (s.GapCount, s.TestEndedEarly) = (2, "The person pressed STOP."));
+        Assert.False(both.IsComplete);
+        Assert.EndsWith("The test ended early. The person pressed STOP.", both.Missing);
+        Assert.NotEqual("The test ended early. The person pressed STOP.", both.Missing);
+    }
+
+    [Fact]
     public async Task INV_AI_12_An_output_is_not_switched_when_the_board_does_not_say_so()
     {
         AddBoard("Oven", "SN-1");

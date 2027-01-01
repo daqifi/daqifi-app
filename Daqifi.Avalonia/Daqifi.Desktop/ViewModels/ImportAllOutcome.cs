@@ -54,7 +54,7 @@ internal sealed class ImportAllOutcome
     public IReadOnlyList<(string Notice, List<string> Files)> Notices => _notices;
 
     /// <summary>
-    /// The card-wide failure that ended the batch early, or <c>null</c> if it ran to completion.
+    /// The failure of the card or of the app's storage that ended the batch early, or <c>null</c> if it ran to completion.
     /// </summary>
     public SdCardFailure? AbortingFailure { get; set; }
 

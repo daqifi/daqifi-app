@@ -7,6 +7,7 @@ using Daqifi.Desktop.Loggers;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
+using Microsoft.Data.Sqlite;
 using Xunit;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
@@ -133,6 +134,27 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
         Assert.StartsWith($"Imported 0 of 3 files.\n\nImport stopped at {FileB}:", summary);
         Assert.Contains("Skipped 1 file(s).", summary);
         Assert.DoesNotContain($"• {FileB}", summary);
+    }
+
+    /// <summary>A full disk takes no later log either. Before, IMPORT ALL downloaded each of them and failed again.</summary>
+    [Theory]
+    [InlineData(13, true)] // full
+    [InlineData(8, true)] // read-only
+    [InlineData(19, false)] // a constraint: can be about one log
+    public async Task A_database_that_takes_no_data_stops_the_batch_and_the_card_stays_good(int sqliteCode, bool stops)
+    {
+        var (vm, _, importer) = await PaneWithThreeFiles();
+        importer.Failures[FileB] = new SqliteException("SQLite Error", sqliteCode);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal(stops ? [FileA, FileB] : [FileA, FileB, FileC], importer.Requested);
+        Assert.Equal(SdCardState.Ok, vm.SdCardState);
+        if (stops)
+        {
+            var guidance = sqliteCode == 13 ? SdCardFailureClassifier.LOCAL_DISK_FULL_GUIDANCE : SdCardFailureClassifier.LOCAL_DATABASE_GUIDANCE;
+            Assert.StartsWith($"Imported 0 of 3 files.\n\nImport stopped at {FileB}: {guidance}", ImportStoppedSummary(vm));
+        }
     }
 
     /// <summary>

@@ -65,18 +65,25 @@ internal sealed partial class AssistantTools
             first.Ticks);
     }
 
-    private static RecordingInfo Describe(LoggingSession session) => new()
+    internal static RecordingInfo Describe(LoggingSession session)
     {
-        RecordingId = session.ID,
-        Name = session.Name,
-        StartedAt = DateTime.SpecifyKind(session.SessionStart, DateTimeKind.Unspecified),
-        DurationSeconds = session.Duration is { } duration ? Math.Round(duration.TotalSeconds, 3) : null,
-        Samples = session.SampleCount,
-        IsComplete = session.Status == SessionStatus.Complete && string.IsNullOrEmpty(session.TestEndedEarly),
-        Missing = session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds)
-            : session.IsIncompleteImport ? session.IncompleteImportTooltip
-            : session.TestEndedEarly is { Length: > 0 } early ? $"The test ended early. {early}" : null,
-    };
+        var missing = string.Join(" ", new[]
+        {
+            session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds) : null,
+            session.ImportNote,
+            session.TestEndedEarly is { Length: > 0 } early ? $"The test ended early. {early}" : null,
+        }.OfType<string>());
+        return new()
+        {
+            RecordingId = session.ID,
+            Name = session.Name,
+            StartedAt = DateTime.SpecifyKind(session.SessionStart, DateTimeKind.Unspecified),
+            DurationSeconds = session.Duration is { } duration ? Math.Round(duration.TotalSeconds, 3) : null,
+            Samples = session.SampleCount,
+            IsComplete = session.Status == SessionStatus.Complete && missing.Length == 0,
+            Missing = missing.Length > 0 ? missing : null,
+        };
+    }
 
     public Task<object> ListRecordingsAsync(ListRecordingsArgs args) => OnUi<object>(() =>
     {
