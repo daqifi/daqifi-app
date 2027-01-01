@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
+using Daqifi.SignalLab.Views;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 
@@ -63,6 +64,39 @@ internal static partial class HeadlessBench
         CheckPhoneDemo();
     }
 
+    /// <summary>A math channel has a trace on the phone too, and a row under the bell that hides it.</summary>
+    private static void CheckPhoneMath(Window host, MobileShellView stream, MobileShellViewModel shell)
+    {
+        var (width, height) = (host.Width, host.Height);
+        var math = shell.SignalLab.Math;
+        math.Load([new("Sum (V)", "AI0 + AI1", "#FFFFD54F")]);
+        PumpFor(TimeSpan.FromSeconds(3));
+        var trace = shell.Series.FirstOrDefault(s => s.Name == "Sum (V)");
+        var values = trace is null ? 0 : trace.CopyTo(new double[trace.Capacity], new double[trace.Capacity]);
+        Capture(host, "demo-5-phone-math");
+        var bell = stream.FindControl<Button>("AlarmsPill")!;
+        foreach (var isWide in new[] { false, true })
+        {
+            (host.Width, host.Height) = isWide ? (height, width) : (width, height);
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Click(host, bell);
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            var list = ((bell.Flyout as Flyout)?.Content as Control)?.GetVisualDescendants().OfType<MathPhoneList>().FirstOrDefault();
+            var row = list?.GetVisualDescendants().OfType<Button>().FirstOrDefault();
+            var tag = isWide ? "-wide" : "";
+            Step(1, "DEMO", "phone-math" + tag, values > 0 && row is { IsEffectivelyVisible: true, Bounds.Height: >= 44 },
+                $"{values} values on the trace, and the row is {row?.Bounds.Height:0} high", Capture(host, "demo-6-phone-math-row" + tag));
+            bell.Flyout?.Hide();
+            PumpFor(TimeSpan.FromMilliseconds(200));
+        }
+
+        (host.Width, host.Height) = (width, height);
+        math.BeginEdit(math.Channels[0]);
+        math.DeleteCommand.Execute(null);
+        math.DeleteCommand.Execute(null);
+        Step(1, "DEMO", "phone-math-deleted", shell.Series.All(s => s.Name != "Sum (V)"), "its trace goes with it", null);
+    }
+
     private static void CheckPhoneDemo()
     {
         var view = new MobileMainView();
@@ -80,6 +114,7 @@ internal static partial class HeadlessBench
             var isLive = PumpUntil(() => shell is { IsStreaming: true, IsRecording: false } && shell.TotalSamples > 0, TimeSpan.FromSeconds(20));
             PumpFor(TimeSpan.FromSeconds(4));
             Step(1, "DEMO", "phone-live", isLive, $"connected: {shell.Status}", Capture(host, "demo-4-phone-live"));
+            CheckPhoneMath(host, stream, shell);
             shell.StreamToggleCommand.Execute(null);
             PumpFor(TimeSpan.FromSeconds(1));
             shell.DisconnectCommand.Execute(null);

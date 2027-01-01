@@ -195,6 +195,7 @@ public partial class MobileShellViewModel
         // Without samples, an alarm of this device would say until the stop that its signal is past the limit.
         SignalLab.Alarms.EndRunOf(board.Device.DeviceSerialNo);
         foreach (var series in run.Series) { Series.Remove(series); }
+        RemoveMathTraces(board.Device.DeviceSerialNo);
         _runChannelCount = Math.Max(0, _runChannelCount - run.SeriesByInput.Count);
     }
 
