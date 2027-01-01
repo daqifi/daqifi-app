@@ -135,7 +135,7 @@ Tick **Start a recording** to record each time the alarm goes off. An alarm work
 
 ### Math channels
 
-Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. The app computes math channels live. A recording has the channels they are made from, and not the result.
+Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. For a sensor that gives pulses, `freq(AI0, 1, 2)` is their frequency in Hz. The app computes math channels live. A recording has the channels they are made from, and not the result.
 
 ![A math channel in yellow, and an alarm below it](images/user-guide/math-alarm.png)
 
@@ -298,6 +298,12 @@ A profile remembers which channels are on and at which rate. Make one for each s
 
 Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT SETTINGS** takes what you have now, or you choose the channels yourself and click **SAVE PROFILE**. Click a profile to use it. Its gear lets you change, copy or delete it. **DEACTIVATE** turns off the channels of the profile, and doesn't bring back the ones you had before.
 
+### Use a ready-made setup
+
+The app has setups for a freezer monitor, a thermocouple logger, a water flow meter and a vibration monitor. Stop the stream, open **Profiles**, and click **READY-MADE SETUPS**. Each one shows how to wire it, and you can change the level of its alarms and choose °C or °F. Read **WHAT CHANGES**, then click **SET UP THE BOARD**. It doesn't switch any output on. Alarms of yours on the same inputs are turned off, because those inputs then show other values.
+
+To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
+
 ## The phone app
 
 The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
@@ -311,7 +317,7 @@ This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, s
 
 ![The start page, and a recording that runs](images/user-guide/phone-live.png)
 
-Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet.
+Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet, but a ready-made setup can bring one.
 
 Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** and choose the type of file: CSV, HDF5, MATLAB, Parquet or TDMS. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
 

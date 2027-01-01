@@ -9,6 +9,7 @@ using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.Setups;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -327,6 +328,10 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// <c>ConfirmOverlay.AffirmativeLabel</c> and the affirmative/negative button commands.
     /// </summary>
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
+
+    /// <summary>The one-click setups for applications. Each one that the user applies becomes a profile.</summary>
+    // Downstream-only: no upstream counterpart.
+    public SetupsViewModel Setups { get; }
     #endregion
 
     #region Commands
@@ -408,6 +413,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
     {
         _writeProfile = writeProfile;
         _host = host;
+        Setups = new SetupsViewModel(SetupLibrary.CreateDefault(), ActivateSetup);
+        Setups.Applied += message => Notice = message;
         OpenEditDrawerCommand = new RelayCommand<Profile>(OpenEditDrawer);
         OpenNewDrawerCommand = new RelayCommand(OpenNewDrawer);
         CloseDrawerCommand = new RelayCommand(CloseDrawer);
@@ -485,6 +492,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
             {
                 ReconcileNewDeviceItems();
                 UpdateEditFromConnectedDevices();
+                if (Setups.IsOpen) Setups.RefreshDevices();
             });
     }
 
@@ -750,6 +758,30 @@ public partial class ProfilesPaneViewModel : ObservableObject
             notApplied = ApplyProfileToDevices(profile, newMatches);
         });
         if (notApplied != null) ShowError(profile, notApplied);
+    }
+
+    /// <summary>
+    /// Saves and activates the profile of a one-click setup. The page of the setup says what changes, the active profile
+    /// included, so there is no second question here.
+    /// </summary>
+    /// <param name="before">What the setup changes in the app. It runs only when the device can change.</param>
+    // Downstream-only: no upstream counterpart.
+    private SetupResult ActivateSetup(Profile profile, Action before)
+    {
+        if (StreamStartInProgress.IsActive) return new(false, StreamStartingNotice);
+        if (LoggingManager.Instance.Active) return new(false, "Stop streaming first.");
+        if (!LoggingManager.Instance.SubscribeProfile(profile)) return new(false, ProfileWriteFailureMessage("save the profile of this setup"));
+
+        var result = new SetupResult(false, "The profile is saved, but it is not on, because the stream did not stop.");
+        // A live view stops for the change and starts again after it, so nobody has to press START.
+        var streams = _host is { IsPreviewRunning: true } or { IsPreviewWaitingForInput: true };
+        ChangeDevices(() =>
+        {
+            before();
+            foreach (var active in Profiles.Where(p => p.IsProfileActive).ToList()) DeactivateProfile(active);
+            result = new(true, ApplyProfileToDevices(profile, MatchProfileToConnected(profile)) ?? string.Empty, streams);
+        });
+        return result;
     }
 
     /// <summary>

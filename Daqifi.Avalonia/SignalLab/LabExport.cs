@@ -13,6 +13,9 @@ internal sealed record LabFileKind(string Name, string Extension, string MimeTyp
 {
     public static LabFileKind Csv { get; } = new("CSV file", "csv", "text/csv");
 
+    /// <summary>A setup for one application, to share. See docs/application-setups.md.</summary>
+    public static LabFileKind Setup { get; } = new("DAQiFi setup", "json", "application/json");
+
     public static LabFileKind Pdf { get; } = new("PDF file", "pdf", "application/pdf");
 }
 

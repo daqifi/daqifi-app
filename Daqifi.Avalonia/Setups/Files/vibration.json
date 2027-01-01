@@ -1,0 +1,71 @@
+{
+  "format": "daqifi-setup",
+  "version": 1,
+  "name": "Vibration monitor",
+  "summary": "Shows how much a motor, a fan or a pump vibrates, with a ready-made sensor board, so that you can compare it each month.",
+  "isStartingPoint": true,
+  "rate": 7000,
+  "inputs": [
+    {
+      "terminal": "AI4",
+      "name": "Vibration",
+      "sensor": "EVAL-ADXL1002Z vibration board",
+      "scale": "(x - 1.667) * 37.5",
+      "unit": "g"
+    },
+    {
+      "terminal": "AI8",
+      "name": "Shaft pulses",
+      "sensor": "US5881 magnet sensor, one magnet on the shaft",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI10",
+      "name": "Machine",
+      "sensor": "TMP36 on the machine",
+      "scale": "(x - 0.5) * 100",
+      "unit": "°C",
+      "isExtra": true
+    }
+  ],
+  "math": [
+    {
+      "name": "Speed (turns/min)",
+      "formula": "freq(AI8, 1, 2.3) * 60"
+    }
+  ],
+  "wiring": [
+    {
+      "from": "VDD of the vibration board",
+      "to": "5V. Check it twice, because the wrong way round can destroy the board"
+    },
+    {
+      "from": "GND, STANDBY and ST of the vibration board",
+      "to": "GND"
+    },
+    {
+      "from": "VOUT of the vibration board",
+      "to": "AI4, and through 10 nF to GND"
+    },
+    {
+      "from": "If you use it: US5881, pins 1 and 2",
+      "to": "5V and GND"
+    },
+    {
+      "from": "If you use it: US5881, pin 3",
+      "to": "AI8, and through 10 kΩ to 5V"
+    },
+    {
+      "from": "If you use it: TMP36, left, middle and right pin with the flat side towards you",
+      "to": "5V, AI10 and GND, with 0.1 µF between left and right"
+    }
+  ],
+  "notes": [
+    "Mount and wire it only while the machine is off and locked. Keep cables away from moving parts, and open no cover with mains voltage behind it.",
+    "A magnet can fly off a fast shaft. Use the magnet sensor only on slow shafts.",
+    "Connect over USB. Vibration above 3,500 Hz can show as a slow one, and at a lower rate this starts earlier.",
+    "Screw or glue the vibration board onto bare, stiff metal near a bearing, with a thin insulating layer under it.",
+    "Record 30 seconds on a good day, and look at the spectrum of Vibration in the signal lab. Do it again each month at the same speed and load.",
+    "It finds imbalance, a bent shaft and loose parts. It does not find early bearing damage."
+  ]
+}

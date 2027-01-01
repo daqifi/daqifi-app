@@ -1,0 +1,88 @@
+{
+  "format": "daqifi-setup",
+  "version": 1,
+  "name": "Freezer monitor",
+  "summary": "Watches the temperature of a freezer and of the room, and shows if the door is open.",
+  "isStartingPoint": true,
+  "rate": 1,
+  "inputs": [
+    {
+      "terminal": "AI0",
+      "name": "Freezer",
+      "sensor": "TMP36 in the freezer",
+      "scale": "(x - 0.5) * 100",
+      "unit": "°C"
+    },
+    {
+      "terminal": "AI1",
+      "name": "Room",
+      "sensor": "TMP36 beside the freezer",
+      "scale": "(x - 0.5) * 100",
+      "unit": "°C"
+    },
+    {
+      "terminal": "DIO0",
+      "name": "Door open",
+      "sensor": "Door contact"
+    }
+  ],
+  "alarms": [
+    {
+      "input": "AI0",
+      "kind": "above",
+      "level": -12,
+      "back": 2,
+      "reason": "The freezer is too warm"
+    },
+    {
+      "input": "AI0",
+      "kind": "below",
+      "level": -40,
+      "back": 5,
+      "reason": "The sensor in the freezer has no contact"
+    },
+    {
+      "input": "AI1",
+      "kind": "below",
+      "level": -40,
+      "back": 5,
+      "reason": "The sensor in the room has no contact"
+    }
+  ],
+  "wiring": [
+    {
+      "from": "Both TMP36, left pin with the flat side towards you",
+      "to": "5V"
+    },
+    {
+      "from": "Both TMP36, right pin",
+      "to": "GND"
+    },
+    {
+      "from": "Freezer TMP36, middle pin",
+      "to": "AI0"
+    },
+    {
+      "from": "Room TMP36, middle pin",
+      "to": "AI1"
+    },
+    {
+      "from": "0.1 µF capacitor at each TMP36",
+      "to": "Between its left and right pin"
+    },
+    {
+      "from": "Door contact, one wire",
+      "to": "DIO0, and through 10 kΩ to 5V"
+    },
+    {
+      "from": "Door contact, other wire",
+      "to": "GND"
+    }
+  ],
+  "notes": [
+    "Seal the sensor in the freezer with heat shrink that has glue inside. Water between its pins changes the value.",
+    "Do not drill into a freezer. Lead a flat cable past the door seal.",
+    "The alarm comes at once, so a long look into the freezer can set it off.",
+    "For food only. Vaccines and medicine need a certified monitor."
+  ]
+}
