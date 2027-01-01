@@ -514,7 +514,8 @@ for each change of a hash is in the git history: `git log -p tools/parity-audit/
 Do not commit the pictures. They can be made again from any commit.
 
 No Mac at hand? When the baseline check of a pull request fails, its macOS job keeps the captures as the
-artifact `parity-determinism-macos`. Its hashes are as good as those of a Mac on a desk.
+artifact `parity-determinism-macos`, and its log ends with the new lines for the manifest. Those hashes are
+as good as those of a Mac on a desk. Look at the pictures before you take a line that you did not expect.
 
 ### When the check fails
 
