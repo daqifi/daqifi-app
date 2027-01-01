@@ -270,6 +270,38 @@ public sealed class StreamStallWarningTests : IDisposable
         return usb;
     }
 
+    /// <summary>
+    /// Seen with two boards: one lost its USB power for 12 s. The app connected it again, and it sent nothing until
+    /// STOP while the other one went on. A board that the user connects for the first time in the run is no news.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_board_that_is_connected_again_in_a_run_says_that_it_sends_no_data(bool isSameBoard)
+    {
+        var usb = new RecordingStreamingDevice("Nq1-USB-BACK", ConnectionType.Usb) { StreamingFrequency = RateHz };
+        _viewModel.ConnectedDevices.Add(usb);
+        _viewModel.ActiveInputChannels.Add(new FakeChannel("AI0", usb.DeviceSerialNo));
+        StartStreamWithFrames();
+
+        _viewModel.ConnectedDevices.Remove(usb);
+        FrameSecond();
+        Assert.Equal("", _viewModel.StreamStallMessage);
+
+        var back = new RecordingStreamingDevice(isSameBoard ? usb.DeviceSerialNo : "Nq1-USB-NEW", ConnectionType.Usb) { StreamingFrequency = RateHz };
+        _viewModel.ConnectedDevices.Add(back);
+        _viewModel.ActiveInputChannels.Add(new FakeChannel("AI1", back.DeviceSerialNo));
+        for (var i = 0; i < 60; i++) { FrameSecond(); }
+
+        Assert.Equal(
+            isSameBoard ? $"{DeviceLabels.For(back)} is connected again, but it sends no data in this run. To get its data, press STOP and then START." : "",
+            _viewModel.StreamStallMessage);
+        Assert.Empty(_declaredLost);
+
+        _viewModel.IsLogging = false;
+        Assert.Equal("", _viewModel.StreamStallMessage);
+    }
+
     /// <summary>At 1 Hz the warning time is 20 s, so the 1 s between two samples never shows it.</summary>
     [Fact]
     public void A_one_hertz_stream_shows_no_warning_between_samples()

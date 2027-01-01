@@ -237,7 +237,7 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     // ------------------------------------------------------------------ the rest of the interface
 
-#pragma warning disable CS0067 // Part of IDevice; only ConnectionLost is raised here.
+#pragma warning disable CS0067 // Part of IStreamingDevice; only ConnectionLost is raised here.
     public event EventHandler<ConnectionLostEventArgs>? ConnectionLost;
 
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred;
@@ -249,8 +249,6 @@ internal sealed class ScriptedDevice : IStreamingDevice
 
     private void OnPropertyChanged([CallerMemberName] string? propertyName = null) =>
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(propertyName));
-
-    public int Id { get; set; }
 
     public string Name { get; set; }
 

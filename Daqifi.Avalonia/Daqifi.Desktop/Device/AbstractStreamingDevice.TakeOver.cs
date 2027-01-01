@@ -1,5 +1,6 @@
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Device.WiFiDevice;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
@@ -63,7 +64,7 @@ public abstract partial class AbstractStreamingDevice
             if (use == OtherProgramUse.Possible) { throw BoardNotTakenException.NoAnswer(ConnectionType); }
             if (AskToTakeOver is not { } ask) { throw BoardNotTakenException.InUse(use); }
 
-            if (!AskUser(ask, new TakeOverQuestion(use, boardName), coreDevice)) { throw new TakeOverDeclinedException(); }
+            if (!AskUser(ask, new TakeOverQuestion(use, boardName) { Device = this }, coreDevice)) { throw new TakeOverDeclinedException(); }
             agreed = use;
         }
     }
@@ -182,6 +183,26 @@ public sealed record TakeOverQuestion(OtherProgramUse Use, string Board)
     public string Text => Board + "\n" + (Use == OtherProgramUse.SdCard
         ? "This board is recording to its SD card. If you take over, that recording ends."
         : "Another program gets data from this board now. If you take over, its stream or recording ends.");
+
+    /// <summary>The device that connects.</summary>
+    internal AbstractStreamingDevice? Device { get; init; }
+
+    /// <summary>
+    /// <see cref="Text"/>, and a line for a board that this app gets data from now and that can be the same one over
+    /// another link. To the new connection, the app itself is the other program then. The serial number tells the
+    /// two apart, but a connect to a typed address or to a USB port does not know it before the question. So only a
+    /// board that is certainly another one gets no line.
+    /// </summary>
+    /// <param name="connected">The devices that the app is connected to.</param>
+    public string TextBeside(IEnumerable<IStreamingDevice> connected)
+    {
+        var own = connected.OfType<AbstractStreamingDevice>()
+            .Where(d => Use == OtherProgramUse.SdCard ? d.IsLoggingToSdCard : d.IsStreaming)
+            .Where(d => Device is null || WifiIdentity.SameBoard(d, Device) != false)
+            .Select(d => DeviceLabels.For(d))
+            .ToList();
+        return own.Count == 0 ? Text : $"{Text}\nThis app uses {string.Join(" and ", own)} now. If this is the same board, you end your own stream or recording.";
+    }
 
     /// <summary>
     /// The name and the link of a board: "Kiln rig (192.168.1.5)", "Nyquist 1 (USB)". Never its serial

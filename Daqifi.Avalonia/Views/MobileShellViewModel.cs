@@ -1262,7 +1262,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
             await using var close = linkLost.Register(() => PostToUiThread(TakeOverQuestionOverlay.Cancel));
             return await TakeOverQuestionOverlay.ShowAsync(
-                TakeOverQuestion.Title, question.Text, "TAKE OVER", isDestructive: true);
+                TakeOverQuestion.Title, question.TextBeside(Boards.Select(board => board.Device)), "TAKE OVER", isDestructive: true);
         });
 
     internal Task ConnectAsync(MobileDeviceItem item) =>
@@ -1304,6 +1304,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // the previous device only on success; on failure the current connection
             // is left intact.
             var device = factory();
+            // A scan can know which board it is. Before the connect, which would ask to end the stream of this app.
+            if (SameBoard(device) is { } same)
+            {
+                Status = AlreadyConnected(same);
+                return;
+            }
+
             device.ChannelPopulationTimeout = ChannelPopulationTimeout;
             device.AskToTakeOver = AskToTakeOverAsync;
             var ok = await Task.Run(device.Connect);

@@ -21,10 +21,17 @@ internal static class WifiIdentity
     }
 
     /// <summary>Null when the replies have no reliable discriminator in common.</summary>
-    internal static bool? SameBoard(IDeviceInfo a, IDeviceInfo b)
+    internal static bool? SameBoard(IDeviceInfo a, IDeviceInfo b) =>
+        SameBoard(a.SerialNumber, a.MacAddress, b.SerialNumber, b.MacAddress);
+
+    /// <inheritdoc cref="SameBoard(IDeviceInfo, IDeviceInfo)"/>
+    internal static bool? SameBoard(AbstractStreamingDevice a, AbstractStreamingDevice b) =>
+        SameBoard(a.DeviceSerialNo, a.MacAddress, b.DeviceSerialNo, b.MacAddress);
+
+    private static bool? SameBoard(string? serialA, string? macA, string? serialB, string? macB)
     {
-        if (Serial(a.SerialNumber) is { } left && Serial(b.SerialNumber) is { } right) { return left == right; }
-        if (Mac(a.MacAddress) is { } x && Mac(b.MacAddress) is { } y)
+        if (Serial(serialA) is { } left && Serial(serialB) is { } right) { return left == right; }
+        if (Mac(macA) is { } x && Mac(macB) is { } y)
         {
             return x.Equals(y, StringComparison.OrdinalIgnoreCase);
         }

@@ -39,6 +39,39 @@ public class SensorSetupTests
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
     }
 
+    /// <summary>The help of these sensors says how a broken wire reads, and to set an alarm for it. The input then has no voltage, or the supply's.</summary>
+    [Theory]
+    [InlineData("4-20 mA transmitter", 0, -25)]
+    [InlineData("NTC thermistor to the supply", 0, -273.15)]
+    [InlineData("NTC thermistor to the supply", 0.002, -81.925)]
+    [InlineData("NTC thermistor to GND", 3.3, -273.15)]
+    [InlineData("NTC thermistor to GND", 3.298, -81.925)]
+    public void A_broken_wire_gives_a_value_far_too_low(string name, double volts, double expected)
+    {
+        var setup = Setup(name, out var channel);
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = volts };
+
+        Assert.Equal(expected, channel.ActiveSample.Value, 3);
+        Assert.Contains("broken wire", setup.Kind.Help);
+    }
+
+    /// <summary>With a scale that falls, no current is a value above the one at 4 mA, not below it.</summary>
+    [Fact]
+    public void A_broken_wire_of_a_falling_scale_gives_a_value_too_high()
+    {
+        var setup = Setup("4-20 mA transmitter", out var channel);
+        setup.Fields.Single(field => field.Field.Key == "low").Text = "100";
+        setup.Fields.Single(field => field.Field.Key == "high").Text = "0";
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = 0 };
+
+        Assert.Equal(125, channel.ActiveSample.Value, 3);
+        Assert.Contains("beyond the one at 4 mA", setup.Kind.Help);
+    }
+
     /// <summary>
     /// What a circuit gives on an input with 20 kΩ to GND, worked out from the circuit itself. Without the load, 25 °C
     /// was 34.4 °C or 16.1 °C, and 12 V was 9.23 V.

@@ -22,7 +22,7 @@ internal static partial class HeadlessBench
     /// <remarks>
     /// <c>RegisterConnectedDevice</c> is the wrong door, and choosing it would quietly gut
     /// CONN-LOST rather than fail visibly: it is the MOBILE entry point and wires diagnostics only,
-    /// deliberately leaving <c>IDevice.ConnectionLost</c> unsubscribed because the mobile shell
+    /// deliberately leaving <c>IStreamingDevice.ConnectionLost</c> unsubscribed because the mobile shell
     /// owns its own drop teardown. A device registered that way can be dropped all day and
     /// <c>ConnectionManager.OnDeviceConnectionLost</c> never runs — the row would pass by
     /// exercising nothing.

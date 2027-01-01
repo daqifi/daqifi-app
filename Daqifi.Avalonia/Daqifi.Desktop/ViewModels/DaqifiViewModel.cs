@@ -2484,12 +2484,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             .Select(waiting => StreamStallWatch.DescribeNoFirstFrame(
                 DeviceLabels.For(waiting.Device), waiting.Device.ConnectionType)));
 
+        warnings.AddRange(DevicesThatMustSendData().Where(IsBackWithoutStream)
+            .Select(back => StreamStallWatch.DescribeBack(DeviceLabels.For(back))));
+
         StreamStallMessage = string.Join(Environment.NewLine, warnings);
         foreach (var (device, reason) in lost)
         {
             DeclareDeviceLost(device, reason);
         }
     }
+
+    /// <summary>A board of this run that was lost and is connected again: a new object, which nobody told to start.</summary>
+    private bool IsBackWithoutStream(IStreamingDevice device) =>
+        !Run.Devices.Contains(device) && Run.Devices.Any(started => DeviceSerials.SameDevice(started.DeviceSerialNo, device.DeviceSerialNo));
 
     /// <summary>
     /// The devices that stream to the app with at least one input on the Live Graph. A device with

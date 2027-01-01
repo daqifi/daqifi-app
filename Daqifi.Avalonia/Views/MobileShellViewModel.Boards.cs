@@ -7,6 +7,7 @@ using Daqifi.Demo;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.WiFiDevice;
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
 
@@ -151,15 +152,9 @@ public partial class MobileShellViewModel
         OnPropertyChanged(nameof(ShowBoardSelector));
     }
 
-    /// <summary>The same device, over the same link or over the other one.</summary>
-    private MobileConnectedBoard? SameBoard(AbstractStreamingDevice device)
-    {
-        var identity = DeviceIdentity.Create(device.DeviceSerialNo, device.MacAddress);
-        return identity.IsEmpty
-            ? null
-            : Boards.FirstOrDefault(b => !ReferenceEquals(b.Device, device) &&
-                DeviceIdentity.Create(b.Device.DeviceSerialNo, b.Device.MacAddress).Matches(identity));
-    }
+    /// <summary>The same device for certain, over the same link or over the other one.</summary>
+    private MobileConnectedBoard? SameBoard(AbstractStreamingDevice device) =>
+        Boards.FirstOrDefault(b => !ReferenceEquals(b.Device, device) && WifiIdentity.SameBoard(b.Device, device) == true);
 
     /// <summary>
     /// The connected device that <paramref name="endpoint"/> is. A Nyquist takes one connection, so a second one to

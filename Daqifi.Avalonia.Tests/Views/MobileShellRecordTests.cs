@@ -785,6 +785,9 @@ public sealed class MobileShellRecordTests : IDisposable
             if (inANewShell)
             {
                 next.StreamingFrequencyMemory = _shell.StreamingFrequencyMemory;
+                // Both shells listen to this device. The end of the new one closes it on a pool thread, and the
+                // earlier shell must not hear of that there, while the test disposes it on this thread.
+                _device.UiThread = new TestUiThread { IsThisThread = true };
                 _device.AdoptInto(next);
             }
             var shell = inANewShell ? next : _shell;
