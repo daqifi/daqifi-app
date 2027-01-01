@@ -1183,9 +1183,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                     if (every is not null)
                     {
-                        every.Draw();
-                        _viewerMeans = every.Means;
-                        Comparison.RefreshChanges();
+                        ShowEverySample(every);
                         return;
                     }
 
@@ -1221,7 +1219,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // harmless no-op), never a disposed one. _viewCts holds the newest source until replaced,
             // and GC reclaims superseded ones. Only the UI-bound spinner needs the UI thread + the
             // current-load guard (a superseded load must not clear a newer load's "Loading…").
-            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = false; } });
+            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = _viewerDetailCts is not null; } });
         }
     }
 
@@ -1418,7 +1416,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         foreach (var series in traces.Series)
         {
             var key = ((string, string))series.Tag;
-            series.ItemsSource = gaps.Apply(key, points[key]);
+            var line = points[key];
+            if (sampledFrom is not null)
+            {
+                // A day at 1 kHz comes with 80,000 samples for each channel. The plot needed seconds to draw them, and the app
+                // stood still. ReadEverySample gives it the same number of parts.
+                line = [];
+                MinMaxVisible.Reduce(
+                    line, points[key], series is ChannelLineSeries { IsDigital: true }, double.NegativeInfinity, double.PositiveInfinity, VIEWER_PARTS);
+            }
+
+            series.ItemsSource = gaps.Apply(key, line);
             model.Series.Add(series);
         }
 
