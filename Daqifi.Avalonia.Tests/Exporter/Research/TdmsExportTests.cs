@@ -67,22 +67,45 @@ public sealed class TdmsExportTests : IDisposable
     }
 
     [Theory]
+    [InlineData(10_000, 10_000, true)]
+    [InlineData(10_001, 9_999, true)]
+    // The end is on time, but the row in the middle is 4 rows late.
+    [InlineData(10_400, 9_600, false)]
+    [InlineData(10_000, 10_100, false)]
+    public void Samples_are_a_waveform_only_when_each_one_is_near_its_place(long firstStep, long secondStep, bool waveform)
+    {
+        long[] ticks = [.. Enumerable.Range(0, 201).Select(i => Math.Min(i, 100) * firstStep + Math.Max(i - 100, 0) * secondStep)];
+
+        Assert.Equal(waveform, IsWaveform(ticks));
+    }
+
+    [Theory]
     [InlineData(0, true)]
     [InlineData(900, true)]
     [InlineData(1_100, false)]
-    [InlineData(10_000, false)]
-    public void One_late_sample_is_a_waveform_only_when_it_is_hardly_late(long late, bool waveform)
+    [InlineData(-1_100, false)]
+    public void One_sample_out_of_its_place_counts_from_a_tenth_of_the_distance(long late, bool waveform)
+    {
+        long[] ticks = [.. Enumerable.Range(0, 50).Select(i => i * 10_000L + (i == 25 ? late : 0))];
+
+        Assert.Equal(waveform, IsWaveform(ticks));
+    }
+
+    /// <summary>Writes the ticks in two blocks, because the rule must hold across them.</summary>
+    private bool IsWaveform(long[] ticks)
     {
         using var output = new MemoryStream();
         var session = _recordings.Seed(1);
         var recording = ResearchRecording.Read(new LoggingSessionSampleSource(session, _recordings.Contexts), session, TimeZoneInfo.Utc, 1);
         var file = new TdmsRecordingFile(output, recording);
-        long[] ticks = [.. Enumerable.Range(0, 50).Select(i => recording.StartTicks + i * 10_000L + (i > 25 ? late : 0))];
-        var values = new double[50];
-        file.Add(0, ticks, [values, values, values]);
-        file.Finish(ticks[^1], 150);
+        foreach (var block in ticks.Chunk(60))
+        {
+            var values = new double[block.Length];
+            file.Add(0, block.Select(t => recording.StartTicks + t).ToArray(), [values, values, values]);
+        }
 
-        Assert.Equal(waveform, Encoding.UTF8.GetString(output.ToArray()).Contains("wf_increment"));
+        file.Finish(recording.StartTicks + ticks[^1], 3 * ticks.Length);
+        return Encoding.UTF8.GetString(output.ToArray()).Contains("wf_increment");
     }
 
     [Fact]
