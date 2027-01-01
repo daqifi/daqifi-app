@@ -382,7 +382,8 @@ public class DeviceLogsViewBindingTests
     /// 59 since both COPY DIAGNOSTICS buttons say "Copied" for a short time (two bindings each).
     /// 60 since issue #1286 added the IMPORTED mark.
     /// 62 since the demo board has its own title and hint for the SD card.
-    /// 65 since the notice above a list that is not all of the card.
+    /// 64 since the notice above a list that is not all of the card.
+    /// 65 since the mark of a log of which the app has a part.
     /// </para>
     /// </summary>
     [Fact]
