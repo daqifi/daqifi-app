@@ -99,11 +99,26 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         foreach (var task in _tasks.OrderBy(t => t is MathTask ? 0 : 1)) { Try(task, t => t.EndRun(this)); }
     }
 
+    /// <summary>
+    /// One device sends no more samples, and the stream goes on with others. Its alarms are over until the next run, also
+    /// for a sample that the device thread still has in its hands.
+    /// </summary>
+    public void EndRunOf(string deviceSerial)
+    {
+        var tasks = _tasks;
+        // The math channels first, as above.
+        foreach (var task in tasks.OfType<MathTask>().Where(t => t.Output.DeviceSerial == deviceSerial)) { Try(task, t => t.EndRun(this)); }
+        foreach (var task in tasks.OfType<AlarmTask>().Where(t => t.Signal.DeviceSerial == deviceSerial)) { Try(task, _ => task.EndUntilNextRun()); }
+    }
+
     /// <summary>The samples of <paramref name="key"/> from before now are of no use any more.</summary>
     public void Forget(SignalKey key)
     {
         if (_rings.TryGetValue(key, out var ring)) { ring.StartRun(); }
     }
+
+    /// <summary>For a task that has work to do now, without a new sample.</summary>
+    internal void Wake() => _wake.Set();
 
     /// <summary>Starts a task. The first one starts the worker thread.</summary>
     public void Add(LabTask task)

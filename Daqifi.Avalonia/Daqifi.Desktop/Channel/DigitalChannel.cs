@@ -247,7 +247,11 @@ public class DigitalChannel : AbstractChannel
 
     /// <summary>The owner handed Core an output-level command for this pin.</summary>
     // Downstream-only: no upstream counterpart.
-    internal void NoteOutputCommand() => Interlocked.Increment(ref _outputCommands);
+    internal void NoteOutputCommand()
+    {
+        Interlocked.Increment(ref _outputCommands);
+        IsLevelUnknown = false;
+    }
 
     /// <summary>
     /// A parked PWM enable or disable has gone out. A disable zeroes the pin's stored output level
@@ -288,6 +292,18 @@ public class DigitalChannel : AbstractChannel
     /// </summary>
     // Downstream-only: no upstream counterpart.
     internal bool CanRepeatPwmOff => _sentPwm == false && !IsDigitalOn;
+
+    /// <summary>
+    /// Gives the pin a level for the app, not for a click. It goes out also when the app shows that level already:
+    /// an earlier run can have left the board with the other one. Returns false when the device is not connected.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    internal bool Drive(bool isHigh)
+    {
+        if (IsDigitalOn != isHigh) { IsDigitalOn = isHigh; }
+        else { _owner?.SetChannelOutputValue(this, isHigh ? 1 : 0); }
+        return _owner?.IsConnected == true;
+    }
 
     /// <summary>The user set an output level.</summary>
     // Downstream-only: no upstream counterpart.
@@ -330,6 +346,14 @@ public class DigitalChannel : AbstractChannel
         OnPropertyChanged(nameof(IsPwmCapable));
         OnPropertyChanged(nameof(IsPwmEnabled));
         OnPropertyChanged(nameof(PwmDutyCyclePercent));
+    }
+
+    /// <summary>Shows the level that the board drives on this output, or that it is unknown. Sends nothing.</summary>
+    // Downstream-only: no upstream counterpart.
+    internal void ShowLevelOfBoard(bool? isHigh)
+    {
+        if (isHigh is { } level) { HydrateIsDigitalOn(level); }
+        else { IsLevelUnknown = true; }
     }
 
     /// <summary>

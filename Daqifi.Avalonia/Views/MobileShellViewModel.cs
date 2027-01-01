@@ -125,6 +125,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
         SignalLab.Alarms.Raised += StartRecordingAtAlarm;
+        SignalLab.Alarms.Outputs.Pins = () => Boards.SelectMany(board => board.Device.DataChannels.ToList());
+        AppSuspension.Suspending += SignalLab.Alarms.Outputs.Suspend;
+        AppSuspension.Resumed += SignalLab.Alarms.Outputs.Resume;
         // Static as well; Dispose unsubscribes (#1018).
         BackgroundActivityStatus.StopRequested += StopRunFromNotification;
         PrefillManualEndpointFromRecentDevice();
@@ -1811,6 +1814,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsRecording)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped REC off — the stream continues");
+            // The next alarm would switch it on again at once.
+            RecordingPlan.StartsOnAlarm = false;
+            SignalLab.Alarms.HoldRecording();
             StopRecordingKeepStreaming();
             return;
         }
@@ -2995,13 +3001,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         else { StreamToggle(); }
     }
 
-    /// <summary>An alarm during a stream starts the recording, if the user asked for that.</summary>
+    /// <summary>An alarm during a stream starts the recording, if the user asked for that in the plan or in the alarm.</summary>
     internal void StartRecordingAtAlarm(AlarmViewModel alarm)
     {
-        if (!RecordingPlan.StartsOnAlarm || !IsStreaming || IsStartingStream || IsRecording) { return; }
+        if (!(RecordingPlan.StartsOnAlarm || alarm.CanStartRecording) || !IsStreaming || IsStartingStream || IsRecording) { return; }
         ToggleRecording();
         // Refused, and the user was told. A signal with noise raises its alarm many times in a second.
-        if (!IsRecording) { RecordingPlan.StartsOnAlarm = false; }
+        if (IsRecording) { return; }
+        RecordingPlan.StartsOnAlarm = false;
+        alarm.IsRecordingHeld = true;
     }
 
     /// <summary>
@@ -3259,6 +3267,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // and through it the device — reachable.
         StopCountingSamples();
         SignalLab.Dispose();
+        AppSuspension.Suspending -= SignalLab.Alarms.Outputs.Suspend;
+        AppSuspension.Resumed -= SignalLab.Alarms.Outputs.Resume;
         SignalLab.Engine.Dispose();
         ClearChannelToggles();
         var devices = Boards.Select(board => board.Device).ToList();
@@ -3308,6 +3318,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>The other devices stay connected, and a stream goes on with them.</summary>
     private void DisconnectOneOfSeveral(MobileConnectedBoard board)
     {
+        // First, while the board still takes a command: nobody looks after an output that an alarm switched.
+        SignalLab.Alarms.Outputs.Release(board.Device.DeviceSerialNo);
         if (board.Run is not null && !RunningBoards.Any(other => !ReferenceEquals(other, board))) { StopStream(); }
         else if (board.Run is not null)
         {

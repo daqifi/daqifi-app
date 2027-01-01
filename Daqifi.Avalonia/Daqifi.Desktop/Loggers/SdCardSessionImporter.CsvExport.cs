@@ -61,217 +61,48 @@ public partial class SdCardSessionImporter
 
         using var lease = _sessions.HoldLease();
 
-        // One device per label. A file of one device names none, so the file name stands in, as
-        // the SD import does for a log that does not name its device.
-        var singleDevice = Path.GetFileNameWithoutExtension(fileName);
-        string DeviceOf(CsvExportFile.Column column) => column.Device ?? singleDevice;
-        // NotStated and not empty, as the SD import: the rate of a device is found by its serial (#1450).
-        string SerialOf(CsvExportFile.Column column) => column.Device ?? DeviceSerials.NotStated;
-
         // A relative file states no instant. Its rows are placed after the time it was saved.
         var relativeStart = file.RelativeTime ? File.GetLastWriteTime(filePath) : (DateTime?)null;
-        var session = CreateCsvSession(filePath, file, relativeStart, DeviceOf, SerialOf);
-
-        var batch = new List<DataSample>();
-        var channelColors = new Dictionary<string, string>();
-        var row = new (int Column, double Value)[file.Columns.Count];
-        long written = 0;
-        var commitFailed = false;
-        int? percentRead = null;
-        long readingsDropped = 0;
-        var rowsSkipped = 0;
-        var timeline = new CsvExportFile.Timeline(LocalZone);
-        var clocks = DeviceClocks(file, SerialOf);
-        var rowNumber = 0L;
-
-        // Flushed first, so that the times are all in the database.
-        var times = new RowTimes(() =>
-        {
-            Flush();
-            return ReadUsedTimes(session.ID);
-        });
-
-        // As SdCardSampleWriter.CommitAfterFailure: a damaged file keeps all that was read before the damage.
-        void FlushAfterFailure()
-        {
-            if (commitFailed || batch.Count == 0 || ct.IsCancellationRequested)
-            {
-                return;
-            }
-
-            try
-            {
-                Flush();
-            }
-            catch (Exception ex)
-            {
-                _logger.Warning(ex, $"The last {batch.Count} samples read from '{fileName}' could not be stored.");
-            }
-        }
-
-        void Flush()
-        {
-            commitFailed = true; // until it did not
-            _sessions.CommitBatch(session, batch, ct);
-            commitFailed = false;
-            written += batch.Count;
-            batch.Clear();
-            progress?.Report(new ImportProgress(written, null) { PercentRead = percentRead });
-        }
+        var session = CreateCsvSession(filePath, file, relativeStart);
+        var clocks = DeviceClocks(file);
+        var writer = new CsvSampleWriter(this, session, file, fileName, progress, ct);
+        int rowsSkipped;
 
         try
         {
-            using var reader = new StreamReader(filePath, detectEncodingFromByteOrderMarks: true);
-            await reader.ReadLineAsync(ct); // the header
-
-            while (await reader.ReadLineAsync(ct) is { } line)
-            {
-                if (line.Length == 0)
-                {
-                    continue;
-                }
-
-                if (ReadRow(file, line, row) is not { } read)
-                {
-                    rowsSkipped++;
-                    continue;
-                }
-
-                var (time, ticks, offset, count) = read;
-                if (offset is { } rowOffset)
-                {
-                    ticks = timeline.Stored(ticks, rowOffset);
-                }
-                else if (relativeStart is { } start && !time.StartsWith("INVALID(", StringComparison.Ordinal))
-                {
-                    ticks += start.Ticks;
-                }
-
-                // The time that the file states: a repeated time gives no step, but a time moved by one
-                // tick would give a rate of 10 MHz.
-                rowNumber++;
-                for (var i = 0; i < count; i++)
-                {
-                    clocks[row[i].Column]?.Observe(rowNumber, ticks);
-                }
-
-                ticks = times.Place(ticks);
-                for (var i = 0; i < count; i++)
-                {
-                    var (c, value) = row[i];
-                    if (double.IsNaN(value))
-                    {
-                        readingsDropped++;
-                        continue;
-                    }
-
-                    var column = file.Columns[c];
-                    var channel = $"{SerialOf(column)}\n{column.Name}";
-                    if (!channelColors.TryGetValue(channel, out var color))
-                    {
-                        channelColors[channel] = color = SdCardSampleWriter.ColorFor(
-                            column.Type, ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? c);
-                    }
-
-                    batch.Add(new DataSample
-                    {
-                        LoggingSessionID = session.ID,
-                        ChannelName = column.Name,
-                        DeviceName = DeviceOf(column),
-                        DeviceSerialNo = SerialOf(column),
-                        Color = color,
-                        Type = column.Type,
-                        Value = value,
-                        TimestampTicks = ticks,
-                    });
-                }
-
-                if (batch.Count >= NextBatchSize(written))
-                {
-                    percentRead = ImportProgress.PercentOf(reader.BaseStream.Position, Math.Max(1, reader.BaseStream.Length));
-                    Flush();
-                }
-            }
-
-            if (batch.Count > 0)
-            {
-                Flush();
-            }
+            rowsSkipped = await WriteRowsAsync(filePath, file, relativeStart, clocks, writer, ct);
         }
         catch (Exception ex)
         {
-            // As EndUnfinished: keep what was read and flag it, or leave nothing. A cancel by the user leaves nothing.
-            FlushAfterFailure();
-            if (ex is OperationCanceledException && ct.IsCancellationRequested)
-            {
-                _logger.Information(
-                    $"CSV import of '{fileName}' was cancelled after {written} samples; removing session {session.ID}");
-                if (!_sessions.Remove(session) && written > 0)
-                {
-                    StoreRates(session, fileName, clocks);
-                    KeepCancelled(ex, session, written, session.Name, RawCounts(file));
-                }
-            }
-            else if (written == 0)
-            {
-                LogImportFailure(ex, null,
-                    $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");
-                _sessions.Remove(session);
-            }
-            else
-            {
-                LogImportFailure(ex, null,
-                    $"CSV import of '{fileName}' failed after {written} samples; " +
-                    $"session {session.ID} keeps them and is flagged as an incomplete import");
-                StoreRates(session, fileName, clocks);
-                if (_sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file)))
-                {
-                    KeptImport.Record(ex, session, written);
-                }
-            }
-
+            writer.CommitAfterFailure();
+            EndUnfinishedCsv(ex, session, writer.Written, file, fileName, clocks, ct);
             throw;
         }
 
-        _logger.Information($"Imported {written} samples for session '{session.Name}' (ID={session.ID})");
-        if (written > 0)
+        _logger.Information($"Imported {writer.Written} samples for session '{session.Name}' (ID={session.ID})");
+        if (writer.Written > 0)
         {
             StoreRates(session, fileName, clocks);
         }
 
-        if (rowsSkipped > 0)
-        {
-            _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
-        }
+        WarnAboutCsvLosses(fileName, rowsSkipped, writer);
 
-        if (times.RowsEarlier > 0)
-        {
-            _logger.Warning($"CSV export '{fileName}': {times.RowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
-        }
-
-        if (readingsDropped > 0)
-        {
-            _logger.Warning(
-                $"CSV export '{fileName}' left out {readingsDropped:N0} reading(s) of NaN, which the database cannot store.");
-        }
-
+        var persisted = false;
         string guidance;
-        bool persisted;
-        if (written == 0)
+        if (writer.Written == 0)
         {
-            var whyEmpty = readingsDropped > 0
+            var whyEmpty = writer.ReadingsDropped > 0
                 ? "Every reading in the file was NaN (it had no numeric value), so nothing could be stored"
                 : rowsSkipped > 0 ? "No complete readings could be recovered" : "The file contained no samples";
-            persisted = false;
             guidance = SdCardImportGuidance.NothingStored(whyEmpty, entryRemoved: _sessions.Remove(session));
         }
         else
         {
-            persisted = _sessions.Finish(session, written, SessionStatus.Complete, session.Name, RawCounts(file));
+            persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file));
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
-                times.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
-                readingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
+                writer.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
+                writer.ReadingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished);
         }
 
@@ -280,12 +111,271 @@ public partial class SdCardSessionImporter
             Session = session,
             RowsSkipped = rowsSkipped,
             TimestampQuality = new ImportTimestampQuality(),
-            SamplesImported = written,
-            ChannelCount = channelColors.Count,
-            ReadingsDropped = readingsDropped,
+            SamplesImported = writer.Written,
+            ChannelCount = writer.ChannelCount,
+            ReadingsDropped = writer.ReadingsDropped,
             SessionPersisted = persisted,
             OutcomeGuidance = guidance,
         };
+    }
+
+    /// <summary>Reads the rows of the file into <paramref name="writer"/>, and gives how many it left out.</summary>
+    private async Task<int> WriteRowsAsync(
+        string filePath, CsvExportFile file, DateTime? relativeStart, DeviceClock?[] clocks, CsvSampleWriter writer,
+        CancellationToken ct)
+    {
+        var timeline = new CsvExportFile.Timeline(LocalZone);
+        var row = new (int Column, double Value)[file.Columns.Count];
+        var rowNumber = 0L;
+        var rowsSkipped = 0;
+
+        using var reader = new StreamReader(filePath, detectEncodingFromByteOrderMarks: true);
+        await reader.ReadLineAsync(ct); // the header
+
+        while (await reader.ReadLineAsync(ct) is { } line)
+        {
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (ReadRow(file, line, row) is not var (time, ticks, offset, count))
+            {
+                rowsSkipped++;
+                continue;
+            }
+
+            if (offset is { } rowOffset)
+            {
+                ticks = timeline.Stored(ticks, rowOffset);
+            }
+            else if (relativeStart is { } start && !time.StartsWith("INVALID(", StringComparison.Ordinal))
+            {
+                ticks += start.Ticks;
+            }
+
+            // The time that the file states: a repeated time gives no step, but a time moved by one
+            // tick would give a rate of 10 MHz.
+            rowNumber++;
+            for (var i = 0; i < count; i++)
+            {
+                clocks[row[i].Column]?.Observe(rowNumber, ticks);
+            }
+
+            writer.Add(ticks, row.AsSpan(0, count));
+            writer.CommitFullBatch(reader.BaseStream);
+        }
+
+        writer.Commit();
+        return rowsSkipped;
+    }
+
+    /// <summary>
+    /// As <see cref="EndUnfinished"/>: keeps what was read and flags it, or leaves nothing. A cancel by the user
+    /// leaves nothing.
+    /// </summary>
+    private void EndUnfinishedCsv(
+        Exception ex, LoggingSession session, long written, CsvExportFile file, string fileName, DeviceClock?[] clocks,
+        CancellationToken ct)
+    {
+        if (ex is OperationCanceledException && ct.IsCancellationRequested)
+        {
+            _logger.Information(
+                $"CSV import of '{fileName}' was cancelled after {written} samples; removing session {session.ID}");
+            if (!_sessions.Remove(session) && written > 0)
+            {
+                StoreRates(session, fileName, clocks);
+                KeepCancelled(ex, session, written, session.Name, RawCounts(file));
+            }
+
+            return;
+        }
+
+        if (written == 0)
+        {
+            LogImportFailure(ex, null,
+                $"CSV import of '{fileName}' failed before any sample was written; removing session {session.ID}");
+            _sessions.Remove(session);
+            return;
+        }
+
+        LogImportFailure(ex, null,
+            $"CSV import of '{fileName}' failed after {written} samples; " +
+            $"session {session.ID} keeps them and is flagged as an incomplete import");
+        StoreRates(session, fileName, clocks);
+        if (_sessions.Finish(session, written, SessionStatus.ImportFailed, session.Name, RawCounts(file)))
+        {
+            KeptImport.Record(ex, session, written);
+        }
+    }
+
+    /// <summary>Warns of what the import left out, or kept although it looks wrong, one line for each kind.</summary>
+    private void WarnAboutCsvLosses(string fileName, int rowsSkipped, CsvSampleWriter writer)
+    {
+        if (rowsSkipped > 0)
+        {
+            _logger.Warning($"CSV export '{fileName}': {rowsSkipped} row(s) could not be read and were left out.");
+        }
+
+        if (writer.RowsEarlier > 0)
+        {
+            _logger.Warning($"CSV export '{fileName}': {writer.RowsEarlier} row(s) are earlier than the row before them. The times of the file were kept.");
+        }
+
+        if (writer.ReadingsDropped > 0)
+        {
+            _logger.Warning(
+                $"CSV export '{fileName}' left out {writer.ReadingsDropped:N0} reading(s) of NaN, which the database cannot store.");
+        }
+    }
+
+    /// <summary>
+    /// The name of the device of each column: one device per label. A file of one device names none, so the file
+    /// name stands in, as the SD import does for a log that does not name its device.
+    /// </summary>
+    private static string[] DeviceNames(CsvExportFile file, string fileName)
+    {
+        var singleDevice = Path.GetFileNameWithoutExtension(fileName);
+        return [.. file.Columns.Select(column => column.Device ?? singleDevice)];
+    }
+
+    /// <summary>NotStated and not empty, as the SD import: the rate of a device is found by its serial (#1450).</summary>
+    private static string SerialOf(CsvExportFile.Column column) => column.Device ?? DeviceSerials.NotStated;
+
+    /// <summary>
+    /// Writes the rows of one CSV export into its session: it gives each row a time of its own, commits the
+    /// samples in batches, and counts what it wrote and what it left out. One object is for one import.
+    /// </summary>
+    private sealed class CsvSampleWriter
+    {
+        private readonly SdCardSessionImporter _importer;
+        private readonly LoggingSession _session;
+        private readonly CsvExportFile _file;
+        private readonly string _fileName;
+        private readonly IProgress<ImportProgress>? _progress;
+        private readonly CancellationToken _ct;
+        private readonly string[] _deviceNames;
+        private readonly RowTimes _times;
+        private readonly List<DataSample> _batch = [];
+        private readonly Dictionary<string, string> _channelColors = [];
+        private bool _commitFailed;
+        private int? _percentRead;
+
+        public CsvSampleWriter(
+            SdCardSessionImporter importer, LoggingSession session, CsvExportFile file, string fileName,
+            IProgress<ImportProgress>? progress, CancellationToken ct)
+        {
+            (_importer, _session, _file, _fileName, _progress, _ct) = (importer, session, file, fileName, progress, ct);
+            _deviceNames = DeviceNames(file, fileName);
+
+            // Flushed first, so that the times are all in the database.
+            _times = new RowTimes(() =>
+            {
+                Flush();
+                return importer.ReadUsedTimes(session.ID);
+            });
+        }
+
+        /// <summary>How many samples are committed.</summary>
+        public long Written { get; private set; }
+
+        /// <summary>How many NaN readings were left out.</summary>
+        public long ReadingsDropped { get; private set; }
+
+        /// <summary>How many channels got a sample.</summary>
+        public int ChannelCount => _channelColors.Count;
+
+        /// <summary>How many rows are earlier than the row before them.</summary>
+        public int RowsEarlier => _times.RowsEarlier;
+
+        /// <summary>Adds the readings of a row, which the file says was at <paramref name="stated"/>.</summary>
+        public void Add(long stated, ReadOnlySpan<(int Column, double Value)> row)
+        {
+            var ticks = _times.Place(stated);
+            foreach (var (c, value) in row)
+            {
+                if (double.IsNaN(value))
+                {
+                    ReadingsDropped++;
+                    continue;
+                }
+
+                var column = _file.Columns[c];
+                _batch.Add(new DataSample
+                {
+                    LoggingSessionID = _session.ID,
+                    ChannelName = column.Name,
+                    DeviceName = _deviceNames[c],
+                    DeviceSerialNo = SerialOf(column),
+                    Color = ColorOf(column, c),
+                    Type = column.Type,
+                    Value = value,
+                    TimestampTicks = ticks,
+                });
+            }
+        }
+
+        private string ColorOf(CsvExportFile.Column column, int position)
+        {
+            var channel = $"{SerialOf(column)}\n{column.Name}";
+            if (!_channelColors.TryGetValue(channel, out var color))
+            {
+                _channelColors[channel] = color = SdCardSampleWriter.ColorFor(
+                    column.Type, ChannelOrder.InputNumber(column.Input) ?? ChannelOrder.InputNumber(column.Name) ?? position);
+            }
+
+            return color;
+        }
+
+        /// <summary>Commits the batch when it is full. The position in <paramref name="source"/> is the progress.</summary>
+        public void CommitFullBatch(Stream source)
+        {
+            if (_batch.Count >= NextBatchSize(Written))
+            {
+                _percentRead = ImportProgress.PercentOf(source.Position, Math.Max(1, source.Length));
+                Flush();
+            }
+        }
+
+        /// <summary>Commits what waits.</summary>
+        public void Commit()
+        {
+            if (_batch.Count > 0)
+            {
+                Flush();
+            }
+        }
+
+        /// <summary>
+        /// As <see cref="SdCardSampleWriter.CommitAfterFailure"/>: a damaged file keeps all that was read before
+        /// the damage.
+        /// </summary>
+        public void CommitAfterFailure()
+        {
+            if (_commitFailed || _ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            try
+            {
+                Commit();
+            }
+            catch (Exception ex)
+            {
+                _importer._logger.Warning(ex, $"The last {_batch.Count} samples read from '{_fileName}' could not be stored.");
+            }
+        }
+
+        private void Flush()
+        {
+            _commitFailed = true; // until it did not
+            _importer._sessions.CommitBatch(_session, _batch, _ct);
+            _commitFailed = false;
+            Written += _batch.Count;
+            _batch.Clear();
+            _progress?.Report(new ImportProgress(Written, null) { PercentRead = _percentRead });
+        }
     }
 
     private UsedTimes ReadUsedTimes(int sessionId)
@@ -392,10 +482,10 @@ public partial class SdCardSessionImporter
     /// The clock of each column. As in an SD import, the time points of a device are its analog readings.
     /// A digital column has a clock only when the device has no analog column, or else <c>null</c>.
     /// </summary>
-    private static DeviceClock?[] DeviceClocks(CsvExportFile file, Func<CsvExportFile.Column, string> serialOf)
+    private static DeviceClock?[] DeviceClocks(CsvExportFile file)
     {
         var clocks = new DeviceClock?[file.Columns.Count];
-        foreach (var device in file.Columns.Select((column, index) => (column, index)).GroupBy(c => serialOf(c.column), StringComparer.Ordinal))
+        foreach (var device in file.Columns.Select((column, index) => (column, index)).GroupBy(c => SerialOf(c.column), StringComparer.Ordinal))
         {
             var clock = new DeviceClock(device.Key);
             var hasAnalog = device.Any(c => c.column.Type == ChannelType.Analog);
@@ -451,17 +541,12 @@ public partial class SdCardSessionImporter
     /// per device, which keeps the input and the unit of each column for the next export: without it
     /// a renamed channel loses its input, and a scaled channel reads as volts.
     /// </summary>
-    private LoggingSession CreateCsvSession(
-        string filePath,
-        CsvExportFile file,
-        DateTime? relativeStart,
-        Func<CsvExportFile.Column, string> deviceOf,
-        Func<CsvExportFile.Column, string> serialOf)
+    private LoggingSession CreateCsvSession(string filePath, CsvExportFile file, DateTime? relativeStart)
     {
-        var devices = file.Columns.GroupBy(serialOf, StringComparer.Ordinal).Select(device => new SessionDeviceMetadata
+        var devices = file.Columns.GroupBy(SerialOf, StringComparer.Ordinal).Select(device => new SessionDeviceMetadata
         {
             DeviceSerialNo = device.Key,
-            DeviceName = deviceOf(device.First()),
+            DeviceName = device.First().Device ?? Path.GetFileNameWithoutExtension(filePath),
             DeviceLabel = device.First().Device,
             Channels = SessionDeviceMetadata.SerializeChannels(device.Select(c =>
                 new RecordedChannel(c.Name, c.Input, Scaled: c.Type == ChannelType.Analog && (c.Unit == null || c.HasUserUnit),

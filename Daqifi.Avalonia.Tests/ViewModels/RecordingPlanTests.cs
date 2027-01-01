@@ -166,6 +166,41 @@ public sealed class RecordingPlanTests : IDisposable
     }
 
     [Fact]
+    public void An_alarm_that_records_needs_no_plan()
+    {
+        StartPreview();
+        _viewModel.StartRecordingAtAlarm(new AlarmViewModel(Alarm.Definition with { StartsRecording = true }));
+        Assert.True(_viewModel.IsRecording);
+    }
+
+    /// <summary>The next alarm, less than a second later, switched REC on again, so the user could not switch it off.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void After_the_user_switched_rec_off_no_alarm_switches_it_on_until_the_next_stream(bool byShortcut)
+    {
+        var alarm = new AlarmViewModel(Alarm.Definition with { StartsRecording = true });
+        using var engine = new SignalLabEngine();
+        _viewModel.SignalLab = new SignalLabViewModel(engine);
+        _viewModel.SignalLab.Alarms.Alarms.Add(alarm);
+        StartPreview();
+        _viewModel.RecordingPlan.StartsOnAlarm = true;
+        _viewModel.StartRecordingAtAlarm(alarm);
+        Assert.True(_viewModel.IsRecording);
+
+        (byShortcut ? _viewModel.ToggleLoggingCommand : _viewModel.ToggleRecordingCommand).Execute(null);
+        _viewModel.StartRecordingAtAlarm(alarm);
+        Assert.True(_viewModel.IsPreviewing);
+        Assert.EndsWith("record after the next START  ·  channel off", alarm.Row);
+        Assert.False(_viewModel.RecordingPlan.StartsOnAlarm);
+
+        _viewModel.IsLogging = false;
+        StartPreview();
+        _viewModel.StartRecordingAtAlarm(alarm);
+        Assert.True(_viewModel.IsRecording);
+    }
+
+    [Fact]
     public void An_alarm_without_a_stream_starts_nothing()
     {
         _viewModel.RecordingPlan.StartsOnAlarm = true;

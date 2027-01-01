@@ -27,6 +27,7 @@ and RECON-5 (a reconnect does not configure another board).
 - INV-CON-6 — The app sends settings only to the board that the person chose. The serial number decides, when it is known.
 - INV-CON-7 — The app shows a board as connected only while the link exists. It reports a loss one time, with the cause. A disconnect that the person asked for is not a loss.
 - INV-CON-8 — A board that comes back gets its channels, rate and names again. It never starts a stream or a recording by itself.
+- INV-CON-9 — After a connect, the app shows the level that the board gives to each output, and the connect changes none. If the board does not say it clearly, the app says that the level is unknown until the person chooses one.
 
 ## Each way that it can happen
 
@@ -58,6 +59,7 @@ Check a change against each entry.
 | The person chose board A in the list, and board B is on that USB port now | The person connects | Send B only questions. Say that a different board is on the port. |
 | Another program has the USB port open | The person connects | Name that program, if the system tells. Send nothing. |
 | The person presses DISCONNECT | The link closes | Show no loss. |
+| The app closed while an output was HIGH | The person connects | Show HIGH, and send nothing to the output. |
 
 ## The computer and the phone
 

@@ -97,9 +97,10 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Whether the tile renders its quick drive toggle. Hidden while PWM runs —
-    /// the hardware ignores digital state writes on a PWM-active channel.
+    /// the hardware ignores digital state writes on a PWM-active channel. Hidden also while nobody
+    /// knows the level: a switch can only show on or off. The settings of the pin then ask for a level.
     /// </summary>
-    public bool ShowDriveToggle => IsDigitalOutput && !IsPwmActive;
+    public bool ShowDriveToggle => IsDigitalOutput && !IsPwmActive && !Channel.IsLevelUnknown;
 
     /// <summary>
     /// Whether the tile should render its value line. Input tiles show live
@@ -123,7 +124,7 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         get
         {
             if (IsPwmActive) return $"PWM {Channel.PwmDutyCyclePercent}%";
-            if (IsDigitalOutput) return Channel.IsDigitalOn ? "HIGH" : "LOW";
+            if (IsDigitalOutput) return Channel.IsLevelUnknown ? "UNKNOWN" : Channel.IsDigitalOn ? "HIGH" : "LOW";
             return IsActive ? ChannelValueFormatter.Format(Channel) : null;
         }
     }
@@ -195,6 +196,11 @@ public sealed class ChannelTileViewModel : ObservableObject, IDisposable
         else if (e.PropertyName == nameof(IChannel.IsDigitalOn) ||
                  e.PropertyName == nameof(IChannel.PwmDutyCyclePercent))
         {
+            OnPropertyChanged(nameof(Value));
+        }
+        else if (e.PropertyName == nameof(IChannel.IsLevelUnknown))
+        {
+            OnPropertyChanged(nameof(ShowDriveToggle));
             OnPropertyChanged(nameof(Value));
         }
         else if (e.PropertyName == nameof(IChannel.Direction) ||

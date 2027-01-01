@@ -514,7 +514,8 @@ for each change of a hash is in the git history: `git log -p tools/parity-audit/
 Do not commit the pictures. They can be made again from any commit.
 
 No Mac at hand? When the baseline check of a pull request fails, its macOS job keeps the captures as the
-artifact `parity-determinism-macos`. Its hashes are as good as those of a Mac on a desk.
+artifact `parity-determinism-macos`, and its log ends with the new lines for the manifest. Those hashes are
+as good as those of a Mac on a desk. Look at the pictures before you take a line that you did not expect.
 
 ### When the check fails
 
@@ -552,7 +553,10 @@ text.
 `recording-notice-fits` shows the notice of low storage together with a channel whose scale expression
 the app refuses, during a recording, on two phone sizes in portrait and in landscape, at text 1.0 and
 1.3. The drawn text must name both, and a tap on it must show the full text with all channels inside
-the window.
+the window. The notice of a recording that the database does not take must show since when.
+
+`livegraph-notice-wraps` shows the desktop notices for a silent board and for a second start of an SD card
+log, with a long device name, at 1440x900 and at the smallest window. The whole text must be inside its box.
 
 `small-window-controls` (#1302) poses a
 connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy

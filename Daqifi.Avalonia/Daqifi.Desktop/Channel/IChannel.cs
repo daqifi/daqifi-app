@@ -89,6 +89,18 @@ public interface IChannel
     bool IsDigitalOn { get; set; }
 
     /// <summary>
+    /// The board drives this output, and nobody knows its level: it did not answer the question for it.
+    /// <see cref="IsDigitalOn"/> then says nothing. The next level that is set, or read, ends this.
+    /// </summary>
+    bool IsLevelUnknown => false;
+
+    /// <summary>The output is LOW, and that is known. Setting true gives it that level.</summary>
+    bool IsLevelLow { get => !IsDigitalOn; set { if (value) { IsDigitalOn = false; } } }
+
+    /// <summary>The output is HIGH, and that is known. Setting true gives it that level.</summary>
+    bool IsLevelHigh { get => IsDigitalOn; set { if (value) { IsDigitalOn = true; } } }
+
+    /// <summary>
     /// Gets whether this channel's hardware supports PWM output. Populated from the
     /// firmware board mask via Core; false for analog channels.
     /// </summary>

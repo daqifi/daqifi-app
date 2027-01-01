@@ -60,7 +60,39 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     private bool _isOutput;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLevelLow), nameof(IsLevelHigh))]
     private bool _isDigitalOn;
+
+    /// <inheritdoc cref="IChannel.IsLevelUnknown"/>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLevelLow), nameof(IsLevelHigh))]
+    private bool _isLevelUnknown;
+
+    /// <inheritdoc />
+    public bool IsLevelLow
+    {
+        get => !IsLevelUnknown && !IsDigitalOn;
+        set { if (value) { SetLevel(false); } }
+    }
+
+    /// <inheritdoc />
+    public bool IsLevelHigh
+    {
+        get => !IsLevelUnknown && IsDigitalOn;
+        set { if (value) { SetLevel(true); } }
+    }
+
+    private void SetLevel(bool isHigh)
+    {
+        if (IsDigitalOn != isHigh) { IsDigitalOn = isHigh; }
+        // The app does not know what the board has, so the level goes out also when it is the one from before.
+        else if (IsLevelUnknown) { _owner?.SetChannelOutputValue(this, isHigh ? 1 : 0); }
+        else { return; }
+
+        // The board can have refused it. The button that was clicked must not stay selected then.
+        OnPropertyChanged(nameof(IsLevelLow));
+        OnPropertyChanged(nameof(IsLevelHigh));
+    }
 
     /// <summary>
     /// Whether this channel's hardware supports PWM output. Only digital channels can be
@@ -759,6 +791,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         try
         {
             IsDigitalOn = value;
+            IsLevelUnknown = false;
         }
         finally
         {

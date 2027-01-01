@@ -1,6 +1,6 @@
 # Event model of the DAQiFi app
 
-This page is the map: who acts, which workflows the app has, and which of them get written rules. Five workflows are modelled.
+This page is the map: who acts, which workflows the app has, and which of them get written rules. Six workflows are modelled.
 Everything here is a proposal (`draft`) until the maintainer approves it.
 
 The aim is better decisions with little text. Many defects of December 2026 were not wrong code for a known rule. Nobody had written the rule.
@@ -13,6 +13,7 @@ The Experimenter does all of these. "Alone" shows what the app does when nobody 
 | --- | --- | --- | --- | --- |
 | Connect a board, and get it back | Several boards. WiFi, USB | One board. WiFi, and USB on Android | Connects again after a drop | **[connect-board](slices/connect-board.md)** |
 | Record into the app | Yes | Yes | Starts at an alarm or stops after a set time, if the person asked for it. Stops at a lost board or a full disk, saves when it closes | **[record-session](slices/record-session.md)** |
+| Switch an output at an alarm | Yes | Yes | Switches while the app streams. The board keeps the last level when the app is gone | **[switch-output](slices/switch-output.md)** |
 | Import from the SD card | One log, all logs, a file from the disk | One log, all logs | – | **[import-log](slices/import-log.md)** |
 | Log to the SD card | Yes, over USB | On Android, over USB | The board goes on alone | **[start-card-log](slices/start-card-log.md)**. Its rules about the board are in daqifi-core. |
 | Update the firmware | Yes, over USB | No | Cannot be stopped safely half-way | **[update-firmware](slices/update-firmware.md)**. Its rules about the board are in daqifi-core. |

@@ -34,6 +34,7 @@ public sealed class RecordedLabStateTests : IDisposable
         lab.Spectrum.IsPeakHold = true;
         lab.Spectrum.IsDecibels = false;
         lab.Spectrum.IsOverTime = true;
+        (lab.Spectrum.FromText, lab.Spectrum.ToText) = ("20", "150.5");
         lab.Spectrum.Length = SpectrumViewModel.LengthChoices[^1];
 
         Open(lab, fan);
@@ -51,6 +52,7 @@ public sealed class RecordedLabStateTests : IDisposable
         Assert.Equal((TriggerKind.Falling, 0.7), (next.Capture.Kind.Value, next.Capture.Level));
         Assert.Equal((true, false, 65_536), (next.Spectrum.IsPeakHold, next.Spectrum.IsDecibels, next.Spectrum.Length.Value));
         Assert.True(next.Spectrum.IsOverTime);
+        Assert.Equal(new FrequencyRange(20, 150.5), next.Spectrum.Range);
         await next.Work;
         Assert.True(next.Limits.HasRows);
 

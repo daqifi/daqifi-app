@@ -412,6 +412,139 @@ public class WifiSilentReconnectTests : WifiSilentReconnectTestBase
 public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
 {
     /// <summary>
+    /// A board keeps an output HIGH after the app is gone. The next connect showed it as LOW. An input that reads
+    /// HIGH is not an output that is on.
+    /// </summary>
+    [Theory]
+    [InlineData("24\r\n", true)]
+    [InlineData("16\r\n", false)]
+    public void A_connect_shows_the_level_that_the_board_drives(string answer, bool isHigh)
+    {
+        const string question = "DIO:PORt:STATe?";
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == question ? System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+
+            Assert.Equal(isHigh, Pin(device, 3).IsDigitalOn);
+            Assert.False(Pin(device, 4).IsDigitalOn);
+            Assert.Equal(2, transport.Commands.Count(c => c == question));
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// A board that gives no level still connects, and the pin must not show the one from before, or LOW. A choice of
+    /// LOW goes out then, although the app had LOW all the time.
+    /// </summary>
+    [Fact]
+    public async Task A_level_that_the_board_does_not_give_shows_as_unknown_until_the_user_sets_one()
+    {
+        const string question = "DIO:PORt:STATe?";
+        string? answer = "8\r\n";
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3, 5);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == question ? answer is null ? null : System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            Assert.True(Pin(device, 3).IsLevelHigh);
+            device.Disconnect();
+
+            answer = null;
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            using var tile = new Daqifi.Desktop.ViewModels.ChannelTileViewModel(Pin(device, 3), null, "Board", false);
+            Assert.All([Pin(device, 3), Pin(device, 5)], pin =>
+            {
+                Assert.True(pin.IsLevelUnknown);
+                Assert.False(pin.IsLevelHigh);
+                Assert.False(pin.IsLevelLow);
+            });
+            Assert.Equal("UNKNOWN", tile.Value);
+            Assert.False(tile.ShowDriveToggle);
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+
+            Pin(device, 3).IsLevelHigh = true;
+            Pin(device, 5).IsLevelLow = true;
+            await Sent(() => transport.Commands, "DIO:PORt:STATe 3,1");
+            await Sent(() => transport.Commands, "DIO:PORt:STATe 5,0");
+            Assert.True(Pin(device, 3).IsLevelHigh);
+            Assert.True(Pin(device, 5).IsLevelLow);
+            Assert.Equal("HIGH", tile.Value);
+            Assert.True(tile.ShowDriveToggle);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
+    /// Over WiFi the late answer to another question can come first, and each answer is then one question behind. A "0"
+    /// would show LOW for an output that is HIGH. Input 1 changes all the time, and that is no doubt about output 3.
+    /// </summary>
+    [Theory]
+    [InlineData("0|8|10", true)]
+    [InlineData("nonsense|8|10", true)]
+    [InlineData("8|0|2", false)]
+    [InlineData("0|8|0|8", null)]
+    public void A_late_answer_to_another_question_is_not_the_level(string answers, bool? isHigh)
+    {
+        var left = new Queue<string>(answers.Split('|'));
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == "DIO:PORt:STATe?" ? System.Text.Encoding.ASCII.GetBytes(left.Dequeue() + "\r\n") : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+
+            Assert.Equal(isHigh is null, Pin(device, 3).IsLevelUnknown);
+            Assert.Equal(isHigh is true, Pin(device, 3).IsLevelHigh);
+            Assert.Equal(isHigh is false, Pin(device, 3).IsLevelLow);
+            Assert.Empty(left);
+            Assert.DoesNotContain(transport.Commands, c => c.StartsWith("DIO:PORt:STATe ", StringComparison.Ordinal));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A board with no output is not asked, so its connect takes no longer.</summary>
+    [Fact]
+    public void A_connect_to_a_board_with_no_output_does_not_ask_for_levels()
+    {
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs();
+        var transport = ScriptedReplyTransport.Board(status);
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            Assert.DoesNotContain("DIO:PORt:STATe?", transport.Commands);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>
     /// The board keeps a PWM output on when it loses its console, and Core records it as off. The app
     /// showed it as off after the reconnect, and its OFF then sent nothing, while the pin was driven.
     /// </summary>

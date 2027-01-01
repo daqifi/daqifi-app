@@ -1473,6 +1473,87 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.HasRecordingOutcome);
     }
 
+    /// <summary>The samples can be only in memory for hours before the stop says it.</summary>
+    [Fact]
+    public void A_recording_that_is_not_saved_says_so_while_it_runs()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var since = new DateTime(2027, 1, 1, 23, 15, 0);
+
+        _recorder.Tell(new SavingFault(since, new IOException("The file is locked.")));
+
+        Assert.True(_shell.IsRecording);
+        Assert.Equal($"Not saved since {since:t}. Tap to read more.", _shell.RecordingOutcome);
+        Assert.True(_shell.CanTapRecordingOutcome);
+        Assert.Contains("on this phone. (The file is locked.)", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        _recorder.Tell(null);
+        Assert.Equal("The recording is being saved again. Nothing was lost.", _shell.RecordingOutcome);
+
+        // The stop has its own result.
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Tell(new SavingFault(since, new IOException("The file is locked.")));
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+    }
+
+    /// <summary>The user must read both, whichever comes first, and what is still wrong stays when the other one ends.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_recording_that_is_not_saved_and_low_storage_do_not_hide_each_other(bool storageFirst)
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var fault = new SavingFault(new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
+
+        if (storageFirst) { _storage.RaiseLow(80 * Megabyte); }
+        _recorder.Tell(fault);
+        if (!storageFirst) { _storage.RaiseLow(80 * Megabyte); }
+
+        Assert.Equal($"Not saved since {fault.Since:t}. 80 MB free.", _shell.RecordingOutcome);
+        Assert.Contains("The file is locked.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+        Assert.Contains("The recording stops at 50 MB.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        _recorder.Tell(null);
+        Assert.Equal("Saved again. 80 MB free.", _shell.RecordingOutcome);
+        Assert.Contains("The recording stops at 50 MB.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        // The next recording starts without the notices of this one.
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("", _shell.RecordingOutcome);
+    }
+
+    /// <summary>The writer lives longer than a recording and tells a fault one time only.</summary>
+    [Fact]
+    public void The_next_recording_tells_a_fault_that_goes_on_and_not_the_end_of_an_old_one()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var fault = new SavingFault(new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
+        _recorder.Tell(fault);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsRecording);
+        Assert.Equal($"Not saved since {fault.Since:t}. Tap to read more.", _shell.RecordingOutcome);
+        _recorder.Tell(null);
+        Assert.Equal("The recording is being saved again. Nothing was lost.", _shell.RecordingOutcome);
+
+        // The fault ends between two recordings, and the news of it comes during the second.
+        _recorder.Tell(fault);
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.SavingFault = null;
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Tell(null);
+        Assert.Equal("", _shell.RecordingOutcome);
+    }
+
     private const long Megabyte = 1024 * 1024;
 
     /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
@@ -1880,6 +1961,39 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(_shell.IsStreaming);
     }
 
+    /// <summary>The next alarm switched REC on again at once, so the user could not switch it off.</summary>
+    [Fact]
+    public void After_the_user_switched_rec_off_no_alarm_switches_it_on_until_the_next_stream()
+    {
+        var alarms = _shell.SignalLab.Alarms;
+        var alarm = new Daqifi.SignalLab.AlarmViewModel(
+            new(new("SN-1", "AI0"), "AI0", Daqifi.SignalLab.Analysis.AlarmKind.Above, 3, StartsRecording: true));
+        alarms.Alarms.Add(alarm);
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.False(_shell.IsRecording);
+        Assert.True(_shell.IsStreaming);
+        Assert.Contains("record after the next START", alarm.Row);
+
+        // Off and on again: the user wants it now.
+        alarms.ToggleCommand.Execute(alarm);
+        alarms.ToggleCommand.Execute(alarm);
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.StreamToggleCommand.Execute(null);
+        StartStream();
+        PublishStreamSample();
+        _shell.StartRecordingAtAlarm(alarm);
+        Assert.True(_shell.IsRecording);
+    }
+
     /// <summary>A recording that started with the stream takes the stream with it, as Stop recording does.</summary>
     [Fact]
     public void A_recording_that_started_the_stream_stops_both_after_its_length()
@@ -2059,6 +2173,14 @@ public sealed class MobileShellRecordTests : IDisposable
         public bool DeviceWasStreamingAtStart { get; private set; }
         public string? StartFailure { get; set; }
         private TaskCompletionSource<RecordingResult>? _pending;
+        public SavingFault? SavingFault { get; set; }
+        public event Action? SavingFaultChanged;
+
+        public void Tell(SavingFault? fault)
+        {
+            SavingFault = fault;
+            SavingFaultChanged?.Invoke();
+        }
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));

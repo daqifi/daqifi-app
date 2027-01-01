@@ -15,7 +15,7 @@ public readonly record struct SampleLoss(int Gaps, double? Share)
 public readonly record struct SampleTiming(int UniformCount, double RateHz)
 {
     /// <summary>The intervals that the usual interval is taken from.</summary>
-    private const int IntervalsRead = 63;
+    internal const int IntervalsRead = 63;
 
     /// <summary>So many equal long steps in a row are another rate. Samples that are lost by chance do not do that.</summary>
     private const int StepsOfAnotherRate = 8;
@@ -82,9 +82,9 @@ public readonly record struct SampleTiming(int UniformCount, double RateHz)
         return new SampleLoss(gaps, isKnown ? missing / (missing + ticks.Length) : null);
     }
 
-    private static bool IsGap(long interval, long usual) => interval * 2 > usual * 3 || interval * 2 <= usual;
+    internal static bool IsGap(long interval, long usual) => interval * 2 > usual * 3 || interval * 2 <= usual;
 
-    private static long UsualInterval(ReadOnlySpan<long> ticks)
+    internal static long UsualInterval(ReadOnlySpan<long> ticks)
     {
         Span<long> intervals = stackalloc long[Math.Min(IntervalsRead, ticks.Length - 1)];
         for (var i = 0; i < intervals.Length; i++) { intervals[i] = ticks[^(i + 1)] - ticks[^(i + 2)]; }

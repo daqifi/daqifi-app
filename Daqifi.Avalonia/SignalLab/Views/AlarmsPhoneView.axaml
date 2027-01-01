@@ -23,7 +23,7 @@
                 <TextBlock Text="ALARMS" Classes="readoutLabel"/>
                 <labviews:BetaMark/>
             </StackPanel>
-            <TextBlock Text="An alarm shows a notice when a signal goes past a level."
+            <TextBlock Text="An alarm shows a notice when a signal goes past a level. It can also switch an output or start a recording."
                        IsVisible="{Binding !Alarms.Count}"
                        FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
             <labviews:AlarmList MaxHeight="240" Margin="-14,0,-6,0"/>

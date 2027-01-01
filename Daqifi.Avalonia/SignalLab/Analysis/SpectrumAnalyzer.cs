@@ -80,15 +80,25 @@ public sealed class SpectrumAnalyzer
     /// </summary>
     public SpectrumFrame Add(ReadOnlySpan<double> samples, double sampleRateHz, int newSamples)
     {
-        var length = Settings.Length;
+        Include(samples, sampleRateHz, newSamples);
+        return Result();
+    }
+
+    /// <summary>Adds a frame as <see cref="Add"/> does, for a caller that wants only the <see cref="Result"/> of many of them.</summary>
+    public void Include(ReadOnlySpan<double> samples, double sampleRateHz, int newSamples)
+    {
         // Another rate has other frequencies in the same bins. Two estimates of one rate differ by far less.
         if (Math.Abs(sampleRateHz - _rate) > _rate * 0.001) { Reset(); }
         _rate = sampleRateHz;
-        Merge(Transform(samples), Math.Clamp(newSamples, 1, length));
+        Merge(Transform(samples), Math.Clamp(newSamples, 1, Settings.Length));
+    }
 
+    /// <summary>The spectrum of the frames until now.</summary>
+    public SpectrumFrame Result()
+    {
         var peaks = FindPeaks(out var floor);
-        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, sampleRateHz / length, peaks, floor);
-        return new SpectrumFrame([.. _power], sampleRateHz, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
+        var harmonics = Settings.Averaging == SpectrumAveraging.PeakHold ? null : Harmonics.Of(_power, _window, _rate / Settings.Length, peaks, floor);
+        return new SpectrumFrame([.. _power], _rate, _window, _dc, Math.Sqrt(_acPower / _window.NoiseBandwidthBins), peaks, Math.Sqrt(floor), harmonics);
     }
 
     /// <summary>The bins of the newest frame alone, without an average. The next frame changes them.</summary>

@@ -11,7 +11,10 @@ namespace Daqifi.SignalLab;
 /// <summary>What the app keeps of an alarm between runs.</summary>
 /// <param name="Signal">The device, and the name of the channel that does not change when the user renames it.</param>
 /// <param name="Name">The name to show while the channel is off.</param>
-public sealed record AlarmDefinition(SignalKey Signal, string Name, AlarmKind Kind, double Level, double Hysteresis = 0, bool IsOn = true);
+/// <param name="Output">The output that it switches, or null for none.</param>
+/// <param name="StartsRecording">Whether it starts a recording, also when the recording plan does not ask for that.</param>
+public sealed record AlarmDefinition(SignalKey Signal, string Name, AlarmKind Kind, double Level, double Hysteresis = 0, bool IsOn = true,
+    AlarmOutput? Output = null, bool StartsRecording = false);
 
 /// <summary>One alarm: its row in the list, and its line in the notice while the user has not closed that.</summary>
 public sealed partial class AlarmViewModel(AlarmDefinition definition) : ObservableObject
@@ -45,6 +48,38 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private bool _hasFailed;
 
+    /// <summary>Why its output did not switch, such as "is an input", or an empty text.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName), nameof(HasOutputProblem))]
+    private string _outputProblem = string.Empty;
+
+    /// <summary>
+    /// It starts no recording until the next stream: the user switched REC off, or the recording could not start.
+    /// A signal with noise raises its alarm many times in a second, and REC would be on again at once.
+    /// </summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    private bool _isRecordingHeld;
+
+    public bool HasOutputProblem => OutputProblem.Length > 0;
+
+    /// <summary>Whether it must start a recording now.</summary>
+    internal bool CanStartRecording => Definition.StartsRecording && !IsRecordingHeld;
+
+    /// <summary>What it does besides the notice, such as "DIO3 HIGH", or an empty text.</summary>
+    public string Actions
+    {
+        get
+        {
+            var output = Definition.Output is { } o ? $"{o.Name} {(HasOutputProblem ? OutputProblem : AlarmOutputs.Written(o.IsHigh))}" : string.Empty;
+            if (!Definition.StartsRecording) { return output; }
+            var record = IsRecordingHeld ? "record after the next START" : "record";
+            return output.Length > 0 ? $"{output}, {record}" : record;
+        }
+    }
+
+    private string LimitAndActions => Actions.Length == 0 ? Limit : $"{Limit}  ·  {Actions}";
+
     public bool IsOn => Definition.IsOn;
 
     public string Name => Signal?.Name ?? Definition.Name;
@@ -63,10 +98,10 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     private string WhyNot => !IsOn ? "off" : IsWaiting ? "channel off" : HasFailed ? "stopped by an error" : string.Empty;
 
     /// <summary>The second line of its row. The text says what the dim icon says.</summary>
-    public string Row => WhyNot.Length == 0 ? Limit : $"{Limit}  ·  {WhyNot}";
+    public string Row => WhyNot.Length == 0 ? LimitAndActions : $"{LimitAndActions}  ·  {WhyNot}";
 
     /// <summary>The row for a screen reader.</summary>
-    public string RowName => $"Alarm: {Name} {LimitInText}, {(WhyNot.Length == 0 ? "on" : WhyNot)}";
+    public string RowName => $"Alarm: {Name} {LimitInText}, {(Actions.Length == 0 ? "" : $"{Actions}, ")}{(WhyNot.Length == 0 ? "on" : WhyNot)}";
 
     public bool IsActive => State.IsActive;
 
@@ -91,7 +126,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         }
     }
 
-    public string ToolTipText => $"Alarm: {Name} {LimitInText}\n"
+    public string ToolTipText => $"Alarm: {Name} {LimitInText}{(Actions.Length == 0 ? "" : $": {Actions}")}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
     /// <summary>Keeps the name that the channel has now, for the time when the channel is off.</summary>
@@ -134,6 +169,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     internal void StartRun()
     {
         _countAtNewRun = State.Count;
+        IsRecordingHeld = false;
         Task?.ForgetExtreme();
     }
 
@@ -150,6 +186,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     {
         _seen = _countAtRunStart = 0;
         _countAtNewRun = null;
+        IsRecordingHeld = false;
         State = AlarmState.Quiet;
     }
 
@@ -165,11 +202,15 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 /// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
 /// <param name="signaling">The sound and the notification of the system, or null for none.</param>
 public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCollection<LabSignal> signals, Action<Action>? post = null,
-    AlarmSignalsViewModel? signaling = null) : ObservableObject
+    AlarmSignalsViewModel? signaling = null, TimeSpan? silence = null) : ObservableObject
 {
     private readonly Action<Action> _post = post ?? (action => Dispatcher.UIThread.Post(action));
+    private AlarmOutputs? _outputs;
     private AlarmViewModel? _edited;
     private int _isRefreshQueued;
+
+    /// <summary>The outputs that the alarms switch.</summary>
+    public AlarmOutputs Outputs => _outputs ??= CreateOutputs();
 
     public static IReadOnlyList<LabChoice<AlarmKind>> KindChoices { get; } =
     [
@@ -255,6 +296,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
             else if (alarm.Task is null || alarm.TaskKey != signal.Key) { Start(alarm, signal.Key); }
         }
 
+        Outputs.Sync(Alarms);
         OnPropertyChanged(nameof(CanShow));
     }
 
@@ -278,6 +320,8 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
             Drop(alarm);
             Alarms.Remove(alarm);
         }
+
+        Outputs.Sync(Alarms);
     }
 
     /// <summary>
@@ -287,6 +331,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     public void CheckTasks()
     {
         foreach (var alarm in Alarms) { alarm.HasFailed = alarm.Task is { HasFailed: true }; }
+        Outputs.CheckTasks();
         if (Alarms.Any(a => a.Task is not null && a.TaskKey != a.Signal?.Key)) { Sync(); }
     }
 
@@ -299,7 +344,19 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
     public void EndRun()
     {
+        // Before anything else, while the board still takes a command.
+        Outputs.EndRun();
         engine.EndRun();
+        Refresh();
+    }
+
+    /// <summary>
+    /// One device left the stream, so its signals are not past a limit now. An output of another device that they switched
+    /// gets its level after <see cref="AlarmOutputs.Silence"/>, as for each signal without samples.
+    /// </summary>
+    public void EndRunOf(string deviceSerial)
+    {
+        engine.EndRunOf(deviceSerial);
         Refresh();
     }
 
@@ -308,6 +365,13 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     {
         Refresh();
         foreach (var alarm in Alarms) { alarm.StartRun(); }
+        Outputs.StartRun();
+    }
+
+    /// <summary>The user switched REC off, so no alarm starts a recording again before the next stream.</summary>
+    public void HoldRecording()
+    {
+        foreach (var alarm in Alarms) { alarm.IsRecordingHeld = true; }
     }
 
     /// <summary>Takes what the worker thread found.</summary>
@@ -330,6 +394,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         EditSignal = signal ?? Signals.FirstOrDefault();
         EditKind = KindChoices[0];
         EditLevel = EditHysteresis = string.Empty;
+        EditActionsOf(null, startsRecording: false);
         EditError = string.Empty;
         IsEditorOpen = true;
     }
@@ -346,6 +411,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         EditKind = KindChoices.First(c => c.Value == alarm.Definition.Kind);
         EditLevel = alarm.Definition.Level.ToString("G10", CultureInfo.CurrentCulture);
         EditHysteresis = alarm.Definition.Hysteresis == 0 ? string.Empty : alarm.Definition.Hysteresis.ToString("G10", CultureInfo.CurrentCulture);
+        EditActionsOf(alarm.Definition.Output, alarm.Definition.StartsRecording);
         EditError = string.Empty;
         IsEditorOpen = true;
     }
@@ -380,7 +446,8 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
             return;
         }
 
-        var definition = new AlarmDefinition(signal.Value, name, EditKind.Value, level, hysteresis, _edited?.IsOn ?? true);
+        var definition = new AlarmDefinition(signal.Value, name, EditKind.Value, level, hysteresis, _edited?.IsOn ?? true,
+            EditedOutput, EditStartsRecording);
         if (_edited is { } edited)
         {
             // It is another alarm now, so what the old one saw is over.
@@ -417,6 +484,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         _edited = null;
         Drop(alarm);
         Alarms.Remove(alarm);
+        Outputs.Sync(Alarms);
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();
     }
@@ -425,6 +493,7 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     private void Toggle(AlarmViewModel alarm)
     {
         alarm.Definition = alarm.Definition with { IsOn = !alarm.IsOn };
+        alarm.IsRecordingHeld = false;
         if (!alarm.IsOn) { Drop(alarm); }
 
         Sync();

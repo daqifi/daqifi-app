@@ -132,7 +132,7 @@ public partial class LoggedSessionsMobileView : UserControl
         SaveFileAsync(suggestedName, "Export logged data", "CSV", ExportFileNamer.CsvExtension, "text/csv");
 
     private Task<IStorageFile?> SaveWorkbookAsync(string suggestedName) =>
-        SaveFileAsync(suggestedName, "Save spreadsheet", "Excel workbook", ExportFileNamer.WorkbookExtension,
+        SaveFileAsync(suggestedName, "Save spreadsheet", "Excel workbook", ExportFileType.Workbook.Extension,
             LoggedSessionsMobileViewModel.WorkbookMimeType);
 
     private async Task<IStorageFile?> SaveFileAsync(string suggestedName, string title, string typeName, string extension, string mimeType)

@@ -52,6 +52,8 @@ device, the button is there when you have kept captures. The button with the bel
 - `TIME` shows how the spectrum changes: the time to the right, the frequency up, and a bright colour for a high level. It has the
   last 30 seconds of a live signal, or the part of a recording that the plot above shows. An empty strip means that samples are
   missing. On a phone, press `dB` two times.
+- **FROM** and **TO** in the settings show a part of the frequencies. Use them with `TIME` to see two tones that are near to each other,
+  for example 100 to 140 Hz, and use more samples in a frame too.
 - Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
 
 The window is in the settings of the spectrum:
@@ -112,6 +114,10 @@ Press **+** beside **MATH** and write a formula with the names of the channels, 
   `AI0 - AI4`: at 1,000 Hz, 50 Hz leaves up to 31 % of the signal, 5 Hz leaves 3 %, and a slow temperature leaves nothing that
   you can see. Two of the other inputs are at most 0.14 ms apart. The editor says it when a formula mixes the two groups. See
   [how exact the numbers are](signal-lab-accuracy.md#the-moment-of-a-sample).
+- `freq(AI0, 1, 2)` gives the frequency in Hz of the pulses on AI0. A pulse counts when the signal comes from below 1 and
+  goes above 2. Use it for a flow meter, a fan or a speed sensor: a water meter with 7.5 Hz for each liter a minute is
+  `freq(AI0, 1, 2.3) / 7.5`. The value is the mean of the last second, and 0 after ten seconds with no pulse. Sample at
+  least four times as fast as the pulses come. With fewer than three samples for a pulse there is no result.
 - A recording has the channels, and not the result.
 - When you delete a math channel, its alarms go too. The app asks first.
 
@@ -127,6 +133,24 @@ before the alarm ends. Two or three times the noise is a good start. The histogr
 An alarm can also play a sound and show a notification of your computer or phone. Both are off until you turn
 them on beside **ALARMS**. There is one notification for an alarm until you close its notice, and at most one sound
 in 5 seconds.
+
+### Let an alarm do something
+
+An alarm can **start a recording**, and it can **switch a digital output**, for example a fan at 3 V.
+
+1. In **Channels**, set the digital channel to **OUTPUT**.
+2. Open the alarm, select the channel under **SWITCH**, and its level during the alarm under **TO**.
+3. **AFTER THE ALARM** says if the output switches back.
+4. **NO SIGNAL** says what the output gets when the stream stops, or is silent for 5 seconds. Choose the level at
+   which nothing can go wrong. Many relay boards are on at LOW.
+
+When you switch **REC** off yourself, no alarm starts a recording again until the next **START**.
+
+The alarm works only while the app streams. If the connection breaks or the app crashes, the board keeps the last
+level. So do not use an alarm where a failure can hurt somebody or break something.
+
+For a heater, make two alarms on one sensor, both with **Keep it** after the alarm: below 2 V to HIGH, and above
+3 V to LOW.
 
 ## After the test: Logged Data
 
