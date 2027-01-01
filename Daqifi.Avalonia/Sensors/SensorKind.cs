@@ -63,7 +63,8 @@ public sealed record SensorKind
         new()
         {
             Name = "4-20 mA transmitter",
-            Help = "Connect a resistor from the input to GND and lead the current of the transmitter through it. 250 ohm gives 1 to 5 V.",
+            Help = "Connect a resistor from the input to GND and lead the current of the transmitter through it. 250 ohm gives 1 to 5 V. "
+                + "A broken wire gives a value below the one at 4 mA: set an alarm for it.",
             Fields =
             [
                 new("r", "Resistor", "Ω", 250, IsPositive: true),
@@ -143,7 +144,8 @@ public sealed record SensorKind
     private static SensorKind Thermistor(string name, string help, Func<IReadOnlyDictionary<string, double>, string> ratio) => new()
     {
         Name = name,
-        Help = help + " R25 and Beta are in its data sheet.",
+        Help = help + " R25 and Beta are in its data sheet. With a broken wire the app shows a value far too cold, or none: "
+            + "set an alarm for too cold also where only heat matters.",
         Unit = "°C",
         Fields =
         [

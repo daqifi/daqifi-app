@@ -39,6 +39,24 @@ public class SensorSetupTests
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
     }
 
+    /// <summary>The help of these sensors says that an alarm for a low value finds a broken wire. The input then has no voltage, or the supply's.</summary>
+    [Theory]
+    [InlineData("4-20 mA transmitter", 0, -25)]
+    [InlineData("NTC thermistor to the supply", 0, -273.15)]
+    [InlineData("NTC thermistor to the supply", 0.002, -81.925)]
+    [InlineData("NTC thermistor to GND", 3.3, -273.15)]
+    [InlineData("NTC thermistor to GND", 3.298, -81.925)]
+    public void A_broken_wire_gives_a_value_far_too_low(string name, double volts, double expected)
+    {
+        var setup = Setup(name, out var channel);
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = volts };
+
+        Assert.Equal(expected, channel.ActiveSample.Value, 3);
+        Assert.Contains("broken wire", setup.Kind.Help);
+    }
+
     /// <summary>
     /// What a circuit gives on an input with 20 kΩ to GND, worked out from the circuit itself. Without the load, 25 °C
     /// was 34.4 °C or 16.1 °C, and 12 V was 9.23 V.
