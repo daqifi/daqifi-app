@@ -413,15 +413,14 @@ public class DaqifiSettings
 
     /// <summary>
     /// Records the inputs that are on for the board <paramref name="serial"/>, and saves them. An
-    /// empty set removes the entry. Saves only when something changed. Best effort: a failed save
-    /// is logged.
+    /// empty set removes the entry. Saves each time, also a set that this copy of the app saved
+    /// before: another copy can have saved a different one since. Best effort: a failed save is logged.
     /// </summary>
     internal void RememberChannelSet(string serial, IReadOnlyCollection<(ChannelType Type, int Index)> selected)
     {
         var set = selected.Order().ToList();
         lock (_channelSetBySerial)
         {
-            if (set.SequenceEqual(_channelSetBySerial.GetValueOrDefault(serial) ?? [])) { return; }
             if (set.Count == 0) { _channelSetBySerial.Remove(serial); }
             else { _channelSetBySerial[serial] = set; }
         }

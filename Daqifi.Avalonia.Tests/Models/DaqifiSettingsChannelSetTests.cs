@@ -51,6 +51,30 @@ public sealed class DaqifiSettingsChannelSetTests
         Assert.NotNull(Restarted().RememberedChannelSet("SN-B"));
     }
 
+    /// <summary>Two copies of the app used the same board. The set of the last use counts, also when this copy knew it already.</summary>
+    [Fact]
+    public void The_last_set_of_a_board_wins_over_the_one_of_another_copy()
+    {
+        var copyA = Restarted();
+        var copyB = Restarted();
+        copyA.RememberChannelSet("SN-A", [(ChannelType.Analog, 1)]);
+        copyB.RememberChannelSet("SN-A", [(ChannelType.Analog, 2)]);
+        copyA.RememberChannelSet("SN-A", [(ChannelType.Analog, 1)]);
+
+        Assert.Equal([(ChannelType.Analog, 1)], Restarted().RememberedChannelSet("SN-A")!);
+    }
+
+    [Fact]
+    public void A_clear_removes_the_set_that_another_copy_wrote()
+    {
+        var copyA = Restarted();
+        Restarted().RememberChannelSet("SN-A", [(ChannelType.Analog, 2)]);
+
+        copyA.RememberChannelSet("SN-A", []);
+
+        Assert.Null(Restarted().RememberedChannelSet("SN-A"));
+    }
+
     [Fact]
     public void A_damaged_entry_is_skipped()
     {
