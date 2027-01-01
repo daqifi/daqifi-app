@@ -103,11 +103,19 @@ public partial class DaqifiViewModel
     internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null)
     {
         const string where = "open Logged Data, DAQiFi SD CARD.";
-        if (log.LostShare is { } lost)
+        if (log.Loss is { } loss)
         {
-            var share = lost < 0.01 ? "less than 1 %" : $"about {Math.Min(99, Math.Round(lost * 100))} %";
-            return $"A part of the log on the SD card{(device is null ? "" : $" of {device}")} is missing: the device could not write " +
-                   $"{share} of it. If this happens again, record with Stream to App. To get the rest, {where}";
+            const string next = "If this happens again, record with Stream to App.";
+            var card = device is null ? "the SD card" : $"the SD card of {device}";
+            if (loss.IsAll) { return $"The log is not on {card}: the device could not write to it. {next} To check the card, {where}"; }
+
+            var part = loss.Share switch
+            {
+                null => "all of it",
+                < 0.01 => "less than 1 % of it",
+                { } share => $"about {Math.Min(99, Math.Round(share * 100))} % of it"
+            };
+            return $"A part of the log on {card} is missing: the device could not write {part}. {next} To get the rest, {where}";
         }
 
         return log.AtMost is { } atMost
@@ -140,8 +148,8 @@ public partial class DaqifiViewModel
                 shortest = devices.Zip(logs)
                     .Where(pair => pair.Second is not null)
                     .Select(pair => ((IStreamingDevice Device, ShortSdLog Log)?)(pair.First, pair.Second!.Value))
-                    .OrderBy(pair => pair!.Value.Log.AtMost ?? (pair.Value.Log.LostShare is null ? TimeSpan.Zero : TimeSpan.MaxValue))
-                    .ThenByDescending(pair => pair!.Value.Log.LostShare)
+                    .OrderBy(pair => pair!.Value.Log.AtMost ?? (pair.Value.Log.Loss is null ? TimeSpan.Zero : TimeSpan.MaxValue))
+                    .ThenByDescending(pair => pair!.Value.Log.Loss is { } loss ? loss.IsAll ? 1 : loss.Share ?? 0 : 0)
                     .FirstOrDefault();
             }
         }

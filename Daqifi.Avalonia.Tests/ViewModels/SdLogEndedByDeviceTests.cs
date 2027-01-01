@@ -90,9 +90,9 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
     /// <param name="cardBytes">
     /// Written to the card since the last start on the board. A stream to a program leaves 0.
     /// </param>
-    private static string StatsAfter(TimeSpan recorded, int rateHz = RateHz, long cardBytes = 1_048_576, long lostBytes = 0, long allBytes = 75_964) => string.Create(
+    private static string StatsAfter(TimeSpan recorded, int rateHz = RateHz, long cardBytes = 1_048_576, long lostBytes = 0, long? allBytes = 75_964) => string.Create(
         CultureInfo.InvariantCulture,
-        $"TotalSamplesStreamed=1\r\nTotalBytesStreamed={allBytes}\r\nSdDroppedBytes={lostBytes}\r\nTimerISRCalls={(long)(recorded.TotalSeconds * rateHz)}\r\nSdBytesWritten={cardBytes}\r\nSampleLossPercent=0\r\n");
+        $"TotalSamplesStreamed=1\r\n{(allBytes is null ? "" : $"TotalBytesStreamed={allBytes}\r\n")}SdDroppedBytes={lostBytes}\r\nTimerISRCalls={(long)(recorded.TotalSeconds * rateHz)}\r\nSdBytesWritten={cardBytes}\r\nSampleLossPercent=0\r\n");
 
     [Fact]
     public async Task A_log_that_the_device_ended_by_itself_is_a_warning_with_the_time_that_it_recorded()
@@ -125,21 +125,38 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
     /// The first numbers are from a real board, one minute at 100 Hz.
     /// </summary>
     [Theory]
-    [InlineData(18_399, 75_964, "about 24 %")]
-    [InlineData(1, 75_964, "less than 1 %")]
-    [InlineData(75_964, 75_964, "about 99 %")]
-    public async Task A_log_with_gaps_is_a_warning_with_the_part_that_is_missing(long lostBytes, long allBytes, string part)
+    [InlineData(18_399, 75_964L, "about 24 % of it")]
+    [InlineData(1, 75_964L, "less than 1 % of it")]
+    [InlineData(75_900, 75_964L, "about 99 % of it")]
+    [InlineData(75_964, 75_964L, "all of it")] // but the card has data, so the counters do not fit
+    [InlineData(18_399, 0L, "all of it")]
+    [InlineData(18_399, null, "all of it")]
+    public async Task A_log_with_gaps_is_a_warning_with_the_part_that_is_missing(long lostBytes, long? allBytes, string part)
     {
         _stats = StatsAfter(TimeSpan.FromMinutes(1), lostBytes: lostBytes, allBytes: allBytes);
 
         RecordFor(TimeSpan.FromMinutes(1));
 
         Assert.Equal(
-            $"A part of the log on the SD card is missing: the device could not write {part} of it. If this happens again, record with " +
+            $"A part of the log on the SD card is missing: the device could not write {part}. If this happens again, record with " +
             "Stream to App. To get the rest, open Logged Data, DAQiFi SD CARD.",
             await AnswerAsync());
         Assert.True(_viewModel.IsRecordingOutcomeWarning);
         Assert.True(_viewModel.CanOpenRecordingOutcome);
+    }
+
+    [Fact]
+    public async Task A_short_log_that_did_not_reach_the_card_does_not_promise_a_rest()
+    {
+        _stats = StatsAfter(TimeSpan.FromSeconds(4), cardBytes: 0, lostBytes: 5_000, allBytes: 5_000);
+
+        RecordFor(TimeSpan.FromSeconds(4));
+
+        Assert.Equal(
+            "The log is not on the SD card: the device could not write to it. If this happens again, record with Stream to App. " +
+            "To check the card, open Logged Data, DAQiFi SD CARD.",
+            await AnswerAsync());
+        Assert.True(_viewModel.IsRecordingOutcomeWarning);
     }
 
     /// <summary>A full card loses the last bytes too. The time that the log holds says more than they do.</summary>

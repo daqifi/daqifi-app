@@ -358,7 +358,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 
         _shell.StreamToggleCommand.Execute(null);
 
-        await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(null, 0.24)), saw: () => _shell.Status);
+        await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(null, new SdLogLoss(0.24))), saw: () => _shell.Status);
     }
 
     /// <summary>The answer about the last log must not replace what the next start says.</summary>
