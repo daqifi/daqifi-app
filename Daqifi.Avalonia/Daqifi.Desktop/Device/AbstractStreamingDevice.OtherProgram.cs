@@ -53,7 +53,7 @@ public abstract partial class AbstractStreamingDevice
     /// <exception cref="OperationCanceledException">The caller cancelled.</exception>
     internal async Task<bool> IsTakenByAnotherProgramAsync(CancellationToken cancellationToken = default)
     {
-        var framesArrive = IsStreaming && Environment.TickCount64 - Interlocked.Read(ref _ownFrameSeenAt)
+        var framesArrive = IsStreaming && StreamTicks() - Interlocked.Read(ref _ownFrameSeenAt)
             <= OwnStreamLimitMilliseconds(RunningStreamingFrequency);
         return !framesArrive && await AskTheBoardAsync(cancellationToken).ConfigureAwait(false) == OtherProgramUse.Known;
     }

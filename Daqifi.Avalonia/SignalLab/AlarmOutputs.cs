@@ -1,6 +1,8 @@
+using System.Diagnostics;
 using Daqifi.Core.Automation;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
@@ -33,8 +35,23 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         /// <summary>The last level that went to the board in this run.</summary>
         public bool? Sent { get; set; }
 
-        /// <summary>The level before <see cref="Sent"/>, if that one went out because of silence.</summary>
-        public bool? BeforeSilence { get; set; }
+        /// <summary>The level before <see cref="Sent"/>, until the board sends something after it. Until then it is possibly still there.</summary>
+        public bool? Before { get; set; }
+
+        /// <summary>The level that the user was told not to be sure about. Its pin shows UNKNOWN until the board sends again.</summary>
+        public bool? Doubted { get; set; }
+
+        /// <summary>The board of the output. It stays here when the app gives the board up.</summary>
+        public IStreamingDevice? Board { get; set; }
+
+        /// <summary>The frames that came from <see cref="Board"/> when <see cref="Sent"/> went out, and when that was.</summary>
+        public long Frames { get; set; }
+        public long SentAt { get; set; }
+
+        /// <summary>A frame that came since then shows that the link is good, and it takes the commands in their order.</summary>
+        public bool IsHeard => Board is { } board && board.ReceivedStreamFrameCount != Frames;
+
+        public void Forget() => (Sent, Before, Doubted) = (null, null, null);
 
         public bool HasFailed { get; set; }
     }
@@ -141,6 +158,26 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
             End(pin, line);
             SetProblem(pin, "stopped by an error");
         }
+
+        foreach (var (pin, line) in _lines) { CheckBoard(pin, line); }
+    }
+
+    /// <summary>
+    /// A dead link takes commands without an error. So the user is told when the board still sends nothing some seconds
+    /// after the app gave the output another level, and not only when the app gives the board up.
+    /// </summary>
+    private void CheckBoard(SignalKey pin, Line line)
+    {
+        if (line.IsHeard)
+        {
+            if (line.Doubted is { } level) { PinOf(pin)?.ShowLevelOfBoard(level); }
+            (line.Before, line.Doubted) = (null, null);
+        }
+        else if (line is { Sent: { } sent, Before: not null, Board.IsStreamSilent: true }
+            && (line.Task.IsSilent || Stopwatch.GetElapsedTime(line.SentAt) >= (silence ?? Silence)))
+        {
+            Tell(pin, line, sent);
+        }
     }
 
     private void Begin()
@@ -148,7 +185,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         foreach (var (pin, line) in _lines)
         {
             if (line.HasFailed) { continue; }
-            (line.Sent, line.BeforeSilence) = (null, null);
+            line.Forget();
             SetProblem(pin, string.Empty);
             line.Task.Begin(engine);
         }
@@ -157,31 +194,51 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     private void End(SignalKey pin, Line line)
     {
         line.Task.EndNow();
-        if (line.Task.TakeLevel() is { } level) { Drive(pin, line, level); }
-        (line.Sent, line.BeforeSilence) = (null, null);
+        var level = line.Task.TakeLevel();
+        // A frame from before this moment says nothing about a level that goes out now.
+        var isSilent = line.Task.IsSilent || (PinOf(pin)?.Owner ?? line.Board)?.IsStreamSilent == true;
+        if (level is { } last) { Drive(pin, line, last, isSilent); }
+        else if (isSilent && line.Sent is { } sent && !line.IsHeard) { Tell(pin, line, sent); }
+        line.Forget();
     }
 
-    private void Drive(SignalKey pin, Line line, bool level)
+    /// <param name="isSilent">Nobody looks after this, so a silent board is told now.</param>
+    private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false)
     {
+        if (line.IsHeard) { (line.Before, line.Doubted) = (null, null); }
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
-        // A dead link is silent first, and takes commands without an error, also while the app gives the device up. So
-        // after a silence that never ended, the last sure level is the one from before it.
-        var last = line.Task.IsSilent && line.BeforeSilence is { } before ? before
-            : problem == NotConnected ? line.Sent : null;
-        if (problem is "" or NotConnected && last is { } isHigh && isHigh != level)
-        {
-            // One time: the stop of the run, which comes after this, must not tell it again.
-            (line.Sent, line.BeforeSilence) = (null, null);
-            LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(isHigh)}: the device did not answer when the app set it to {Written(level)}. "
-                + "Check what is connected to it.");
-        }
-
+        if (problem == NotConnected) { Tell(pin, line, level); }
         if (problem.Length > 0) { return; }
         // A noisy signal can switch for hours: the first one of a run is enough for the log.
         if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {pin.Name} to {Written(level)}."); }
-        line.BeforeSilence = line.Task.IsSilent && line.Sent != level ? line.Sent : null;
+        if (line.Sent != level) { line.Before = line.Sent; }
         line.Sent = level;
+        line.Board = PinOf(pin)?.Owner;
+        (line.Frames, line.SentAt) = (line.Board?.ReceivedStreamFrameCount ?? 0, Stopwatch.GetTimestamp());
+        // The pin shows each level that goes out, also into a link that is known to be dead.
+        if (line.Doubted is not null) { Doubt(pin, line, level); }
+        if (isSilent) { Tell(pin, line, level); }
+    }
+
+    /// <summary>
+    /// The app gave the output <paramref name="level"/>, and nobody knows if the board got it. Tells the user when the
+    /// output can still have the other one.
+    /// </summary>
+    private void Tell(SignalKey pin, Line line, bool level)
+    {
+        if ((line.Before ?? line.Sent) is not { } last || last == level) { return; }
+        // One time: the stop of the run, which comes after this, must not tell it again.
+        (line.Sent, line.Before) = (level, null);
+        Doubt(pin, line, level);
+        LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(last)}: the device did not answer when the app set it to {Written(level)}. "
+            + "Check what is connected to it.");
+    }
+
+    private void Doubt(SignalKey pin, Line line, bool level)
+    {
+        line.Doubted = level;
+        PinOf(pin)?.ShowLevelOfBoard(null);
     }
 
     private DigitalChannel? PinOf(SignalKey key) => Pins().FirstOrDefault(p => KeyOf(p) == key) as DigitalChannel;
