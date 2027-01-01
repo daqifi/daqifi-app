@@ -4,7 +4,7 @@
   "name": "Vibration monitor",
   "summary": "Shows how much a motor, a fan or a pump vibrates, with a ready-made sensor board, so that you can compare it each month.",
   "isStartingPoint": true,
-  "rate": 10000,
+  "rate": 7000,
   "inputs": [
     {
       "terminal": "AI4",
@@ -63,7 +63,7 @@
   "notes": [
     "Mount and wire it only while the machine is off and locked. Keep cables away from moving parts, and open no cover with mains voltage behind it.",
     "A magnet can fly off a fast shaft. Use the magnet sensor only on slow shafts.",
-    "Connect over USB. At a lower rate than 10,000 samples a second, fast vibration can show as a slow one.",
+    "Connect over USB. Vibration above 3,500 Hz can show as a slow one, and at a lower rate this starts earlier.",
     "Screw or glue the vibration board onto bare, stiff metal near a bearing, with a thin insulating layer under it.",
     "Record 30 seconds on a good day, and look at the spectrum of Vibration in the signal lab. Do it again each month at the same speed and load.",
     "It finds imbalance, a bent shaft and loose parts. It does not find early bearing damage."
