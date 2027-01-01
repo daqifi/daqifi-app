@@ -109,14 +109,15 @@ public partial class LoggedSessionsMobileView : UserControl
     // The VM owns the export logic but not the platform picker; the view (which has
     // the TopLevel) supplies the resolvers via StorageProvider — the same
     // cross-platform pickers the desktop loggers use. A single session exports to a
-    // picked FILE; "Export all" exports one CSV per session into a picked FOLDER
-    // (mirrors the desktop, which writes {session}.csv per session into a directory).
+    // picked FILE; "Export all" exports one file per session into a picked FOLDER
+    // (mirrors the desktop, which writes one file per session into a directory).
     private void WireResolver()
     {
         if (DataContext is LoggedSessionsMobileViewModel vm)
         {
             vm.SaveFileResolver = SaveFileAsync;
-            vm.SaveWorkbookResolver = SaveWorkbookAsync;
+            vm.SaveTypeResolver = SaveTypeAsync;
+            vm.FileTypeResolver = vm.FileTypeChoice.ShowAsync;
             vm.SaveFolderResolver = SaveFolderAsync;
             vm.ShareAnchorResolver = () => _lastTap is { } tap ? new Rect(tap, new Size(1, 1)) : null;
         }
@@ -129,11 +130,11 @@ public partial class LoggedSessionsMobileView : UserControl
     // which the VM read as a cancel — so export wrote nothing and said nothing (#587). The VM
     // writes through the item's own stream (StorageExportWriter).
     private Task<IStorageFile?> SaveFileAsync(string suggestedName) =>
-        SaveFileAsync(suggestedName, "Export logged data", "CSV", ExportFileNamer.CsvExtension, "text/csv");
+        SaveTypeAsync(suggestedName, ExportFileType.Csv);
 
-    private Task<IStorageFile?> SaveWorkbookAsync(string suggestedName) =>
-        SaveFileAsync(suggestedName, "Save spreadsheet", "Excel workbook", ExportFileType.Workbook.Extension,
-            LoggedSessionsMobileViewModel.WorkbookMimeType);
+    private Task<IStorageFile?> SaveTypeAsync(string suggestedName, ExportFileType type) =>
+        SaveFileAsync(suggestedName, type == ExportFileType.Workbook ? "Save spreadsheet" : "Export logged data", type.Name, type.Extension,
+            LoggedSessionsMobileViewModel.MimeType(type));
 
     private async Task<IStorageFile?> SaveFileAsync(string suggestedName, string title, string typeName, string extension, string mimeType)
     {

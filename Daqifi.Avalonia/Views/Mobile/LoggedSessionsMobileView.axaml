@@ -362,7 +362,7 @@
                             ToolTip.Tip="Open in a spreadsheet">
                       <i:Icon Value="mdi-table-large" FontSize="16" />
                     </Button>
-                    <!-- Share (#1019): the CSV to the system share sheet. An icon, like Delete, so the
+                    <!-- Share (#1019): a file to the system share sheet. An icon, like Delete, so the
                          row keeps its width on a narrow phone. Hidden where the head registers no
                          share sheet (desktop). -->
                     <Button Theme="{StaticResource PillButton}"
@@ -701,5 +701,6 @@
     <!-- The question before a delete or a delete of all sessions, topmost. -->
     <mobile:ConfirmQuestion Grid.RowSpan="2" ZIndex="40" DataContext="{Binding ConfirmOverlay}" />
     <mobile:SpreadsheetChoice Grid.RowSpan="2" ZIndex="40" DataContext="{Binding SpreadsheetChoice}" />
+    <mobile:FileTypeChoice Grid.RowSpan="2" ZIndex="40" DataContext="{Binding FileTypeChoice}" />
   </views:CoverGrid>
 </UserControl>

@@ -1,0 +1,55 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:exporter="using:Daqifi.Desktop.Exporter"
+             xmlns:view="using:Daqifi.Desktop.View"
+             x:Class="Daqifi.Avalonia.Views.Mobile.FileTypeChoice"
+             x:DataType="mobile:FileTypeChoiceViewModel"
+             x:CompileBindings="True"
+             IsVisible="{Binding IsOpen, FallbackValue=False}" view:BusyCover.IsQuestion="True"
+             KeyboardNavigation.TabNavigation="Cycle">
+  <!-- Looks and closes like SpreadsheetChoice. -->
+  <Grid Background="{DynamicResource Scrim}">
+    <Button Command="{Binding CloseCommand}"
+            AutomationProperties.AccessibilityView="Raw" Focusable="False"
+            Background="Transparent" BorderThickness="0"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+    <Border Background="{DynamicResource SurfaceRaised}"
+            BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+            CornerRadius="14" MaxWidth="340" Margin="16,8" Padding="0,4"
+            VerticalAlignment="Center">
+      <ScrollViewer x:Name="CardScroll">
+        <StackPanel Margin="20,14" Spacing="8">
+          <TextBlock Text="{Binding Title}" TextWrapping="Wrap" FontWeight="Bold"
+                     FontSize="{DynamicResource FontSizeTitle}" Foreground="{DynamicResource TextPrimary}" />
+          <ItemsControl ItemsSource="{Binding Types}">
+            <ItemsControl.ItemsPanel>
+              <ItemsPanelTemplate>
+                <StackPanel Spacing="8" />
+              </ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+              <DataTemplate x:DataType="exporter:ExportFileType">
+                <Button Theme="{StaticResource PillButton}" MinHeight="44" Padding="14,6"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        AutomationProperties.Name="{Binding}"
+                        Command="{Binding $parent[mobile:FileTypeChoice].((mobile:FileTypeChoiceViewModel)DataContext).PickCommand}"
+                        CommandParameter="{Binding}">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Name}" TextWrapping="Wrap" FontSize="{DynamicResource FontSizeBody}" />
+                    <TextBlock Text="{Binding UsedIn}" TextWrapping="Wrap"
+                               IsVisible="{Binding UsedIn, Converter={x:Static ObjectConverters.IsNotNull}}"
+                               FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+                  </StackPanel>
+                </Button>
+              </DataTemplate>
+            </ItemsControl.ItemTemplate>
+          </ItemsControl>
+          <Button Content="CANCEL" Theme="{StaticResource PillButton}" Command="{Binding CloseCommand}"
+                  IsCancel="{Binding IsOpen}"
+                  MinHeight="44" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

@@ -203,7 +203,18 @@ A **Web page** is one file that anybody can open in a browser, without the app a
 
 ![A recording as a web page](images/user-guide/web-page.png)
 
-**EXPORT ALL** makes one CSV file per recording in a folder that you choose.
+Four more types are for programs that analyze data. They are quicker to open than a CSV file, and they keep the units, the time zone and the name and serial number of the device:
+
+| File type | For | How to open it |
+| --- | --- | --- |
+| **HDF5** (.h5) | Python, and many other programs | `h5py.File("run.h5")["AI0"][:]` |
+| **MATLAB** (.mat) | MATLAB, GNU Octave | `load("run.mat"); plot(time, AI0)` |
+| **Parquet** (.parquet) | pandas, R, DuckDB, Spark | `pandas.read_parquet("run.parquet")` |
+| **TDMS** (.tdms) | LabVIEW, DIAdem | Open the file in DIAdem, or use **TDMS Read** in LabVIEW |
+
+The channels have the names that you gave them. In all four, the time since the start is there in seconds: the column is `seconds` in a Parquet file, and `time` in the others. For a long recording, HDF5 makes the smallest file.
+
+**EXPORT ALL** makes one file per recording in a folder that you choose.
 
 ## Signal lab
 
@@ -271,7 +282,7 @@ The phone app connects over WiFi. An Android phone can also use a USB-C cable wi
 
 Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
 
-Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The sensor setup is under **Channels**, as on the computer.
+Your recordings are in **Logged Data**. Tap one to see it, or tap **Export** and choose the type of file: CSV, HDF5, MATLAB, Parquet or TDMS. The button with the table opens it as a spreadsheet, and the one beside it shares it. The sensor setup is under **Channels**, as on the computer.
 
 ![A recording on the phone, and an alarm](images/user-guide/phone-more.png)
 
