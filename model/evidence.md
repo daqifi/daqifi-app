@@ -64,6 +64,13 @@ fix changes this file only, and never the text that a person approved.
 | INV-UPD-6 | Yes | `FirmwareUpdateOutcomeTests.The_success_dialog_names_the_version_from_the_post_restart_reply`, `FirmwareUpdateOutcomeTests.The_success_dialog_says_unknown_when_the_reply_has_no_version` |
 | INV-UPD-7 | Yes | `FirmwareUpdateOutcomeTests.Erased_settings_are_named_in_the_dialog_and_the_notification`, `FirmwareUpdateOutcomeTests.On_factory_wifi_an_erased_calibration_or_name_is_said`, `FirmwareUpdateOutcomeTests.Unknown_settings_give_the_cautious_text` |
 | INV-UPD-8 | Yes | `QuitDuringRunTests.Cancel_keeps_a_firmware_update_running`, `QuitDuringRunTests.Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device`, `QuitDuringRunTests.An_update_that_does_not_end_cannot_block_the_quit` |
+| INV-CAL-1 | Partly | `FirmwareUpdateCalibrationTests.An_erased_calibration_is_restored_and_the_user_is_told` (the file is there when the write starts), `FirmwareUpdateCalibrationTests.When_the_calibration_cannot_be_read_the_user_decides`. Not for a board in firmware mode: see finding 13. |
+| INV-CAL-2 | Yes | `FirmwareUpdateCalibrationTests.When_the_calibration_cannot_be_read_the_user_decides`, `FirmwareUpdateCalibrationTests.A_board_with_no_calibration_leaves_no_file_and_no_text` |
+| INV-CAL-3 | Yes | `FirmwareUpdateCalibrationTests.A_file_of_another_board_is_never_used`, `FirmwareUpdateCalibrationTests.A_restore_does_not_send_the_file_of_another_board` |
+| INV-CAL-4 | Yes | `FirmwareUpdateCalibrationTests.A_calibration_that_differs_after_the_update_stays_and_the_file_is_kept_aside` |
+| INV-CAL-5 | Yes | `FirmwareUpdateCalibrationTests.A_second_update_restores_what_the_first_one_saved`, `FirmwareUpdateCalibrationTests.A_cancel_keeps_the_file_only_when_the_board_was_erased`, `FirmwareUpdateCalibrationTests.After_an_update_that_failed_the_next_connect_offers_the_calibration`, `FirmwareUpdateCalibrationTests.A_calibration_that_differs_after_the_update_stays_and_the_file_is_kept_aside` |
+| INV-CAL-6 | Yes | `FirmwareUpdateCalibrationTests.After_a_failed_restore_the_notification_restores_it`, `FirmwareUpdateCalibrationTests.After_an_update_that_failed_the_next_connect_offers_the_calibration` |
+| INV-CAL-7 | Yes | `FirmwareUpdateCalibrationTests.An_erased_calibration_is_restored_and_the_user_is_told`, `FirmwareUpdateCalibrationTests.After_a_failed_restore_the_notification_restores_it`, `FirmwareUpdateCalibrationTests.A_calibration_that_the_update_kept_is_not_mentioned`. The comparison of the values is in Core, with its own tests. |
 
 ## Findings
 
@@ -95,6 +102,8 @@ before a fix. The worst are first in each workflow.
     The app reads neither after the stop. It says "stopped", also when the log has holes. The MCP server of Core does say it.
 12. **A disconnect during a log to the card does not say that the log goes on.** The board records until something stops it. The next connect finds
     the log and asks.
+13. **An update of a board in firmware mode does not name the calibration.** The connection window writes firmware to such a board. It cannot be asked for
+    its calibration, so nothing is saved, and the app does not say that the calibration can be lost.
 
 Corrected since the comparison of 2026-12-24: the question before a connect takes a board ([#1628](https://github.com/daqifi/daqifi-app/pull/1628)), the free storage on
 the phone ([#1658](https://github.com/daqifi/daqifi-app/pull/1658)), "Import Complete" for an import of nothing

@@ -115,6 +115,15 @@ public class FirmwareUpdateCoordinator
     internal Func<SerialStreamingDevice, CancellationToken, Task<OtherProgramUse>> AskOtherProgramUse { get; init; } =
         (device, cancellationToken) => device.AskOtherProgramUseAsync(cancellationToken);
 
+    /// <summary>
+    /// Where the calibration of a board is read and restored; <c>null</c> when there is no way to. A test
+    /// whose device answers nothing replaces it.
+    /// </summary>
+    internal Func<IStreamingDevice, IAdcCalibrationBackup?> CalibrationOf { get; init; } =
+        device => (device as AbstractStreamingDevice)?.CalibrationBackup;
+
+    private readonly CalibrationKeeper _calibration;
+
     // A test override of Core's PostWifiBridgeEntryDelay, the pace of the WiFi bridge
     // confirmation. Null in production: Core's default applies. Since Core 2.1.0 the update reads
     // the device back to confirm the USB-to-WINC bridge (daqifi-core#879) instead of waiting a
@@ -243,6 +252,7 @@ public class FirmwareUpdateCoordinator
         _firmwareLogger = firmwareLogger ?? throw new ArgumentNullException(nameof(firmwareLogger));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
         _firmwareDataDirectory = firmwareDataDirectory ?? throw new ArgumentNullException(nameof(firmwareDataDirectory));
+        _calibration = new CalibrationKeeper(firmwareDataDirectory, appLogger);
         _wifiBridgeEntryPace = wifiUpdateModeSettleDelay;
         _watcher = watcher;
         _canFlashWifiModule = canFlashWifiModule ?? CanFlashWifiModule;
@@ -352,6 +362,8 @@ public class FirmwareUpdateCoordinator
         // Not after the write: by then the firmware on the device has changed.
         catch (InvalidDataException ex) when (!run.MainFirmwareWritten)
         {
+            // Core refuses the file before it sends anything to the board.
+            run.EndedFlashCondition = Pic32FlashCondition.NotChanged;
             _host.HasErrorOccured = true;
             _host.ShowFirmwareError(FirmwareFailureClassifier.ReportRefusedFile(ex, _appLogger));
         }
@@ -365,8 +377,20 @@ public class FirmwareUpdateCoordinator
         finally
         {
             _firmwareUpdateService.StateChanged -= run.OnFlashStateChanged;
+
+            // The board was not written, so it still has what the file has.
+            if (run.Calibration == CalibrationBeforeUpdate.Saved
+                && (!run.FlashStarted || run.EndedFlashCondition == Pic32FlashCondition.NotChanged))
+            {
+                _calibration.Discard(serialStreamingDevice.DeviceSerialNo);
+            }
+
             EndUpload();
             _host.DeviceBeingUpdated = null;
+            if (serialStreamingDevice.IsConnected)
+            {
+                OfferCalibrationRestore(serialStreamingDevice);
+            }
 
             // Consume any manual .hex selection so the auto/manual decision is a per-run input,
             // not sticky session state. A manual upload is intentionally PIC32-only (no WiFi),
@@ -398,6 +422,11 @@ public class FirmwareUpdateCoordinator
 
         /// <summary>The user chose a file: only the main firmware is written, not the WiFi module.</summary>
         public bool IsManual => Firmware.Release is null;
+
+        public CalibrationBeforeUpdate Calibration { get; set; } = CalibrationBeforeUpdate.Unknown;
+
+        /// <summary>Core was asked to write the main firmware.</summary>
+        public bool FlashStarted { get; set; }
 
         /// <summary>The write of the main firmware has completed.</summary>
         public bool MainFirmwareWritten { get; set; }
@@ -477,6 +506,13 @@ public class FirmwareUpdateCoordinator
         {
             return;
         }
+
+        if (await SaveCalibrationAsync(device, coreDevice, cancellationToken) is not { } saved)
+        {
+            return;
+        }
+
+        run.Calibration = saved;
 
         // The SD card pane can have started before this run took the device. It starts nothing after
         // that, so this is the last word.
@@ -587,6 +623,7 @@ public class FirmwareUpdateCoordinator
             // across the mode transition (issue #655). Passing it lets Core's post-reboot bootloader
             // search target the exact physical device even if another bootloader is sitting held.
             _firmwareUpdateService.StateChanged += run.OnFlashStateChanged;
+            run.FlashStarted = true;
             await _firmwareUpdateService.UpdateFirmwareAsync(
                 coreDevice,
                 firmwarePath,
@@ -600,8 +637,8 @@ public class FirmwareUpdateCoordinator
     }
 
     /// <summary>
-    /// The steps after the write of the main firmware: reads the version, updates the WiFi module,
-    /// reads the WiFi settings, and tells the user the result.
+    /// The steps after the write of the main firmware: reads the version, restores the calibration, updates the
+    /// WiFi module, reads the WiFi settings, and tells the user the result.
     /// </summary>
     private async Task CompleteUpdateAsync(
         UpdateRun run, DaqifiStreamingDevice coreDevice, BoardBeforeUpdate before, CancellationToken cancellationToken)
@@ -616,6 +653,12 @@ public class FirmwareUpdateCoordinator
         // The write has completed. A Cancel during this read must not report the run as
         // canceled: the device is already written. The version is then unknown (issues #566, #570).
         var reportedVersion = await ReadUnlessCanceledAsync(() => _readPostRestartVersion(coreDevice, cancellationToken));
+
+        // Before the WiFi step, which can fail and end the run. The user's Cancel does not stop this: the
+        // firmware is written, and without its calibration the board measures wrong values.
+        var (calibrationText, calibrationFailed) = run.Calibration is CalibrationBeforeUpdate.Saved or CalibrationBeforeUpdate.SavedEarlier
+            ? await RestoreCalibrationAfterUpdateAsync(device)
+            : (null, false);
 
         var wifiStep = run.IsManual ? WifiStepResult.Completed : await RunWifiStepAsync(device, cancellationToken);
 
@@ -649,7 +692,7 @@ public class FirmwareUpdateCoordinator
 
         // One name for the device in the dialog and in the notification (issues #644, #816).
         var deviceName = DeviceLabels.For(device);
-        var wifiText = SettingsAfterUpdate(coreDevice, before, networkAfterUpdate, deviceName);
+        var wifiText = SettingsAfterUpdate(run, coreDevice, before, networkAfterUpdate, deviceName);
         if (wifiText != null)
         {
             // The button is for a change of the WiFi settings, or when it is not known.
@@ -669,7 +712,7 @@ public class FirmwareUpdateCoordinator
         string?[] resultTexts =
         [
             FirmwareUpdateMessages.UpdateSucceeded(deviceName, before.Version, reportedVersion),
-            wifiStepText, wifiText
+            wifiStepText, calibrationText, wifiText
         ];
         var resultText = string.Join("\n\n", resultTexts.Where(text => text != null));
 
@@ -678,9 +721,10 @@ public class FirmwareUpdateCoordinator
             _host.HasErrorOccured = true;
             _host.ShowFirmwareError(resultText);
         }
-        else if (wifiStep == WifiStepResult.Canceled)
+        else if (wifiStep == WifiStepResult.Canceled || calibrationFailed)
         {
-            // As for a canceled write in UploadFirmwareAsync: a cancel is not a failure, so HasErrorOccured stays down.
+            // As for a canceled write in UploadFirmwareAsync: a cancel is not a failure, so HasErrorOccured stays down. Nor
+            // did the update fail when only the restore of the calibration did.
             _host.ShowFirmwareError(resultText);
         }
         else
@@ -692,13 +736,16 @@ public class FirmwareUpdateCoordinator
 
     /// <summary>What the user must know about the settings that the update changed, or null for nothing.</summary>
     private static string? SettingsAfterUpdate(
-        DaqifiStreamingDevice coreDevice, BoardBeforeUpdate before, ReportedNetworkSettings? networkAfterUpdate, string deviceName)
+        UpdateRun run, DaqifiStreamingDevice coreDevice, BoardBeforeUpdate before, ReportedNetworkSettings? networkAfterUpdate,
+        string deviceName)
     {
         // Without a status after the restart, Core still has the calibration and the name from before.
         var statusRead = networkAfterUpdate != null;
         return FirmwareUpdateMessages.WifiSettingsAfterUpdate(
             deviceName, before.Network, networkAfterUpdate,
-            calibrationErased: statusRead && before.UsesCalibration ? !UsesCalibration(coreDevice) : null,
+            // What the app read or restored itself needs no guess, and has its own text.
+            calibrationErased: run.Calibration != CalibrationBeforeUpdate.Unknown ? false
+                : statusRead && before.UsesCalibration ? !UsesCalibration(coreDevice) : null,
             erasedName: statusRead && string.IsNullOrWhiteSpace(coreDevice.Metadata.FriendlyName) ? before.Name : null);
     }
 
@@ -750,6 +797,136 @@ public class FirmwareUpdateCoordinator
             return WifiStepResult.Canceled;
         }
     }
+
+    /// <summary>
+    /// Saves the calibration of the board, because the write can erase it. When that does not work, the user
+    /// decides. Null when the user does not want to go on.
+    /// </summary>
+    private async Task<CalibrationBeforeUpdate?> SaveCalibrationAsync(
+        SerialStreamingDevice device, Daqifi.Core.Device.IStreamingDevice coreDevice, CancellationToken cancellationToken)
+    {
+        if (CalibrationOf(device) is not { } board)
+        {
+            return CalibrationBeforeUpdate.Unknown;
+        }
+
+        _host.FirmwareUpdateStatusText = SavingCalibrationStatus;
+        try
+        {
+            // The board refuses to show its calibration while it streams, and the user gave up the stream.
+            if (coreDevice.IsStreaming)
+            {
+                await coreDevice.StopStreamingAsync(cancellationToken);
+            }
+
+            return await _calibration.SaveAsync(board, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException && !cancellationToken.IsCancellationRequested)
+        {
+            _appLogger.Warning(ex, $"The calibration of {device.Name} could not be saved before the firmware update.");
+        }
+
+        return await _host.ConfirmFirmwareUpdateAsync(
+            FirmwareUpdateConfirmTitle, FirmwareUpdateMessages.CalibrationNotSaved(DeviceLabels.For(device)), cancellationToken)
+            ? CalibrationBeforeUpdate.Unknown
+            : null;
+    }
+
+    /// <summary>
+    /// Restores what the write erased. After a failure a notification offers to try again.
+    /// </summary>
+    /// <returns>What the user must know, with no text when the board kept its calibration.</returns>
+    private async Task<(string? Text, bool Failed)> RestoreCalibrationAfterUpdateAsync(SerialStreamingDevice device)
+    {
+        _host.FirmwareUpdateStatusText = RestoringCalibrationStatus;
+        var name = DeviceLabels.For(device);
+        try
+        {
+            var board = CalibrationOf(device) ?? throw new InvalidOperationException("The device is not connected.");
+            var restore = await _calibration.RestoreAsync(board, device.DeviceSerialNo, CancellationToken.None);
+            RemoveCalibrationNotification(device);
+            return (restore == CalibrationRestore.StillThere ? null : FirmwareUpdateMessages.CalibrationResult(name, restore), false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _appLogger.Error(ex, "The calibration could not be restored after the firmware update");
+            AddCalibrationNotification(device);
+            return (FirmwareUpdateMessages.CalibrationNotRestored(name), true);
+        }
+    }
+
+    /// <summary>
+    /// Offers to restore the calibration of a connected board, when an update saved it and did not bring it
+    /// back: the update failed after the erase, or the app ended. Call it on the UI thread.
+    /// </summary>
+    public void OfferCalibrationRestore(IStreamingDevice device)
+    {
+        // During an update the file is there too, and the update restores it.
+        if (!_host.IsFirmwareUploading && _calibration.HasSaved(device.DeviceSerialNo))
+        {
+            AddCalibrationNotification(device);
+        }
+    }
+
+    private bool _isRestoringCalibration;
+
+    /// <summary>Restores the saved calibration of a connected board, from the button of the notification.</summary>
+    internal async Task RestoreSavedCalibrationAsync(IStreamingDevice device)
+    {
+        if (_isRestoringCalibration || _host.IsFirmwareUploading || _host.RefusedCalibrationRestore())
+        {
+            return;
+        }
+
+        _isRestoringCalibration = true;
+        var name = DeviceLabels.For(device);
+        try
+        {
+            var board = CalibrationOf(device) ?? throw new InvalidOperationException("The device is not connected.");
+            var restore = await _calibration.RestoreAsync(board, device.DeviceSerialNo, CancellationToken.None);
+            RemoveCalibrationNotification(device);
+            _host.ShowFirmwareUpdateSucceeded(FirmwareUpdateMessages.CalibrationResult(name, restore));
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            _appLogger.Error(ex, "The saved calibration could not be restored");
+            _host.ShowFirmwareError(FirmwareUpdateMessages.CalibrationNotRestored(name));
+        }
+        finally
+        {
+            _isRestoringCalibration = false;
+        }
+    }
+
+    private void AddCalibrationNotification(IStreamingDevice device)
+    {
+        if (_host.Notifications.Any(notice => IsCalibrationNotificationOf(notice, device)))
+        {
+            return;
+        }
+
+        _host.Notifications.Add(new Notifications
+        {
+            Message = FirmwareUpdateMessages.CalibrationWaits(DeviceLabels.For(device)),
+            DeviceSerialNo = device.DeviceSerialNo,
+            IsCalibrationToRestore = true,
+            ActionText = FirmwareUpdateMessages.RestoreCalibrationActionText,
+            Action = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(() => RestoreSavedCalibrationAsync(
+                // The board can have connected again since, as another object.
+                _host.ConnectedDevices.FirstOrDefault(other => DeviceSerials.SameDevice(other.DeviceSerialNo, device.DeviceSerialNo)) ?? device)),
+        });
+    }
+
+    private void RemoveCalibrationNotification(IStreamingDevice device)
+    {
+        foreach (var notice in _host.Notifications.Where(notice => IsCalibrationNotificationOf(notice, device)).ToList())
+        {
+            _host.Notifications.Remove(notice);
+        }
+    }
+
+    private static bool IsCalibrationNotificationOf(Notifications notice, IStreamingDevice device) =>
+        notice.IsCalibrationToRestore && DeviceSerials.SameDevice(notice.DeviceSerialNo, device.DeviceSerialNo);
 
     /// <summary>
     /// Settles the outdated-firmware notification and
@@ -1037,9 +1214,15 @@ public class FirmwareUpdateCoordinator
                $"New version: {target}\n\n" +
                "The update takes approximately 1 minute. The device restarts during the update. " +
                "Do not disconnect the USB cable during the update.\n\n" +
-               "The update can erase the WiFi settings and the calibration of the device. " +
-               "After the update, set the WiFi settings again.";
+               "The update can erase the WiFi settings of the device. After the update, set them again. " +
+               "The app saves the calibration before the update and restores it if the update erases it.";
     }
+
+    /// <summary>The status line while the app reads the calibration, some seconds before the write.</summary>
+    internal const string SavingCalibrationStatus = "Saving the calibration of the device...";
+
+    /// <summary>The status line while the app looks at the calibration after the restart, and restores it.</summary>
+    internal const string RestoringCalibrationStatus = "Checking the calibration of the device...";
 
     /// <summary>
     /// The status line while the coordinator reads the WiFi settings of the restarted device

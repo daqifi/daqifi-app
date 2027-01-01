@@ -213,6 +213,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// </summary>
     protected CoreStreamingDevice? CoreDevice { get; set; }
 
+    /// <summary>Reads and restores the calibration that the connected board has stored.</summary>
+    internal Daqifi.Core.Device.IAdcCalibrationBackup? CalibrationBackup => CoreDevice as Daqifi.Core.Device.IAdcCalibrationBackup;
+
     /// <summary>
     /// Core streaming device used for SD card operations (USB devices only).
     /// </summary>

@@ -80,6 +80,7 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
             readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
         {
             // The devices here answer nothing, so the real question would wait.
+            CalibrationOf = _ => null,
             AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
 
@@ -299,7 +300,8 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Contains("approximately 1 minute", message);
         Assert.Contains("The device restarts during the update.", message);
         Assert.Contains("Do not disconnect the USB cable", message);
-        Assert.Contains("can erase the WiFi settings and the calibration", message);
+        Assert.Contains("can erase the WiFi settings", message);
+        Assert.Contains("saves the calibration before the update", message);
     }
 
     /// <summary>An auto-update names the release resolved for it.</summary>

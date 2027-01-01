@@ -384,3 +384,61 @@ storyline "Update the firmware" after "Connect a board" {
     ui Update Result Dialog @Experimenter
   }
 }
+
+storyline "Keep the calibration" after "Update the firmware" {
+  slice "Save Calibration" {
+    translation Update Run
+    command Save Calibration note "slices/save-calibration.md" {
+      board
+    }
+    oneof {
+      event Calibration Saved @Board {
+        board
+        calibration assigned
+      }
+      event Calibration Not Saved @Board {
+        board
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Calibration To Restore" {
+    view Calibration To Restore from "Calibration Saved", "Firmware Installed", "Update Failed" note "slices/save-calibration.md" {
+      board
+      calibration
+    }
+  }
+
+  slice "Restore Calibration" {
+    processor Calibration Keeper from "Calibration To Restore"
+    command Restore Calibration note "slices/save-calibration.md" {
+      board
+      calibration
+    }
+    oneof {
+      event Calibration Restored @Board {
+        board
+        "calibration on the board" assigned
+      }
+      event Calibration Kept @Board {
+        board
+        "calibration on the board" assigned
+      }
+      event Restore Failed @Board {
+        board
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Calibration Result" {
+    view Calibration Result from "Calibration Not Saved", "Calibration Restored", "Calibration Kept", "Restore Failed" note "slices/save-calibration.md" {
+      board
+      "calibration on the board"
+      reason
+      "next step" derived
+    }
+    ui Calibration Notice @Experimenter
+  }
+}

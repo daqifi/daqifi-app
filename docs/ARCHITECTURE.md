@@ -157,6 +157,7 @@ folder in the local application data of the user.
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
 | `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json` | the class with the same purpose |
+| The files in the folder CalibrationBackups | `CalibrationKeeper`: the calibration of a board, from before its firmware update until it is on the board again |
 | `Logs/DAQifiAppLog.log` | `AppLogger` |
 
 **Set `DAQIFI_DATA_DIR` to an empty folder when you run the app for a test.** Use a full path.
@@ -272,6 +273,6 @@ missing part is there:
 | The Excel workbook, and the button that opens a session in a spreadsheet | `WorkbookExporter` (what is in it), `WorkbookFile` (the file format), `ExportDialogViewModel.Workbook.cs`, `LoggedSessionsMobileViewModel` (phone) |
 | A data file for analysis programs (HDF5) | `ExportFileType` (the list of types), `ResearchExporter` (the rows), `ResearchRecording` (what the file says about the recording), `Hdf5RecordingFile` (where a program finds what), `Hdf5File` (the file format) |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
-| Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |
+| Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `CalibrationKeeper` (saves the calibration, restores it), `AppUpdateViewModel`, `VelopackAppUpdateService` |
 | Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |
 | A platform function on a phone | the interface in `Daqifi.Avalonia/Services`, and its class in the head |

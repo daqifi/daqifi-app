@@ -658,7 +658,10 @@ public sealed class BoardInUseByAnotherProgramTests : IDisposable
             host, updates, new FakeFirmwareDownloadService(), NullLogger<FirmwareUpdateService>.Instance,
             new RecordingAppLogger(), _directory, wifiUpdateModeSettleDelay: TimeSpan.Zero, canFlashWifiModule: false,
             readPostRestartVersion: (_, _) => Task.FromResult<string?>("3.10.0"),
-            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null));
+            readPostRestartNetworkSettings: (_, _) => Task.FromResult<ReportedNetworkSettings?>(null))
+        {
+            CalibrationOf = _ => null
+        };
         return (coordinator, host, updates);
     }
 

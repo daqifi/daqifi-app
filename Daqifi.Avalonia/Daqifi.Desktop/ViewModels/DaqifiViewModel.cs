@@ -2034,6 +2034,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         foreach (var connectedDevice in ConnectionManager.Instance.ConnectedDevices)
         {
             Firmware.MarkIfOutdated(connectedDevice);
+            Firmware.OfferCalibrationRestore(connectedDevice);
 
             ConnectedDevices.Add(connectedDevice);
 

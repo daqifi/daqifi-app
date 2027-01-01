@@ -17,6 +17,9 @@ public class Notifications
     /// </summary>
     public bool IsSettingsAfterUpdate { get; init; }
 
+    /// <summary>True when this notification offers to restore a calibration that a firmware update erased.</summary>
+    public bool IsCalibrationToRestore { get; init; }
+
     public string? DeviceSerialNo { get; init; }
 
     public string Message { get; init; }
