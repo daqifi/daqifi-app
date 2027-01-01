@@ -964,7 +964,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     private static async Task<(string? Path, int Average)> WriteWorkbookToShareAsync(WorkbookExporter exporter, string shareRoot,
         LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
     {
-        var path = NewSharePath(shareRoot, session, ExportFileNamer.WorkbookExtension, logger);
+        var path = NewSharePath(shareRoot, session, ExportFileType.Workbook.Extension, logger);
         var written = false;
         var average = 1;
         try
