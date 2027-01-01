@@ -2622,9 +2622,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         Interlocked.Exchange(ref _streamStoppedAt, 0);
         Interlocked.Exchange(ref _silentAfterMs, Math.Max(SilentAfterMs, SilentAfterSamplePeriods * 1000 / Math.Max(1, StreamingFrequency)));
         Interlocked.Exchange(ref _streamStartedAt, StreamTicks());
+        var framesBefore = ReceivedStreamFrameCount;
         coreStreamingDevice.StartStreaming();
         RefuseStartInReconnect();
+        // Before the wait for the first frame, which is not recorded without it.
         IsStreaming = coreStreamingDevice.IsStreaming;
+        try
+        {
+            MakeSureStreamStarted(coreStreamingDevice, framesBefore);
+        }
+        catch (CaptureStartBlockedException)
+        {
+            IsStreaming = false;
+            Interlocked.Exchange(ref _streamStartedAt, 0);
+            throw;
+        }
         OnPropertyChanged(nameof(RunningStreamingFrequency));
         AppLogger.AddBreadcrumb("streaming", $"Streaming started at {RunningStreamingFrequency} Hz");
 
