@@ -1,3 +1,6 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
 using Daqifi.Desktop.ViewModels;
 
 namespace Daqifi.Avalonia.Views.Mobile;
@@ -38,6 +41,24 @@ internal static class MobileBackNavigation
     /// </remarks>
     internal static bool LeaveLikeHome(bool deviceConnected, Func<bool> enterBackground) =>
         deviceConnected && enterBackground();
+
+    /// <summary>
+    /// The panel of a button, such as the alarms under the bell, or the open list of a box, such as the rate. A tap
+    /// outside closes them too. What the user has typed in the panel stays for the next time.
+    /// </summary>
+    internal static bool CloseFlyoutIn(Visual view)
+    {
+        foreach (var control in view.GetVisualDescendants())
+        {
+            switch (control)
+            {
+                case Button { Flyout: { IsOpen: true } flyout }: flyout.Hide(); return true;
+                case ComboBox { IsDropDownOpen: true } box: box.IsDropDownOpen = false; return true;
+            }
+        }
+
+        return false;
+    }
 
     /// <summary>Cancels an open confirm overlay, as its CANCEL button and its scrim do.</summary>
     internal static bool Close(ConfirmOverlayViewModel overlay)

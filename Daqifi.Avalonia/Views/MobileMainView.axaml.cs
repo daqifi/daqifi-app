@@ -586,7 +586,7 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the question before a
-    /// connect takes a board over (it covers all), the settings or
+    /// connect takes a board over (it covers all), a panel or a list that opened from a button, the settings or
     /// notifications overlay (they cover the whole shell; the licenses page first, because it covers
     /// Settings and goes back to it), then an item inside the visible pane
     /// (<see cref="MobileBackNavigation"/>, or the Device sheet on Live Graph), then a secondary
@@ -598,6 +598,7 @@ public partial class MobileMainView : UserControl
         if (StreamView.DataContext is MobileShellViewModel shell
             && MobileBackNavigation.Close(shell.TakeOverQuestionOverlay)) { return true; }
         if (WebLinkAnswer.CloseOpen()) { return true; }
+        if (MobileBackNavigation.CloseFlyoutIn(this)) { return true; }
         if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }

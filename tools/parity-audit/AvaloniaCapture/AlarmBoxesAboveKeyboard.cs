@@ -74,6 +74,9 @@ internal static partial class AvaloniaCapture
                 }
 
                 alarms.CloseEditorCommand.Execute(null);
+                // On the Galaxy A16, Back left the app and the panel stayed open.
+                host.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(TopLevel.BackRequestedEvent));
+                if (flyout.IsOpen) { problems.Add("Back does not close the panel"); }
                 flyout.Hide();
                 Pump();
                 if (boxes.Count != 2) { problems.Add($"{boxes.Count} boxes and not 2"); }
