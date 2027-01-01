@@ -98,8 +98,11 @@ public sealed class SetupLibrary(string folder)
     }
 
     /// <summary>The name of the file to share, without the characters that a system refuses.</summary>
-    public static string FileNameOf(ApplicationSetup setup) =>
-        new string([.. setup.Name.Select(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '(' or ')' ? c : '_')]).Trim() + " setup.json";
+    public static string FileNameOf(ApplicationSetup setup)
+    {
+        var name = new string([.. setup.Name.Select(c => char.IsLetterOrDigit(c) || c is ' ' or '-' or '(' or ')' ? c : '_')]).Trim();
+        return name.Contains("setup", StringComparison.OrdinalIgnoreCase) ? $"{name}.json" : $"{name} setup.json";
+    }
 
     private static ApplicationSetup? ReadFile(string path, out string problem)
     {
