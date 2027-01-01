@@ -519,7 +519,7 @@ internal sealed partial class LoggingRun(
     /// </summary>
     private IDisposable? ClaimSessionStoreForRecording()
     {
-        var claim = sessionStore.TryBeginImport();
+        var claim = sessionStore.TryBeginRecordingStart();
         if (claim is null)
         {
             OnPropertyChanged(nameof(IsRecording));

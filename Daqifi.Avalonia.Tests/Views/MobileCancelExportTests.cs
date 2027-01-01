@@ -6,6 +6,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Research;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -155,6 +156,34 @@ public sealed class MobileCancelExportTests : IDisposable
 
         Assert.Equal("Exported 1 session to Run.csv.", appLogs.StatusMessage);
         Assert.Contains("AI0", File.ReadAllText(picked), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("h5", false)]
+    [InlineData("mat", true)]
+    [InlineData("parquet", true)]
+    [InlineData("tdms", false)]
+    public async Task An_export_writes_the_type_of_file_that_the_user_picked(string extension, bool all)
+    {
+        var type = ExportFileType.All.Single(t => t.Extension == extension);
+        var folder = Directory.CreateDirectory(Path.Combine(_root, "picked")).FullName;
+        var appLogs = Open();
+        appLogs.NewResearchExporter = () => new ResearchExporter(_contexts);
+        foreach (var id in new[] { 1, 2 }) { appLogs.Sessions.Add(Seed(id, "Run")); }
+        appLogs.FileTypeResolver = _ => Task.FromResult<ExportFileType?>(type);
+        appLogs.SaveFolderResolver = () => Task.FromResult<IStorageFolder?>(PickedFolder(folder));
+        appLogs.SaveFileResolver = _ => throw new InvalidOperationException("the CSV picker");
+        appLogs.SaveTypeResolver = (name, picked) => Task.FromResult<IStorageFile?>(PickedFile(Path.Combine(folder, $"{name}.{picked.Extension}")));
+        if (!all) { File.WriteAllText(Path.Combine(folder, "Run." + extension), ""); } // the picker makes it
+
+        await Inline(() => all
+            ? appLogs.ExportAllCommand.ExecuteAsync(null)
+            : appLogs.ExportSessionCommand.ExecuteAsync(appLogs.Sessions[0]));
+
+        string[] expected = all ? [$"Run (2).{extension}", $"Run.{extension}"] : [$"Run.{extension}"];
+        Assert.Equal(expected, Directory.GetFiles(folder).Select(f => Path.GetFileName(f)!).Order(StringComparer.Ordinal));
+        Assert.All(Directory.GetFiles(folder), f => Assert.True(new FileInfo(f).Length > 100));
+        AssertIdle(appLogs);
     }
 
     /// <summary>The files before the Cancel stay, as on the desktop, and the text says how many.</summary>

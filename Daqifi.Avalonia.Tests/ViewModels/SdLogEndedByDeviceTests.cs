@@ -242,11 +242,40 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         await _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
 
-        Assert.Equal(DisconnectDuringCardLogQuestion.Text(_device.DeviceDisplayName), Assert.Single(messages.Shown));
+        var name = DeviceLabels.For(_device);
+        string[] shown = [DisconnectDuringCardLogQuestion.Text(name), DisconnectDuringCardLogQuestion.KeptStatus(name)];
+        Assert.Equal(goesOn ? shown : shown[..1], messages.Shown);
         var sent = _transport.Commands.Skip(before).ToList();
         if (goesOn) { Assert.Empty(sent); }
         Assert.Equal(stops, sent.Contains(ScpiMessageProducer.StopStreaming.Data.Trim()));
         Assert.Equal(goesOn || stops, _device.IsDisconnected);
+    }
+
+    /// <summary>The device can record before the app knows it. Without the wait, the disconnect ended that log and did not ask.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_disconnect_during_the_start_waits_for_it(bool starts)
+    {
+        var messages = new MessageBoxes(MessageBoxResult.Cancel);
+        _viewModel.MessageBox = messages;
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        var release = new TaskCompletionSource();
+        _viewModel.Run.RunDeviceStart = async start =>
+        {
+            await release.Task;
+            return starts ? start() : new FleetCommandResult([], [new DeviceCommandRefusal(_device, "Nyquist 1", new IOException("the card did not answer"))]);
+        };
+        _viewModel.IsRecording = true;
+        Assert.True(_viewModel.IsStartingRun);
+
+        var disconnect = _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
+        Assert.False(_device.IsDisconnected);
+        release.SetResult();
+        await disconnect;
+
+        Assert.Equal(starts, messages.Shown.Contains(DisconnectDuringCardLogQuestion.Text(DeviceLabels.For(_device))));
+        Assert.Equal(!starts, _device.IsDisconnected);
     }
 
     /// <summary>The question is for the end only: during the log it could cost samples.</summary>

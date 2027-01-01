@@ -369,6 +369,36 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         Assert.Equal(answer == "keep", _shell.Status.EndsWith("It continues to record to its SD card.", StringComparison.Ordinal));
     }
 
+    /// <summary>The device can record before the phone knows it. Without the wait, the disconnect ended that log and did not ask.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_disconnect_during_the_start_of_a_log_waits_for_it(bool starts)
+    {
+        StartLogFromTheSheet();
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsLoggingToDevice);
+        var start = new TaskCompletionSource<Exception?>();
+        _shell.RunDeviceStart = _ => start.Task;
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStartingStream);
+
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+        Assert.True(_shell.IsConnected);
+        typeof(AbstractStreamingDevice).GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!
+            .GetSetMethod(nonPublic: true)!.Invoke(_device, [starts]);
+        start.SetResult(starts ? null : new IOException("the card did not answer"));
+        if (starts)
+        {
+            await Eventually.True(() => _shell.TakeOverQuestionOverlay.IsOpen);
+            _shell.TakeOverQuestionOverlay.NegativeCommand.Execute(null);
+        }
+        await disconnect;
+
+        Assert.Equal(starts, _shell.IsConnected);
+        Assert.Equal(starts, _shell.IsLoggingToDevice);
+    }
+
     [Fact]
     public async Task A_lost_cable_closes_the_question_about_the_log()
     {

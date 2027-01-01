@@ -1,4 +1,3 @@
-using Avalonia;
 using Avalonia.Controls;
 
 namespace Daqifi.SignalLab.Views;
@@ -8,11 +7,9 @@ public partial class BandsView : UserControl
 {
     private const double TableWidth = 290;
 
-    public BandsView() => InitializeComponent();
-
-    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    public BandsView()
     {
-        base.OnPropertyChanged(change);
-        if (change.Property == BoundsProperty) { LevelsLayout.Place(Bounds.Size, Table, TableWidth, Pictures, TrendTitle, Trend); }
+        InitializeComponent();
+        _ = new LevelsLayout(this, All, Plot, Trend, Table, TableOrGraphs, TableWidth);
     }
 }

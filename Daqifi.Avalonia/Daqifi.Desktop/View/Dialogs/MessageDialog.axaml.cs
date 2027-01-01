@@ -50,7 +50,8 @@ public partial class MessageDialog : Window
         cancel.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
         var yes = this.FindControl<Button>("YesButton")!;
-        if (yesLabel is not null && noLabel is not null)
+        var hasNamedChoices = yesLabel is not null && noLabel is not null;
+        if (hasNamedChoices)
         {
             yes.Content = yesLabel;
             this.FindControl<Button>("NoButton")!.Content = noLabel;
@@ -58,7 +59,7 @@ public partial class MessageDialog : Window
             Width = 520;
             this.FindControl<TextBlock>("MessageText")!.MaxWidth = 430;
         }
-        if (button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel)
+        if (button is MessageBoxButton.OKCancel || (button is MessageBoxButton.YesNoCancel && hasNamedChoices))
         {
             // A question before an action, for example "Stop and Quit". Return gives the safe answer, as
             // in the questions of the panes, also when a key is still down as the dialog opens.

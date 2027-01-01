@@ -1104,7 +1104,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // starts on settle (mouse up, zoom buttons), when highFidelity=true.
         UpdateSeriesFromMemory(visibleMin, visibleMax);
         Comparison.PlaceLines(visibleMin, visibleMax);
-        if (highFidelity) { Comparison.ReadDetail(visibleMin, visibleMax); }
+        if (highFidelity) { Comparison.OnViewSettled(visibleMin, visibleMax); }
         _plottedMeans = _sessionMeans;
         if (!highFidelity || _sessionPointsComplete) { return; }
 

@@ -115,6 +115,49 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.Contains(device, ConnectionManager.Instance.ConnectedDevices);
     }
 
+    /// <summary>INV-IMP-7.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_quit_asks_while_an_import_runs(bool stopAndQuit)
+    {
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        using (((ILoggingSessionListHost)_viewModel.LoggedData).SessionStore.TryBeginImport())
+        {
+            Assert.True(_viewModel.HasWorkBeforeQuit);
+            Assert.Equal(stopAndQuit, await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit)));
+            Assert.StartsWith("An import is in progress.", Assert.Single(_questions), StringComparison.Ordinal);
+        }
+
+        Assert.False(_viewModel.QuitNeedsConfirmation);
+    }
+
+    [Fact]
+    public async Task A_quit_names_the_recording_and_the_import_and_cancel_keeps_both()
+    {
+        AConnectedDevice("Nq1-BOTH");
+        _viewModel.IsLogging = true;
+        var store = ((ILoggingSessionListHost)_viewModel.LoggedData).SessionStore;
+        using var import = store.TryBeginImport();
+
+        Assert.False(await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: false)));
+
+        Assert.Equal(["A recording is in progress. An import is in progress. If you quit now, it does not finish, and you must "
+            + "import again. Stop the recording and the import and quit?"], _questions);
+        Assert.True(_viewModel.IsRecording);
+        Assert.True(store.HasUnfinishedImport);
+    }
+
+    /// <summary>It holds the same claim as an import, but the user has nothing to import again.</summary>
+    [Fact]
+    public async Task A_late_save_of_a_sample_count_asks_nothing()
+    {
+        using var save = ((ILoggingSessionListHost)_viewModel.LoggedData).SessionStore.TryBeginLateSave();
+
+        Assert.True(await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: false)));
+        Assert.Empty(_questions);
+    }
+
     [Fact]
     public async Task A_preview_stops_with_no_question()
     {

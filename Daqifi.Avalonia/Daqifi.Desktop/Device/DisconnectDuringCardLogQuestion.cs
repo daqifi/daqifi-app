@@ -22,6 +22,12 @@ public static class DisconnectDuringCardLogQuestion
         $"{device} is recording to its SD card. It can go on without the app, if it has a battery or its own power supply. " +
         "Without one, it stops when you unplug it.\n\nTo stop the recording later, connect again and take over.";
 
-    /// <summary>What the phone says after <see cref="Keep"/>.</summary>
+    /// <summary>The title of <see cref="KeptStatus"/> on the desktop.</summary>
+    public const string KeptTitle = "Still recording";
+
+    /// <summary>
+    /// What the app says after <see cref="Keep"/>: the phone in its status line, the desktop in a message, because the
+    /// tab with the devices has no place for a notice.
+    /// </summary>
     public static string KeptStatus(string device) => $"Disconnected from {device}. It continues to record to its SD card.";
 }

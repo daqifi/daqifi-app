@@ -59,7 +59,7 @@ public abstract class LabPlot : Control
     public long RenderCount { get; private set; }
 
     /// <summary>Where the pointer or the finger is, or null.</summary>
-    protected Point? Pointer { get; private set; }
+    protected internal Point? Pointer { get; private set; }
 
     protected Color TraceColor => (Trace as ISolidColorBrush)?.Color ?? Colors.DeepSkyBlue;
 
@@ -84,6 +84,8 @@ public abstract class LabPlot : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        // A finger that began elsewhere, for example in a list over the plot, asks for nothing here.
+        if (e.Pointer.Type == PointerType.Touch && e.Pointer.Captured != this) { return; }
         MovePointer(e.GetPosition(this));
     }
 
@@ -99,6 +101,9 @@ public abstract class LabPlot : Control
         base.OnPointerExited(e);
         MovePointer(null);
     }
+
+    /// <summary>Removes the readout. After a touch it stays, but it says nothing true once the picture is another one.</summary>
+    internal void ForgetPointer() => MovePointer(null);
 
     private void MovePointer(Point? to)
     {

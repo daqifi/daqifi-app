@@ -21,6 +21,12 @@ public sealed class PulseFrequency(PulseLevels levels)
     private const long LongestPause = 10 * TimeSpan.TicksPerSecond;
 
     /// <summary>
+    /// A pulse is late after this many times the mean distance. Not at once: pulses are never exactly equal, and with a
+    /// missing sample one looks late that is not.
+    /// </summary>
+    private const double Late = 1.5;
+
+    /// <summary>
     /// With fewer samples from one pulse to the next one, some pulses have no sample at all. The result would be lower
     /// than the truth and look right. <see cref="CycleTiming.Frequency"/> has the same limit.
     /// </summary>
@@ -84,7 +90,7 @@ public sealed class PulseFrequency(PulseLevels levels)
         if (_tooClose > 0) { return double.NaN; }
         var mean = (_pulses.Count - 1) / (_newest - _pulses.Peek().At) * TicksPerSecond;
         // The next pulse is late, so the signal is slower now. Without this, the last value stays for ten seconds.
-        return Math.Min(mean, TicksPerSecond / Math.Max(pause, 1));
+        return pause * mean > Late * TicksPerSecond ? TicksPerSecond / pause : mean;
     }
 
     private void AddPulse(long ticks, double value)

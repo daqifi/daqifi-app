@@ -49,10 +49,12 @@ internal static partial class AvaloniaCapture
 
         var before = vm.Sessions.ToList();
         var picker = vm.SaveFileResolver;
+        var question = vm.FileTypeResolver;
         try
         {
             ShowSessions(vm, Enumerable.Range(1, 11).Select(id => new LoggingSession { ID = id, Name = $"Session {id}", SessionStart = DateTime.UtcNow }));
             vm.SaveFileResolver = _ => throw new InvalidOperationException("The picker of this check does not open.");
+            vm.FileTypeResolver = null; // So the type is CSV.
             foreach (var scale in new[] { 1.0, FontScale.Max })
             {
                 FontScale.ApplyToApplication(scale);
@@ -95,6 +97,7 @@ internal static partial class AvaloniaCapture
         finally
         {
             vm.SaveFileResolver = picker;
+            vm.FileTypeResolver = question;
             vm.StatusMessage = "";
             ShowSessions(vm, before);
             list.Offset = default;
