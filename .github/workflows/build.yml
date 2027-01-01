@@ -74,18 +74,9 @@ env:
   DOTNET_CLI_TELEMETRY_OPTOUT: 'true'
 
 jobs:
-  # The .github/scripts guards are only worth anything if they still work, and two
-  # of them are invoked NOWHERE on a normal PR: check_dependabot_claims.py runs
-  # only on Dependabot's own pull requests, and check_core_drift.py only on a
-  # weekly schedule. A change that broke either would sit undetected until the next
-  # Dependabot PR or the next Monday — and both guards exist precisely because
-  # nobody was watching. This job runs every self-test on every pull request and
-  # every merge-queue entry, so a broken guard fails here instead of going quiet
-  # where it matters.
-  #
-  # The other two are ALSO invoked in place, next to the step whose verdict they
-  # gate. That duplication is deliberate: this job proves the guard works, the
-  # in-place run proves it works on the runner that is about to trust it.
+  # A guard of .github/scripts that broke would pass everything, so each has a self-test, and
+  # this job runs them all. Some also run next to the step that trusts them: that shows that
+  # the guard works on that runner too.
   scripts:
     name: CI script self-tests
     runs-on: ubuntu-latest
