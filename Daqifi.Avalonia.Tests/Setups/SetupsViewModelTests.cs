@@ -192,6 +192,23 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.NotNull(flow.Task);
     }
 
+    /// <summary>The speed needs the magnet sensor, which is off until the user chooses it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Vibration_AddsTheSpeed_OnlyWithTheMagnetSensor(bool hasMagnetSensor)
+    {
+        var device = Connect(analog: 16);
+        Choose("Vibration monitor");
+        Assert.Equal(["AI4"], Setups.Inputs.Where(i => i.IsChosen).Select(i => i.Input.Terminal));
+        Setups.Inputs[1].IsChosen = hasMagnetSensor;
+        // This board runs at 1,000 samples a second at most.
+        Assert.Contains(Setups.Changes, line => line.StartsWith("Sets 1,000 ", StringComparison.Ordinal) || line.StartsWith("Keeps 1,000 ", StringComparison.Ordinal));
+        Apply();
+        Assert.Equal(hasMagnetSensor ? ["AI4 Vibration", "AI8 Shaft pulses"] : ["AI4 Vibration"], On(device));
+        Assert.Equal(hasMagnetSensor ? ["Speed (turns/min)"] : [], _lab.Math.Channels.Select(m => m.Name));
+    }
+
     /// <summary>A digital input turns on the digital port, and with it every output that has a level.</summary>
     [Fact]
     public void AnOutputThatIsHigh_StopsASetupWithADigitalInput()
@@ -317,7 +334,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Setups.OpenCommand.Execute(null);
         await Setups.ImportAsync(new MemoryStream("PK\u0003\u0004"u8.ToArray()));
         Assert.Equal("This file is not a setup, or it is damaged.", Setups.Problem);
-        Assert.Equal(3, Setups.Entries.Count);
+        Assert.Equal(4, Setups.Entries.Count);
     }
 
     [Fact]
@@ -328,11 +345,11 @@ public sealed class SetupsViewModelTests : IDisposable
         Setups.OpenCommand.Execute(null);
         Setups.BeginSaveCommand.Execute(null);
         Setups.SaveCommand.Execute(null);
-        Assert.Equal(4, Setups.Entries.Count);
+        Assert.Equal(5, Setups.Entries.Count);
+        Setups.DeleteCommand.Execute(null);
+        Assert.Equal(5, Setups.Entries.Count);
         Setups.DeleteCommand.Execute(null);
         Assert.Equal(4, Setups.Entries.Count);
-        Setups.DeleteCommand.Execute(null);
-        Assert.Equal(3, Setups.Entries.Count);
         Assert.True(Setups.IsListShown);
         Choose("Freezer monitor");
         Setups.DeleteCommand.Execute(null);

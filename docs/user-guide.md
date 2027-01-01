@@ -260,7 +260,7 @@ Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT 
 
 ### Use a ready-made setup
 
-The app has setups for a freezer monitor, a thermocouple logger and a water flow meter. Stop the stream, open **Profiles**, and click **READY-MADE SETUPS**. Each one shows how to wire it, and you can change the level of its alarms and choose °C or °F. Read **WHAT CHANGES**, then click **SET UP THE BOARD**. It doesn't switch any output on. Alarms of yours on the same inputs are turned off, because those inputs then show other values.
+The app has setups for a freezer monitor, a thermocouple logger, a water flow meter and a vibration monitor. Stop the stream, open **Profiles**, and click **READY-MADE SETUPS**. Each one shows how to wire it, and you can change the level of its alarms and choose °C or °F. Read **WHAT CHANGES**, then click **SET UP THE BOARD**. It doesn't switch any output on. Alarms of yours on the same inputs are turned off, because those inputs then show other values.
 
 To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
 

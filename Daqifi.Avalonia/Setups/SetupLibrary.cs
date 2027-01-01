@@ -22,7 +22,7 @@ public sealed class SetupLibrary(string folder)
     private const string ResourcePrefix = "Setups.";
 
     /// <summary>In the order of the list.</summary>
-    private static readonly string[] BuiltInNames = ["freezer", "thermocouple", "water-flow"];
+    private static readonly string[] BuiltInNames = ["freezer", "thermocouple", "water-flow", "vibration"];
 
     public static SetupLibrary CreateDefault() => new(Path.Combine(AppDataPaths.DataDirectory, FolderName));
 

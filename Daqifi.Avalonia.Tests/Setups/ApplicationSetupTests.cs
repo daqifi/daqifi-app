@@ -20,7 +20,7 @@ public sealed class ApplicationSetupTests : IDisposable
     [Fact]
     public void TheSetupsOfTheApp_CanBeRead_AndSayThatNobodyBuiltThem()
     {
-        Assert.Equal(["Freezer monitor", "Thermocouple logger", "Water flow meter"], SetupLibrary.BuiltIn.Select(e => e.Setup.Name));
+        Assert.Equal(["Freezer monitor", "Thermocouple logger", "Water flow meter", "Vibration monitor"], SetupLibrary.BuiltIn.Select(e => e.Setup.Name));
         Assert.All(SetupLibrary.BuiltIn, e =>
         {
             Assert.True(e.Setup.IsStartingPoint);

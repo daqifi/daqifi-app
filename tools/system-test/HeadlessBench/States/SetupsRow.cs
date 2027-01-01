@@ -26,7 +26,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             var pane = main.GetVisualDescendants().OfType<Control>().Select(c => c.DataContext).OfType<ProfilesPaneViewModel>().First();
             var setups = pane.Setups;
-            Step(1, "SETUPS", "list", setups.IsListShown && setups.Entries.Count == 3, $"{setups.Entries.Count} setups", Capture(main, "setups-1-list"));
+            Step(1, "SETUPS", "list", setups.IsListShown && setups.Entries.Count == 4, $"{setups.Entries.Count} setups", Capture(main, "setups-1-list"));
 
             Choose(setups, "Freezer monitor");
             var apply = ByAutomationId(main, "SetupApply");
@@ -75,9 +75,9 @@ internal static partial class HeadlessBench
                 vm.Setups.OpenCommand.Execute(null);
                 PumpFor(TimeSpan.FromMilliseconds(300));
                 Capture(host, $"setups-7-{name}-list");
-                Choose(vm.Setups, "Water flow meter");
+                Choose(vm.Setups, "Vibration monitor");
                 var apply = ByAutomationId(host, "SetupApply");
-                Step(1, "SETUPS", name, apply is { IsEffectivelyEnabled: true } && OnScreen(apply, host), "the setup fits on the phone", Capture(host, $"setups-8-{name}-water"));
+                Step(1, "SETUPS", name, apply is { IsEffectivelyEnabled: true } && OnScreen(apply, host), "the setup fits on the phone", Capture(host, $"setups-8-{name}-vibration"));
                 SetupsPage(host).Offset = new(0, 10_000);
                 PumpFor(TimeSpan.FromMilliseconds(300));
                 Capture(host, $"setups-9-{name}-changes");
