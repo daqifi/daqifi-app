@@ -274,6 +274,29 @@ public sealed class SignalLabViewModelTests : IDisposable
     }
 
     [Fact]
+    public void ChannelsOfTwoDevices_SayTheirDevice_InTheListAndInTheAlarm()
+    {
+        var other = new AnalogChannel(new RecordingStreamingDevice("SN-TWO") { FriendlyName = "Kiln" }, new CoreAnalogChannel(0)) { Name = "AI0" };
+        _lab.SetChannels(_channels);
+        Assert.Equal("AI0", _lab.Signals[0].ToString());
+        Assert.False(_lab.Signals[0].NamesDevice);
+
+        _lab.SetChannels([.. _channels, other]);
+        Assert.Equal("AI0 on Kiln", _lab.Signals[3].ToString());
+        Assert.True(_lab.Signals[0].NamesDevice);
+        Assert.NotEqual(_lab.Signals[0].ToString(), _lab.Signals[3].ToString());
+
+        _lab.Alarms.Load([new AlarmDefinition(_lab.Signals[3].Identity, "AI0", AlarmKind.Above, 3)]);
+        var alarm = _lab.Alarms.Alarms[0];
+        Assert.StartsWith("AI0 on Kiln was above 3", alarm.Title);
+
+        // The notice stays when its device goes. It must not look like one of the device that is left.
+        _lab.SetChannels(_channels);
+        Assert.Equal("AI0", _lab.Signals[0].ToString());
+        Assert.StartsWith("AI0 on Kiln was above 3", alarm.Title);
+    }
+
+    [Fact]
     public void Selection_AndItsLevel_StayOnAMathChannel_ThatGetsAnotherFormulaAndName()
     {
         _lab.SetChannels(_channels);
@@ -590,7 +613,7 @@ public sealed class SignalLabViewModelTests : IDisposable
 
         Assert.Same(signal, _lab.SelectedSignal);
         Assert.Equal((Brushes.Lime, "Heart"), (signal.Color, signal.Name));
-        Assert.Equal(["Color", "Name"], told.Where(name => !name!.StartsWith("alarm")));
+        Assert.Equal(["Color", "Name", "FullName"], told.Where(name => !name!.StartsWith("alarm")));
         Assert.Superset(new HashSet<string?> { "alarm Name", "alarm Title", "alarm ToolTipText", "alarm RowName" }, told.ToHashSet());
 
         // The channel goes off. The alarm waits for it with the name that the user knows.

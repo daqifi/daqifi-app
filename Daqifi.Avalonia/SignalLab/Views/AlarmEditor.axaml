@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              x:DataType="lab:AlarmsViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.SignalLab.Views.AlarmEditor">
@@ -39,7 +40,13 @@
                                 <DataTemplate x:DataType="lab:LabSignal">
                                     <StackPanel Orientation="Horizontal" Spacing="8">
                                         <Ellipse Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center"/>
-                                        <TextBlock Text="{Binding Name}" MaxWidth="110" TextTrimming="CharacterEllipsis"/>
+                                        <StackPanel VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding Name}" MaxWidth="110" TextTrimming="CharacterEllipsis" HorizontalAlignment="Left"/>
+                                            <views:DeviceNameText Label="{Binding Device}" OneLine="True" MaxWidth="110"
+                                                                  IsVisible="{Binding NamesDevice}"
+                                                                  TextElement.FontSize="{DynamicResource FontSizeMicro}"
+                                                                  TextElement.Foreground="{DynamicResource TextSecondary}"/>
+                                        </StackPanel>
                                     </StackPanel>
                                 </DataTemplate>
                             </ComboBox.ItemTemplate>

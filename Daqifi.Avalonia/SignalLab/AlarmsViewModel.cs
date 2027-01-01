@@ -30,8 +30,11 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
     private string _lastUnit = string.Empty;
 
+    /// <summary>The name with the device that the signal had last, if it had one. The notice of a board that is gone must not look like one of the other board.</summary>
+    private string? _lastFullName;
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    [NotifyPropertyChangedFor(nameof(IsOn), nameof(FullName), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private AlarmDefinition _definition = definition;
 
     [ObservableProperty]
@@ -40,7 +43,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     /// <summary>The signal that it looks at, or null while the channel is off.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Name), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(FullName), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private LabSignal? _signal;
 
     /// <summary>An error stopped it, so it looks at nothing.</summary>
@@ -84,6 +87,9 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     public string Name => Signal?.Name ?? Definition.Name;
 
+    /// <summary>The name with the device, while more than one is there: "AI0 on Nyquist 1 E898".</summary>
+    public string FullName => Signal?.FullName ?? _lastFullName ?? Definition.Name;
+
     public IBrush Color => Signal?.Color ?? Brushes.Transparent;
 
     /// <summary>The channel is off, so the alarm waits for it.</summary>
@@ -101,7 +107,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string Row => WhyNot.Length == 0 ? LimitAndActions : $"{LimitAndActions}  ·  {WhyNot}";
 
     /// <summary>The row for a screen reader.</summary>
-    public string RowName => $"Alarm: {Name} {LimitInText}, {(Actions.Length == 0 ? "" : $"{Actions}, ")}{(WhyNot.Length == 0 ? "on" : WhyNot)}";
+    public string RowName => $"Alarm: {FullName} {LimitInText}, {(Actions.Length == 0 ? "" : $"{Actions}, ")}{(WhyNot.Length == 0 ? "on" : WhyNot)}";
 
     public bool IsActive => State.IsActive;
 
@@ -112,7 +118,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public bool IsShown => State.Count > _seen;
 
     /// <summary>The line of the notice.</summary>
-    public string Title => $"{Name} {(IsActive ? "is" : "was")} {LimitInText}";
+    public string Title => $"{FullName} {(IsActive ? "is" : "was")} {LimitInText}";
 
     public string Detail
     {
@@ -126,7 +132,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         }
     }
 
-    public string ToolTipText => $"Alarm: {Name} {LimitInText}{(Actions.Length == 0 ? "" : $": {Actions}")}\n"
+    public string ToolTipText => $"Alarm: {FullName} {LimitInText}{(Actions.Length == 0 ? "" : $": {Actions}")}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
     /// <summary>Keeps the name that the channel has now, for the time when the channel is off.</summary>
@@ -136,6 +142,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         if (Signal is not { } signal || signal.Name == Definition.Name) { return false; }
         Definition = Definition with { Name = signal.Name };
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(FullName));
         return true;
     }
 
@@ -190,7 +197,18 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         State = AlarmState.Quiet;
     }
 
-    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) => _lastUnit = oldValue?.Unit ?? _lastUnit;
+    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) 
+    {
+        if (oldValue is null) { return; }
+        _lastUnit = oldValue.Unit;
+        _lastFullName = oldValue.NamesDevice ? oldValue.FullName : null;
+    }
+
+    /// <summary>The signal has its device in its name now, or no longer.</summary>
+    internal void TakeDevice()
+    {
+        foreach (var name in (string[])[nameof(FullName), nameof(Title), nameof(RowName), nameof(ToolTipText)]) { OnPropertyChanged(name); }
+    }
 
     private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? _lastUnit);
 }
@@ -360,6 +378,11 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     internal void TakeNames()
     {
         if (Alarms.Count(a => a.TakeName()) > 0) { Changed?.Invoke(); }
+    }
+
+    internal void TakeDevices()
+    {
+        foreach (var alarm in Alarms) { alarm.TakeDevice(); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>

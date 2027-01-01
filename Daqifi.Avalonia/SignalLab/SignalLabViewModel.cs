@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 
 namespace Daqifi.SignalLab;
 
@@ -25,6 +26,7 @@ public sealed class LabSignal : ObservableObject
     private string? _knownScale;
     private string? _knownName;
     private IBrush? _knownColor;
+    private DeviceLabel _device;
 
     public LabSignal(IChannel channel)
     {
@@ -76,12 +78,29 @@ public sealed class LabSignal : ObservableObject
 
     public string Name => _name();
 
+    /// <summary>The device to show after the name, or nothing while all signals are of one device. Two devices both have an "AI0".</summary>
+    public DeviceLabel Device
+    {
+        get => _device;
+        internal set
+        {
+            if (!SetProperty(ref _device, value)) { return; }
+            OnPropertyChanged(nameof(NamesDevice));
+            OnPropertyChanged(nameof(FullName));
+        }
+    }
+
+    public bool NamesDevice => Device != default;
+
+    /// <summary>The name for a sentence: "AI0", or "AI0 on Nyquist 1 E898".</summary>
+    public string FullName => NamesDevice ? $"{Name} on {Device.Text}" : Name;
+
     public IBrush Color => _color();
 
     public string Unit => _unit();
 
     /// <summary>What a screen reader says for a choice of a list. It does not read the item template.</summary>
-    public override string ToString() => Name;
+    public override string ToString() => FullName;
 
     /// <summary>
     /// Tells the views when the user gave the channel another name or colour. True when it is another name. The channel
@@ -94,6 +113,7 @@ public sealed class LabSignal : ObservableObject
         if (!ReferenceEquals(oldColor, _knownColor)) { OnPropertyChanged(nameof(Color)); }
         if (oldName == _knownName) { return false; }
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(FullName));
         return true;
     }
 
@@ -288,6 +308,8 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             else if (at != i) { Signals.Move(at, i); }
         }
 
+        NameDevices();
+
         if (Signals.FirstOrDefault(s => s.Identity == _chosen) is { } chosen) { SelectedSignal = chosen; }
         else if (SelectedSignal is null || !Signals.Contains(SelectedSignal)) { SelectedSignal = Signals.FirstOrDefault(); }
     }
@@ -341,7 +363,28 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     /// <summary>The names and the colours of the channels, as the user changed them.</summary>
     private void TakeLooks()
     {
+        NameDevices();
         if (Signals.Count(signal => signal.TakeLookChange()) > 0) { Alarms.TakeNames(); }
+    }
+
+    /// <summary>Gives each channel its device while there is more than one. The user can change the name of a device too.</summary>
+    private void NameDevices()
+    {
+        var hasMany = Signals.Select(s => s.Source).OfType<IChannel>().Select(c => c.DeviceSerialNo).Distinct().Skip(1).Any();
+        var isChanged = false;
+        foreach (var signal in Signals)
+        {
+            var device = hasMany && signal.Source is IChannel channel ? LabelOf(channel) : default;
+            if (signal.Device == device) { continue; }
+            signal.Device = device;
+            isChanged = true;
+        }
+
+        if (isChanged) { Alarms.TakeDevices(); }
+
+        static DeviceLabel LabelOf(IChannel channel) => channel is AbstractChannel { Owner: { } owner }
+            ? DeviceLabels.InPieces(owner)
+            : DeviceLabels.ForStored(channel.DeviceName, channel.DeviceSerialNo);
     }
 
     /// <summary>The stream stopped.</summary>
