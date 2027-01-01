@@ -21,7 +21,7 @@ without the app. Tools that do the same thing have the same name in both.
 
 - INV-AI-1 — No assistant can connect until the person turns this on in the settings of the app. It is off at first.
 - INV-AI-2 — Only a program of the same user on the same computer can connect. The app opens no port in the network. The app has no model and no account, and sends nothing to an assistant that did not ask.
-- INV-AI-3 — While an assistant is connected, each page of the app shows its name, what it does now, and STOP.
+- INV-AI-3 — While an assistant is connected, each page of the app shows its name, what it does now, and STOP. When the assistant is gone and a test that it started still runs, they stay until the test ends.
 - INV-AI-4 — STOP works at once and without a question. It ends the connection, ends what the assistant started, puts the outputs that it switched to their level for the end, and turns the access off until the person turns it on again. A recording of the person goes on. What was recorded is saved.
 - INV-AI-5 — The app asks the person before an assistant switches an output, deletes something, replaces something that the person made, or ends a recording that the person started. The question has the channel, the level, the time or the name that it is about. No answer is a no.
 - INV-AI-6 — An assistant cannot update firmware or change network settings. It can open that page, and the person does the rest.
@@ -63,6 +63,7 @@ Check a change against each entry.
 | The test runs, DIO1 is HIGH | The person presses STOP | Set DIO1 to its level for the end, save the recording, and end the connection. |
 | The test runs, DIO1 is HIGH | The cable comes out | Say in the app and to the assistant that DIO1 can still be HIGH. The result is "incomplete". |
 | The test runs | The program of the assistant closes | Finish the test that the person allowed, save it, and set the outputs to their level for the end. |
+| The program of the assistant closed, its test runs, DIO1 is HIGH | The person presses STOP | Set DIO1 to its level for the end, save the recording, and turn the access off. |
 | An assistant switched DIO1 and no test runs | The program of the assistant closes | Set DIO1 to its level for the end. |
 | DIO1 is an input | The assistant wants to switch it | Refuse, and say that only the person can make it an output. |
 | The person switched DIO1 after the assistant did | STOP | Leave DIO1 as the person set it. |

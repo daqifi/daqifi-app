@@ -72,6 +72,14 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
     [NotifyCanExecuteChangedFor(nameof(StopAssistantCommand))]
     private bool _isConnected;
 
+    /// <summary>The program of the assistant is gone, and a test that the person allowed goes on. STOP still ends it.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(Headline))]
+    [NotifyCanExecuteChangedFor(nameof(StopAssistantCommand))]
+    private bool _isFinishing;
+
+    private bool CanStop => IsConnected || IsFinishing;
+
     /// <summary>The name that the assistant gave.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(Headline))]
@@ -86,7 +94,7 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
 
     public bool HasLines => Lines.Count > 0;
 
-    public string Headline => IsConnected ? $"{Name} is connected" : _isStopped ? $"You stopped {Name}" : $"{Name} disconnected";
+    public string Headline => IsConnected ? $"{Name} is connected" : IsFinishing ? $"{Name} disconnected, its work goes on" : _isStopped ? $"You stopped {Name}" : $"{Name} disconnected";
 
     /// <summary>
     /// The bar shows. It stays a moment after the end: without it the page moves up at once, and the second click of a
@@ -100,16 +108,20 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
 
     private bool _isStopped;
 
-    partial void OnIsConnectedChanged(bool value)
+    partial void OnIsConnectedChanged(bool value) => ShowBar();
+
+    partial void OnIsFinishingChanged(bool value) => ShowBar();
+
+    private void ShowBar()
     {
-        if (value) { IsBarShown = true; }
+        if (CanStop) { IsBarShown = true; }
         else { BarEnd = HideBarAsync(); }
     }
 
     private async Task HideBarAsync()
     {
         await Task.Delay(BarTime, Time);
-        if (!IsConnected) { IsBarShown = false; }
+        if (!CanStop) { IsBarShown = false; }
     }
 
     /// <summary>The command for Claude Code, and the same program for each other assistant.</summary>
@@ -159,7 +171,7 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
     /// <summary>
     /// STOP: nothing that the assistant started goes on, and no assistant can connect until the person turns the access on.
     /// </summary>
-    [RelayCommand(CanExecute = nameof(IsConnected))]
+    [RelayCommand(CanExecute = nameof(CanStop))]
     private void StopAssistant()
     {
         _shell.AddAppNotification($"You stopped {Name}. To let an assistant connect again, turn on Settings > AI ASSISTANT.");
@@ -186,6 +198,7 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
         _server = null;
         EndWork();
         SetAllowed(false);
+        IsFinishing = false;
         IsConnected = false;
         Activity = string.Empty;
     }
@@ -218,8 +231,10 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
     void IAssistantHost.OnDisconnected() => UiThread.RunOrPost(() =>
     {
         if (!IsConnected) { return; }
+        IsFinishing = Question is null && _work is { Task.IsCompleted: false };
         IsConnected = false;
         Note($"{Name} disconnected");
+        if (IsFinishing) { Activity = _work!.Status.Action; }
         ReleaseWhenWorkEnds();
     });
 

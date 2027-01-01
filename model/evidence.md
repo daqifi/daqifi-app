@@ -66,7 +66,7 @@ fix changes this file only, and never the text that a person approved.
 | INV-UPD-8 | Yes | `QuitDuringRunTests.Cancel_keeps_a_firmware_update_running`, `QuitDuringRunTests.Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device`, `QuitDuringRunTests.An_update_that_does_not_end_cannot_block_the_quit` |
 | INV-AI-1 | Yes | `AssistantViewModelTests.INV_AI_1_Nobody_can_connect_until_the_person_turns_it_on` |
 | INV-AI-2 | Yes | `AssistantServerTests.A_second_window_does_not_take_the_access_away`, `AssistantServerTests.Only_one_assistant_works_at_a_time`. Not tried with a second user of the computer. |
-| INV-AI-3 | Yes | `AssistantViewModelTests.INV_AI_1_Nobody_can_connect_until_the_person_turns_it_on` |
+| INV-AI-3 | Yes | `AssistantViewModelTests.INV_AI_1_Nobody_can_connect_until_the_person_turns_it_on`, `AssistantViewModelTests.INV_AI_3_Stop_is_there_until_the_work_of_a_closed_assistant_ends` |
 | INV-AI-4 | Yes | `AssistantViewModelTests.INV_AI_4_Stop_ends_the_connection_and_the_question_and_turns_the_access_off`, `AssistantServerTests.The_end_of_the_access_ends_a_call_that_runs`, `AssistantOutputsTests.The_end_gives_the_level_that_the_question_showed`, `AssistantOutputsTests.An_output_that_the_person_switched_since_then_stays`. The HeadlessBench state `assistant` stops a running test. |
 | INV-AI-5 | Yes | `AssistantViewModelTests.INV_AI_5_The_work_waits_for_the_answer`, `AssistantViewModelTests.INV_AI_5_No_answer_is_a_no` |
 | INV-AI-6 | Yes | `AssistantToolListTests.These_are_all_the_tools` |

@@ -99,6 +99,43 @@ public sealed class AssistantViewModelTests : IDisposable
     }
 
     [Theory]
+    [InlineData(true, nameof(ActionState.Stopped), "You stopped Claude")]
+    [InlineData(false, nameof(ActionState.Done), "Claude disconnected")]
+    public async Task INV_AI_3_Stop_is_there_until_the_work_of_a_closed_assistant_ends(bool isStopped, string expected, string headline)
+    {
+        _assistant.IsAllowed = true;
+        _assistant.CallWait = TimeSpan.Zero;
+        var end = new TaskCompletionSource();
+        ActionStatus running;
+        await using (var link = Link())
+        {
+            await ConnectAsync(link);
+            running = (ActionStatus)await _assistant.RunWorkAsync("Run a test", async work =>
+            {
+                await end.Task.WaitAsync(work.Stop.Token);
+                return ("The test is done.", null);
+            }, default);
+        }
+
+        await Eventually.True(() => !_assistant.IsConnected);
+        Assert.Equal(ActionState.Running, running.State);
+        Assert.True(_assistant.IsBarShown);
+        Assert.Equal("Claude disconnected, its work goes on", _assistant.Headline);
+        Assert.Equal("Run a test", _assistant.Activity);
+        Assert.True(_assistant.StopAssistantCommand.CanExecute(null));
+
+        if (isStopped) { _assistant.StopAssistantCommand.Execute(null); }
+        else { end.SetResult(); }
+
+        await Eventually.True(() => !_assistant.StopAssistantCommand.CanExecute(null));
+        await Eventually.True(() => _assistant.WorkStatus!.State.ToString() == expected);
+        Assert.Equal(headline, _assistant.Headline);
+        Assert.Equal(!isStopped, _assistant.IsAllowed);
+        await _assistant.BarEnd;
+        Assert.False(_assistant.IsBarShown);
+    }
+
+    [Theory]
     [InlineData(true, nameof(ActionState.Done), 1)]
     [InlineData(false, nameof(ActionState.Declined), 0)]
     public async Task INV_AI_5_The_work_waits_for_the_answer(bool isYes, string expected, int done)

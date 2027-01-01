@@ -150,6 +150,7 @@ public sealed partial class AssistantViewModel
         if (Question is not null) { _work?.Stop.Cancel(); }
         if (_work is { } work) { await work.Task; }
         if (!IsConnected) { TellLeftOn(Outputs.Release()); }
+        IsFinishing = false;
     }
 
     /// <summary>Tells the person about outputs that the app could not reach.</summary>
