@@ -121,6 +121,31 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.NotEmpty(_shell.Series);
     }
 
+    /// <summary>The lab listed the channels of a device that was gone, and named the other device as if both were on.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void The_lab_lists_only_the_channels_of_the_devices_that_are_left(bool isDisconnect)
+    {
+        _shell.SignalLab.Math.Load([new("Half", "AI0 / 2", "#FFFFD54F", Device: _kiln.Device.DeviceSerialNo)]);
+        _shell.SelectBoard(_shell.Boards.Single(b => ReferenceEquals(b.Device, _pump.Device)));
+        Start();
+        Assert.Contains(_shell.SignalLab.Signals, s => s.Key.DeviceSerial == _pump.Device.DeviceSerialNo);
+        Assert.Contains(_shell.SignalLab.Signals, s => s.NamesDevice);
+        var half = _shell.SignalLab.Math.Channels.Single().Task;
+        Assert.NotNull(half);
+
+        if (isDisconnect) { _shell.DisconnectCommand.Execute(null); }
+        else { _pump.DropLink(); }
+
+        Assert.True(_shell.IsStreaming);
+        Assert.NotEmpty(_shell.SignalLab.Signals);
+        Assert.All(_shell.SignalLab.Signals, s => Assert.Equal(_kiln.Device.DeviceSerialNo, s.Key.DeviceSerial));
+        Assert.DoesNotContain(_shell.SignalLab.Signals, s => s.NamesDevice);
+        // The formula of the other device goes on, with what it has counted so far.
+        Assert.Same(half, _shell.SignalLab.Math.Channels.Single().Task);
+    }
+
     private void Poll(int polls, Board? sends = null)
     {
         for (var i = 0; i < polls; i++)
