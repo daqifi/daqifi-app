@@ -65,6 +65,26 @@ public sealed class PeakTracksTests : IDisposable
         Assert.Null(PeakTracks.Of(new double[100], Times(100, T0), Settings));
     }
 
+    /// <summary>A part between two long gaps counts as long as it is, and not as long as a moment of the whole recording.</summary>
+    [Fact]
+    public void AShortPart_CountsAsLongAsItIs()
+    {
+        var (values, ticks) = (new List<double>(), new List<long>());
+        // 100 s at 50 Hz. Then five times 1.2 s at 200 Hz, and the last one is half as high, with half an hour between them.
+        Add(100_000, 0, 50, 1);
+        for (var i = 0; i < 5; i++) { Add(1_200, 100 + 1800 * (i + 1), 200, i == 4 ? 0.5 : 1); }
+
+        var tracks = PeakTracks.Of([.. values], [.. ticks], Settings)!.Tracks;
+        Assert.Equal([100 / 106.0, 6 / 106.0], tracks.Select(t => t.Presence), (x, y) => Math.Abs(x - y) < 1e-9);
+        Assert.Equal(Math.Sqrt((4 + 0.25) / 5 / 2), tracks[1].Rms, 0.002);
+
+        void Add(int count, int second, double hz, double height)
+        {
+            values.AddRange(Signals.Sine(count, Rate, hz, height));
+            ticks.AddRange(Times(count, T0 + second * TimeSpan.TicksPerSecond));
+        }
+    }
+
     /// <summary>The recording to compare with is of another day and another board, and the user moved it by 2 s.</summary>
     [Fact]
     public async Task Lab_ComparesWithAnEarlierRecording()

@@ -2,14 +2,15 @@ namespace Daqifi.SignalLab.Analysis;
 
 /// <summary>A peak at one time.</summary>
 /// <param name="Rms">Its RMS value.</param>
+/// <param name="Samples">The samples that it is made from. A moment that a gap cuts short has fewer, and counts less.</param>
 /// <param name="IsStart">It was not there just before, so no line goes there.</param>
-public readonly record struct PeakMoment(long Ticks, double FrequencyHz, double Rms, bool IsStart);
+public readonly record struct PeakMoment(long Ticks, double FrequencyHz, double Rms, long Samples, bool IsStart);
 
 /// <summary>One peak of the spectrum that the app followed through the time.</summary>
 /// <param name="Moments">Where it was found, in the order of the time.</param>
 /// <param name="FrequencyHz">Its mean frequency. A time when it is strong counts more.</param>
 /// <param name="Rms">Its level while it is there: the root of the mean of the squares.</param>
-/// <param name="Presence">The part of the time that it is there, from 0 to 1.</param>
+/// <param name="Presence">The part of the recorded time that it is there, from 0 to 1. Gaps are not recorded time.</param>
 public sealed record PeakTrack(IReadOnlyList<PeakMoment> Moments, double FrequencyHz, double Rms, double Presence)
 {
     public double LowestHz => Moments.Min(m => m.FrequencyHz);
@@ -37,7 +38,7 @@ public sealed record PeakTracks(
     /// <summary>A peak that moved goes on as it did for this many moments, so two that cross are not taken for each other.</summary>
     private const int MomentsToGoOn = 8;
 
-    /// <summary>A peak is there this many times or in this part of the moments. Noise makes one now and then.</summary>
+    /// <summary>A peak is there this many times, and in this part of the recorded time. Noise makes one now and then.</summary>
     private const int LeastMoments = 3;
     private const double LeastPresence = 0.02;
 
@@ -68,15 +69,15 @@ public sealed record PeakTracks(
         var momentTicks = (long)Math.Max(frameTicks / 2, (all.LastTicks - all.FirstTicks) / Math.Max(1.0, moments));
         var follower = new Follower(rate / length);
         var analyzer = new SpectrumAnalyzer(settings with { Length = length, Averaging = SpectrumAveraging.Average, AverageFrames = int.MaxValue });
-        var (moment, last, sumOfTicks, frames) = (-1L, 0L, 0.0, 0);
+        var (moment, last, sumOfTicks, frames, samples) = (-1L, 0L, 0.0, 0, 0L);
         var isStart = true;
 
         void End()
         {
             if (frames == 0) { return; }
-            follower.Add(all.FirstTicks + (long)(sumOfTicks / frames), isStart, analyzer.Result().Peaks);
+            follower.Add(all.FirstTicks + (long)(sumOfTicks / frames), samples, isStart, analyzer.Result().Peaks);
             analyzer.Reset();
-            (sumOfTicks, frames, isStart) = (0, 0, false);
+            (sumOfTicks, frames, samples, isStart) = (0, 0, 0, false);
         }
 
         var used = parts.FindAll(p => p.Count >= length);
@@ -87,13 +88,16 @@ public sealed record PeakTracks(
                 cancellationToken.ThrowIfCancellationRequested();
                 var at = (long)((middle - all.FirstTicks - frameTicks / 2) / momentTicks);
                 // Two frames of one part are half of a frame apart at most, and those of two parts a whole one at least.
-                var isApart = frames + follower.Count > 0 && middle - last > 0.75 * frameTicks;
+                var isFirst = frames + follower.Count == 0;
+                var isApart = !isFirst && middle - last > 0.75 * frameTicks;
                 if (at != moment || isApart) { End(); }
                 isStart |= isApart;
                 (moment, last) = (at, middle);
                 analyzer.Include(values, rate, rest == 0 ? length : 2 * rest);
                 sumOfTicks += middle - all.FirstTicks;
                 frames++;
+                // Those that were in no frame before, so that each sample counts one time.
+                samples += rest > 0 ? rest : isFirst || isApart ? length : length / 2;
             }),
         ], cancellationToken);
         End();
@@ -140,6 +144,7 @@ public sealed record PeakTracks(
     private sealed class Follower(double binWidthHz)
     {
         private readonly List<Path> _paths = [];
+        private long _samples;
 
         /// <summary>The moments until now.</summary>
         public int Count { get; private set; }
@@ -155,41 +160,42 @@ public sealed record PeakTracks(
 
             public double Expected(int now) => now - Last <= MomentsToGoOn ? Moments[^1].FrequencyHz + _slope * (now - Last) : Moments[^1].FrequencyHz;
 
-            public void Add(int now, long ticks, SpectrumPeak peak, bool isStart)
+            public void Add(int now, long ticks, long samples, SpectrumPeak peak, bool isStart)
             {
                 var isNext = Moments.Count > 0 && now - Last <= MomentsToGoOn;
                 // A mean of the last moves: one alone is mostly noise.
                 _slope = isNext ? 0.7 * _slope + 0.3 * (peak.FrequencyHz - Moments[^1].FrequencyHz) / (now - Last) : 0;
-                Moments.Add(new PeakMoment(ticks, peak.FrequencyHz, peak.Rms, isStart || Moments.Count == 0 || now - Last > 1));
+                Moments.Add(new PeakMoment(ticks, peak.FrequencyHz, peak.Rms, samples, isStart || Moments.Count == 0 || now - Last > 1));
                 Last = now;
             }
         }
 
-        public void Add(long ticks, bool isStart, IReadOnlyList<SpectrumPeak> found)
+        public void Add(long ticks, long samples, bool isStart, IReadOnlyList<SpectrumPeak> found)
         {
             var peaks = found.Where(p => p.IsMeasured).ToList();
             var now = Count++;
+            _samples += samples;
             // A peak that was away for a long time can come back: a pump that goes on and off has one line.
             var joined = Join([.. peaks.Select(p => p.FrequencyHz)], [.. _paths.Select(p => p.Expected(now))], hz => Tolerance(hz, binWidthHz));
             for (var i = 0; i < peaks.Count; i++)
             {
                 var path = joined[i] >= 0 ? _paths[joined[i]] : null;
                 if (path is null) { _paths.Add(path = new Path()); }
-                path.Add(now, ticks, peaks[i], isStart);
+                path.Add(now, ticks, samples, peaks[i], isStart);
             }
         }
 
         public IReadOnlyList<PeakTrack> Tracks()
         {
-            var least = Math.Min(Count, Math.Max(LeastMoments, LeastPresence * Count));
             return
             [
-                .. _paths.Where(p => p.Moments.Count >= least).Select(path =>
+                .. _paths.Where(p => p.Moments.Count >= Math.Min(Count, LeastMoments)).Select(path =>
                 {
-                    var energy = path.Moments.Sum(m => m.Rms * m.Rms);
-                    return (Energy: energy, Track: new PeakTrack(path.Moments, path.Moments.Sum(m => m.FrequencyHz * m.Rms * m.Rms) / energy,
-                        Math.Sqrt(energy / path.Moments.Count), path.Moments.Count / (double)Count));
-                }).OrderByDescending(t => t.Energy).Select(t => t.Track),
+                    var samples = path.Moments.Sum(m => m.Samples);
+                    var energy = path.Moments.Sum(m => m.Rms * m.Rms * m.Samples);
+                    return (Energy: energy, Track: new PeakTrack(path.Moments, path.Moments.Sum(m => m.FrequencyHz * m.Rms * m.Rms * m.Samples) / energy,
+                        Math.Sqrt(energy / samples), samples / (double)_samples));
+                }).Where(t => t.Track.Presence >= LeastPresence).OrderByDescending(t => t.Energy).Select(t => t.Track),
             ];
         }
     }
