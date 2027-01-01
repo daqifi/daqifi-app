@@ -125,6 +125,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
         SignalLab.Alarms.Raised += StartRecordingAtAlarm;
+        SignalLab.Math.Changed += ShowMathTraces;
         SignalLab.Alarms.Outputs.Pins = () => Boards.SelectMany(board => board.Device.DataChannels.ToList());
         AppSuspension.Suspending += SignalLab.Alarms.Outputs.Suspend;
         AppSuspension.Resumed += SignalLab.Alarms.Outputs.Resume;
@@ -1672,6 +1673,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         StopCountingSamples();
+        _mathSeries.Clear();
         Interlocked.Exchange(ref _totalSamples, 0);
         // The device name is in the legend only when it says something.
         var severalRun = starts.Count > 1;
@@ -1681,7 +1683,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             // The connect, the last pick or the last profile, whichever came last. Not the picker:
             // after a profile the picker changes later.
-            var capacity = Math.Clamp(start.Board.RequestedRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+            var capacity = PlotCapacityOf(start.Board);
             return (start.Board, SeriesByInput: start.Inputs.ToDictionary(
                 channel => (channel.Type, channel.Index),
                 channel => new ChannelSeries(
@@ -1701,6 +1703,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         try
         {
             foreach (var series in starts.SelectMany(start => start.Board.Run!.Series)) { Series.Add(series); }
+            ShowMathTraces();
 
             // Count every channel the device will actually stream. Whatever the device streams is
             // what "samples acquired" has to count. Subscribed BEFORE InitializeStreaming so no
@@ -1744,6 +1747,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         _ = StartDevicesAsync(starts.ConvertAll(start => start.Board), inputs.Count);
     }
+
+    private static int PlotCapacityOf(MobileConnectedBoard board) =>
+        Math.Clamp(board.RequestedRate * PlotWindowSeconds, 600, MaximumPlotPoints);
 
     /// <summary>
     /// The inputs a start streams, and REC records: the inputs that are active on the device,
@@ -2618,6 +2624,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 watch.Start(() => PostToUiThread(OnWatchdogBackstop));
                 watchdog = new StreamSilenceWatchdog(_watchdog.Clock);
             }
+
+            SignalLab.Engine.MathSampleReady = sample =>
+            {
+                var start = Interlocked.Read(ref origin);
+                if (Volatile.Read(ref _countingGeneration) == generation && start != long.MinValue) { PlotMath(sample, start); }
+            };
 
             OnChannelUpdatedHandler PlotInto(Dictionary<(ChannelType, int), ChannelSeries> seriesByInput) => (sender, sample) =>
             {
