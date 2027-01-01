@@ -47,7 +47,14 @@ public sealed record SdCardFailure(
     string StatusMessage,
     string Guidance,
     bool IsExpectedDeviceCondition,
-    bool IsCardUnavailable);
+    bool IsCardUnavailable)
+{
+    /// <summary>
+    /// The disk or the database of the app takes no more data, so each further import would fail too. IMPORT ALL stops,
+    /// as at a card that is not available, but the card is good and keeps its panel.
+    /// </summary>
+    public bool IsStorageUnavailable { get; init; }
+}
 
 /// <summary>
 /// Maps exceptions raised by SD card operations onto the user-facing
@@ -218,6 +225,9 @@ public static class SdCardFailureClassifier
 
     /// <summary>SQLite's primary result code for "database or disk is full".</summary>
     private const int SQLITE_FULL = 13;
+
+    /// <summary>SQLite's codes for a database that cannot be written or opened: read-only, I/O error, cannot open.</summary>
+    private static readonly int[] SQLITE_UNUSABLE = [8, 10, 14];
 
     /// <summary>
     /// Guidance for a device whose firmware predates SD file transfer over WiFi. The firmware
@@ -719,7 +729,11 @@ public static class SdCardFailureClassifier
                 (false, true) => PHONE_DATABASE_GUIDANCE,
             },
             IsExpectedDeviceCondition: diskFull,
-            IsCardUnavailable: false);
+            IsCardUnavailable: false)
+        {
+            // Not for each error of SQLite: a broken constraint can be about one log.
+            IsStorageUnavailable = diskFull || SQLITE_UNUSABLE.Contains(sqlite!.SqliteErrorCode),
+        };
     }
     #endregion
 }
