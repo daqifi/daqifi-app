@@ -408,7 +408,7 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            LogStop(ex, $"Export: could not write the CSV for '{destinationName}'", cancellationToken);
+            LogStop(ex, $"Export: could not write the file for '{destinationName}'", cancellationToken);
             return false;
         }
     }
