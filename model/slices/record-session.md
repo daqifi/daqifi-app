@@ -30,6 +30,8 @@ STREAM-3 makes the channels of the board and the app agree at each start, STREAM
 - INV-REC-11 — Nothing deletes or changes a recording while it is written: not DELETE ALL, an update, or a second window.
 - INV-REC-12 — A plan of the person can start a recording at an alarm and end it after a set time. It uses only what the person has finished to type, and it is off when the app starts. So a forgotten limit never cuts a recording.
 - INV-REC-13 — When samples are missing between the start and the end, the recording keeps how many gaps it has and how long they are, and the app shows it. An older recording without that count says nothing about gaps.
+- INV-REC-14 — An alarm of its own can start a recording too, if the person asked for that in the alarm. This choice stays with the alarm, also after the app starts again. It never starts a stream.
+- INV-REC-15 — When the person turns REC off, no alarm turns it on again before the next START, and the app says so at the alarm. Only a change of the person ends this earlier: of the alarm, or a new plan.
 
 ## Each way that it can happen
 
@@ -56,6 +58,7 @@ Check a change against each entry.
 | The disk of the computer is full | The person starts a log on the card | Start it. |
 | The plan has a length of 5 minutes | The recording reaches 5 minutes | End it as a STOP does, and save it. |
 | The plan starts at an alarm, and a live view runs | The signal passes the limit | Start a recording. Say that about 0.1 seconds after the alarm are not in it, and nothing from before it. |
+| An alarm started the recording, and its signal passes the limit again and again | The person turns REC off | Save the recording. The live view goes on, and REC stays off until the next START. |
 | The firmware of a board is being updated | The person starts | Do not start that board, and say why. The others record. |
 | The board is in standby | The person starts | Switch it on, and wait until it is on. |
 | The person stops | The board does not confirm the stop | Save the recording. Say that the board can still send data. |

@@ -579,6 +579,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     _signalLabEngine = new SignalLabEngine();
                     LoggingManager.Instance.AddLogger(_signalLabEngine);
                     SignalLab = new SignalLabViewModel(_signalLabEngine, Plotter, SignalLabSettingsStore.CreateDefault());
+                    SignalLab.Alarms.Outputs.Pins = static () => ConnectionManager.Instance.ConnectedDevices.SelectMany(d => d.DataChannels.ToList());
                     SignalLab.SetChannels(ActiveInputChannels);
                     SignalLab.Alarms.Raised += StartRecordingAtAlarm;
                     AlarmsInBell.Show(SignalLab.Alarms, _notificationCenter.NewSlot, line => _appLogger.Information(line));
@@ -854,7 +855,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// value that it already had, so a refused start left the switch on with nothing recording.
     /// </remarks>
     [RelayCommand]
-    private void ToggleRecording() => IsRecording = !IsRecording;
+    private void ToggleRecording() => SwitchRecording();
 
     /// <summary>Ctrl/Cmd+L: what a click on the REC switch does, and only when it is enabled.</summary>
     /// <remarks>
@@ -866,7 +867,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     private void ToggleLogging()
     {
         _toggleLoggingKeyHeld = true;
-        IsRecording = !IsRecording;
+        SwitchRecording();
     }
 
     private bool _toggleLoggingKeyHeld;
@@ -1042,6 +1043,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             return;
         }
 
+        // First, while the board still takes a command: nobody looks after an output that an alarm switched.
+        SignalLab?.Alarms.Outputs.Release(deviceToDisconnect.DeviceSerialNo);
         // Before the release below: a reconnect of this board gets the selection back (#878).
         ConnectionManager.Instance.RememberChannelSet(deviceToDisconnect);
         // Every channel the logger holds for the board, a parked one too (#899).

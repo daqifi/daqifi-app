@@ -18,10 +18,12 @@ internal static class AlarmsInBell
         var shown = new Dictionary<AlarmViewModel, (NotificationCenter.Slot Slot, string Message)>();
         alarms.Raised += OnRaised;
         alarms.Closed += OnClosed;
+        alarms.Outputs.LeftOn += OnLeftOn;
         return () =>
         {
             alarms.Raised -= OnRaised;
             alarms.Closed -= OnClosed;
+            alarms.Outputs.LeftOn -= OnLeftOn;
             foreach (var alarm in shown.Keys.ToList()) { OnClosed(alarm); }
         };
 
@@ -37,6 +39,14 @@ internal static class AlarmsInBell
             // No device: the user must see it also after the device is gone.
             slot.Show(new Notifications { Message = message, Dismiss = new RelayCommand(() => alarms.DismissCommand.Execute(alarm)) });
             if (!isOpen) { log($"Alarm: {alarm.Limit}."); }
+        }
+
+        // Each one has its own place, and it stays: something can be on that nobody looks after.
+        void OnLeftOn(string message)
+        {
+            var slot = newSlot();
+            slot.Show(new Notifications { Message = message, Dismiss = new RelayCommand(() => slot.Show(null)) });
+            log("The level of an output is not known: its device did not take the last one.");
         }
 
         void OnClosed(AlarmViewModel alarm)

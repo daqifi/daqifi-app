@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Common.Loggers;
@@ -27,13 +28,20 @@ namespace Daqifi.Avalonia.iOS;
 /// </remarks>
 internal static class StreamingBackgroundTime
 {
+    /// <summary>Much less than the few seconds that iOS gives the expiration handler.</summary>
+    private static readonly TimeSpan CommandTime = TimeSpan.FromMilliseconds(200);
+
     private static nint _task = UIApplication.BackgroundTaskInvalid;
 
     /// <summary>Starts to follow the app's background and foreground changes. Call once.</summary>
     public static void Attach()
     {
         UIApplication.Notifications.ObserveDidEnterBackground((_, _) => Begin());
-        UIApplication.Notifications.ObserveWillEnterForeground((_, _) => End());
+        UIApplication.Notifications.ObserveWillEnterForeground((_, _) =>
+        {
+            End();
+            AppSuspension.Resume();
+        });
     }
 
     private static void Begin()
@@ -41,8 +49,18 @@ internal static class StreamingBackgroundTime
         if (_task != UIApplication.BackgroundTaskInvalid || !AnyDeviceStreams()) { return; }
 
         // The expiration handler must end the task, or iOS ends the app.
-        _task = UIApplication.SharedApplication.BeginBackgroundTask("DAQiFi stream", End);
+        _task = UIApplication.SharedApplication.BeginBackgroundTask("DAQiFi stream", Expire);
         AppLogger.Instance.Information("Streaming in the background: asked iOS for background time.");
+    }
+
+    /// <summary>
+    /// The time is over, so the outputs that an alarm switched get their level for a stop. The short wait lets the
+    /// commands leave: iOS can stop each thread as soon as the task ends.
+    /// </summary>
+    private static void Expire()
+    {
+        if (AppSuspension.Suspend()) { Thread.Sleep(CommandTime); }
+        End();
     }
 
     // The notifications and the expiration handler all come on the main thread.

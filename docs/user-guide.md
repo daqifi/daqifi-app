@@ -122,6 +122,8 @@ An alarm tells you when a signal goes past a level. Click **+** beside **ALARMS*
 
 If a noisy signal sets the alarm off again and again, use the **HYSTERESIS** box. It is how far the value must come back before the alarm ends.
 
+An alarm can also do something. In its form, choose a digital output under **SWITCH** to turn on a fan or a lamp, or tick **Start a recording**. First set that channel to output in **Channels**. Under **NO SIGNAL**, choose the level for the time when the stream stops. The alarm works only while the app streams. If the connection breaks, the board keeps the last level, so do not use it where a failure can hurt somebody.
+
 ### Math channels
 
 Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. The app computes math channels live. A recording has the channels they are made from, and not the result.
@@ -148,7 +150,7 @@ The clock beside **REC** has two settings. **STOP A RECORDING AFTER** gives each
 
 ![The recording plan](images/user-guide/plan.png)
 
-You need at least one alarm for this, and the stream has to run. About the first 0.1 seconds after the alarm are not in the recording. The plan is off again the next time you start the app.
+You need at least one alarm for this, and the stream has to run. About the first 0.1 seconds after the alarm are not in the recording. The plan is off again the next time you start the app. To record at the same alarm every time, tick **Start a recording** in the alarm. When you turn **REC** off yourself, no alarm starts a recording again until the next **START**.
 
 ### Record to the SD card
 
