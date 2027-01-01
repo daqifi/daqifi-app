@@ -290,6 +290,43 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.Empty(On(_devices[0]));
     }
 
+    /// <summary>The page must not go on with the board that is left: the user never chose that one.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void WhenTheChosenBoardLeaves_TheOtherOneIsNotSetUp(bool isSeenBeforeThePress)
+    {
+        var first = Connect();
+        var second = Connect("SETUPS-2");
+        Choose("Freezer monitor");
+        Setups.Device = Setups.Devices.Single(d => ReferenceEquals(d.Value, second));
+        ConnectionManager.Instance.UnregisterConnectedDevice(second);
+        if (isSeenBeforeThePress)
+        {
+            Setups.RefreshDevices();
+            Assert.Equal("The board is not connected any more. Choose a board.", Setups.Problem);
+            Assert.False(Setups.ApplyCommand.CanExecute(null));
+        }
+
+        for (var press = 0; press < 2; press++)
+        {
+            Setups.ApplyCommand.Execute(null);
+            Setups.RefreshDevices();
+        }
+
+        Assert.Null(Setups.Device);
+        Assert.Empty(On(first));
+        Assert.Empty(_lab.Alarms.Alarms);
+        Assert.Empty(LoggingManager.Instance.SubscribedProfiles);
+
+        // The choice shows with one board too, and after it the setup works.
+        Assert.True(Setups.HasDeviceChoice);
+        Setups.Device = Assert.Single(Setups.Devices);
+        Assert.Equal(string.Empty, Setups.Problem);
+        Apply();
+        Assert.Equal(3, On(first).Length);
+    }
+
     [Fact]
     public async Task TheSettingsOfABoard_BecomeAFile_ThatSetsUpAnotherBoard()
     {

@@ -125,8 +125,13 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
     private LabChoice<IStreamingDevice>? _device;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasDevice), nameof(HasManyDevices), nameof(NeedsDevice))]
+    [NotifyPropertyChangedFor(nameof(HasDevice), nameof(HasDeviceChoice), nameof(NeedsDevice))]
     private int _deviceCount;
+
+    /// <summary>The chosen board left while this page was open. The page then takes no other board by itself.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasDeviceChoice))]
+    private bool _isDeviceLost;
 
     [ObservableProperty]
     private bool _isFahrenheit;
@@ -175,7 +180,8 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
     public bool HasDevice => DeviceCount > 0;
 
-    public bool HasManyDevices => DeviceCount > 1;
+    /// <summary>The user chooses the board: there are some, or the chosen one left and only another one is there.</summary>
+    public bool HasDeviceChoice => DeviceCount > 1 || (DeviceCount > 0 && IsDeviceLost);
 
     public bool HasProblem => Problem.Length > 0;
 
@@ -193,7 +199,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         Selected = null;
         IsSaving = false;
         ListEntries();
-        RefreshDevices();
+        RefreshDevices(isNewPage: true);
         IsOpen = true;
     }
 
@@ -232,12 +238,14 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         }
 
         Selected = entry;
-        RefreshDevices();
+        RefreshDevices(isNewPage: true);
         PageChanged?.Invoke();
     }
 
     /// <summary>A board came or went.</summary>
-    public void RefreshDevices()
+    public void RefreshDevices() => RefreshDevices(isNewPage: false);
+
+    private void RefreshDevices(bool isNewPage)
     {
         var connected = ConnectionManager.Instance.ConnectedDevices.ToList();
         var chosen = Device?.Value;
@@ -248,12 +256,20 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         }
 
         DeviceCount = Devices.Count;
+        var same = Devices.FirstOrDefault(d => ReferenceEquals(d.Value, chosen));
+        var isLostNow = !isNewPage && !IsListShown && chosen is not null && same is null;
+        IsDeviceLost = isLostNow || (IsDeviceLost && !isNewPage);
         // With two boards the user must say which one. A wrong guess would change a board that does other work.
-        Device = Devices.FirstOrDefault(d => ReferenceEquals(d.Value, chosen)) ?? (Devices is [var only] ? only : null);
+        Device = same ?? (Devices is [var only] && !IsDeviceLost ? only : null);
+        if (isLostNow) { Problem = "The board is not connected any more. Choose a board."; }
         RefreshChanges();
     }
 
-    partial void OnDeviceChanged(LabChoice<IStreamingDevice>? value) => RefreshChanges();
+    partial void OnDeviceChanged(LabChoice<IStreamingDevice>? value)
+    {
+        if (value is not null) { Problem = string.Empty; }
+        RefreshChanges();
+    }
 
     partial void OnIsFahrenheitChanged(bool value)
     {

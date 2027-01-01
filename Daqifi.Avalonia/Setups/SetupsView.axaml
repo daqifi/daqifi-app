@@ -135,7 +135,7 @@
                         </ItemsControl>
                     </StackPanel>
 
-                    <StackPanel IsVisible="{Binding HasManyDevices}">
+                    <StackPanel IsVisible="{Binding HasDeviceChoice}">
                         <TextBlock Classes="head" Text="BOARD"/>
                         <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding Device, Mode=TwoWay}" HorizontalAlignment="Stretch"
                                   MinHeight="44" PlaceholderText="Choose a board" AutomationProperties.AutomationId="SetupDevice"
@@ -210,7 +210,7 @@
                 <StackPanel IsVisible="{Binding IsFormShown}" Spacing="6">
                     <TextBlock Classes="note" Text="Saves the inputs that are on now, with their names, scaling and alarms, and the sample rate. What an alarm switches or records is not saved, and no serial number is in the file."/>
                     <ComboBox ItemsSource="{Binding Devices}" SelectedItem="{Binding Device, Mode=TwoWay}" HorizontalAlignment="Stretch" MinHeight="44"
-                              PlaceholderText="Choose a board" IsVisible="{Binding HasManyDevices}" Margin="0,8,0,0"
+                              PlaceholderText="Choose a board" IsVisible="{Binding HasDeviceChoice}" Margin="0,8,0,0"
                               AutomationProperties.Name="Board to save"/>
                     <TextBlock Classes="head" Text="NAME"/>
                     <TextBox Text="{Binding NewName, Mode=TwoWay}" MaxLength="60" AutomationProperties.AutomationId="SetupNewName" AutomationProperties.Name="Name of the setup"/>
