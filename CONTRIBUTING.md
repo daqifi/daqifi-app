@@ -76,7 +76,7 @@ source of a split.
 
 The xUnit suite in `Daqifi.Avalonia.Tests` has several thousand tests, needs no board, and runs in
 CI on Linux. The script builds that project itself, so it doubles as its compile gate. It runs the
-tests in several processes, which takes about 5 minutes. A plain `dotnet test` needs 2 to 3 times as long:
+tests in several processes, which takes about 3 minutes. A plain `dotnet test` needs 4 to 5 times as long:
 
 ```
 python3 .github/scripts/run_unit_tests.py

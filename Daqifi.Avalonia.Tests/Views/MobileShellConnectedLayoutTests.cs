@@ -5,8 +5,8 @@ namespace Daqifi.Avalonia.Tests.Views;
 
 /// <summary>
 /// Issue #799: while a device is connected, the phone kept the "Or connect by IP" row (and, on
-/// Android, the USB connect button) on screen. The phone holds one device (#761), so a second
-/// connect has no use, and in portrait the row took about 230 px from the live plot. These pin the
+/// Android, the USB connect button) on screen. A second device is connected with ADD
+/// DEVICE (#761), and in portrait the row took about 230 px from the live plot. These pin the
 /// visibility gates in <c>MobileShellView.axaml</c>, which no build check sees (a gate that is lost
 /// leaves <c>IsVisible</c> at its default, true).
 /// </summary>
@@ -16,7 +16,7 @@ namespace Daqifi.Avalonia.Tests.Views;
 public class MobileShellConnectedLayoutTests
 {
     private const string View = "Daqifi.Avalonia/Views/MobileShellView.axaml";
-    private const string WhileDisconnected = "{Binding !IsConnected}";
+    private const string WhileDisconnected = "{Binding !ShowsDevice}";
 
     private static readonly XNamespace Xaml = "http://schemas.microsoft.com/winfx/2006/xaml";
 
@@ -35,7 +35,7 @@ public class MobileShellConnectedLayoutTests
     [InlineData("Text", "{Binding ManualIp}")]
     [InlineData("Text", "{Binding ManualPort}")]
     [InlineData("Command", "{Binding ManualConnectCommand}")]
-    [InlineData("Text", "Or connect by IP and port:")]
+    [InlineData("Text", "Or connect by IP:")]
     public void The_connect_by_ip_row_is_inside_the_panel_that_hides_while_connected(string attribute, string value)
     {
         var root = Root();

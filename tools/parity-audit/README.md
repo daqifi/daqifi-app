@@ -40,6 +40,7 @@ per-user data dir is used.
 # prove the capture is deterministic on this host BEFORE trusting any comparison
 ./run.sh --determinism /some/out/dir                       # 5 runs
 DETERMINISM_RUNS=10 ./run.sh --determinism /some/out/dir    # more, if you are chasing a flake
+PARITY_SCREENS_ONLY=1 ./run.sh --determinism /some/out/dir  # no layout checks: 18 s a run, not 245 s
 
 # then: capture once and diff every screen against the committed baseline
 ./run.sh --check-baseline /some/out/dir

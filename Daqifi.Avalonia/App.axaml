@@ -65,6 +65,7 @@
                  binding — ConverterRegistrationTests keeps it that way. -->
             <helpers:IntToVisibilityConverter x:Key="IntToVisibility"/>
             <converters:BoolAndToVisibilityConverter x:Key="BoolAndToVis"/>
+            <converters:IsOtherThanOpenConverter x:Key="IsOtherThanOpen"/>
             <helpers:EnumDescriptionConverter x:Key="EnumDescription"/>
             <converters:ListToStringConverter x:Key="ListToStringConverter"/>
             <converters:BrushColorMatchConverter x:Key="BrushColorMatch"/>

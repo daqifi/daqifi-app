@@ -22,9 +22,9 @@ public enum BackgroundActivityKind
 /// shows it. A value record: an unchanged state compares equal, so it causes no update.
 /// </remarks>
 /// <param name="Kind">What the phone does.</param>
-/// <param name="DeviceName">The device's short label, as the device bar shows it.</param>
+/// <param name="DeviceName">The device's short label, as the device bar shows it, or "2 devices".</param>
 /// <param name="ChannelCount">The channels of the run; 0 when nothing runs.</param>
-/// <param name="RateHz">The rate of the run; 0 when nothing runs.</param>
+/// <param name="RateHz">The rate of the run; 0 when nothing runs, or when its devices have different rates.</param>
 /// <param name="Since">When <paramref name="Kind"/> started. The notification counts from it.</param>
 /// <param name="RunId">
 /// Unique in the process for each change of <paramref name="Kind"/>. A Stop from the notification
@@ -94,7 +94,7 @@ public sealed record BackgroundActivity(
     };
 
     private string Run =>
-        $"{(ChannelCount == 1 ? "1 channel" : $"{ChannelCount} channels")} at {RateHz} Hz";
+        $"{(ChannelCount == 1 ? "1 channel" : $"{ChannelCount} channels")}" + (RateHz > 0 ? $" at {RateHz} Hz" : "");
 }
 
 /// <summary>

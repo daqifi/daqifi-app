@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
@@ -29,7 +30,7 @@
        each item with ToString(), and only DaqifiStreamingDevice (WiFi) overrides that. On
        UsbStreamingDevice the dropdown read
        "Daqifi.Desktop.Device.UsbDevice.UsbStreamingDevice". -->
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="Auto,*">
     <!-- The result of the last import, export or delete (#521, #334, #1286).
 
          The mobile head's only report. DeviceLogsViewModel hands every outcome to both its inline
@@ -140,7 +141,7 @@
                 CornerRadius="8" Padding="14,12">
           <StackPanel Spacing="8">
             <TextBlock Text="CONNECTED DEVICE" Classes="sectionLabel" />
-            <ComboBox HorizontalAlignment="Stretch"
+            <ComboBox HorizontalAlignment="Stretch" AutomationProperties.Name="Connected device"
                       ItemsSource="{Binding ConnectedDevices}"
                       SelectedItem="{Binding SelectedDevice}">
               <ComboBox.ItemTemplate>
@@ -397,19 +398,8 @@
         </Border.Styles>
         <!-- The buttons keep their place and the text scrolls: on a phone in landscape the card is
              higher than the pane. -->
-        <DockPanel>
-          <StackPanel x:Name="DeleteQuestionButtons" DockPanel.Dock="Bottom" Orientation="Horizontal"
-                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
-            <Button Content="Cancel" Theme="{StaticResource PillButton}"
-                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
-                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
-                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
-            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
-                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
-                    Theme="{StaticResource DangerPillButton}"
-                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
-                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
-          </StackPanel>
+        <Grid RowDefinitions="*,Auto">
+          <!-- Before the buttons: a screen reader reads in this order. -->
           <ScrollViewer x:Name="DeleteQuestionScroll">
             <!-- The margin on the right is for the scroll bar, which draws over the text. -->
             <StackPanel Margin="0,0,8,0">
@@ -422,7 +412,19 @@
                          FontSize="{DynamicResource FontSizeBody}" />
             </StackPanel>
           </ScrollViewer>
-        </DockPanel>
+          <StackPanel x:Name="DeleteQuestionButtons" Grid.Row="1" Orientation="Horizontal"
+                      HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+            <Button Content="Cancel" Theme="{StaticResource PillButton}"
+                    AutomationProperties.AutomationId="CancelDeleteSdCardFileButton"
+                    IsDefault="{Binding ConfirmOverlay.IsOpen}" IsCancel="{Binding ConfirmOverlay.IsOpen}"
+                    Command="{Binding ConfirmOverlay.NegativeCommand}" MinHeight="36" />
+            <Button x:Name="ConfirmDeleteButton" IsEnabled="False"
+                    Content="{Binding ConfirmOverlay.AffirmativeLabel}"
+                    Theme="{StaticResource DangerPillButton}"
+                    AutomationProperties.AutomationId="ConfirmDeleteSdCardFileButton"
+                    Command="{Binding ConfirmOverlay.AffirmativeCommand}" MinHeight="36" />
+          </StackPanel>
+        </Grid>
       </Border>
       <!-- In place of the card when its text has no room, as in the smallest pop-up window of Android
            (220x220, where this pane is 43 px high). See ShowQuestionOnlyIfReadable. A tap goes to
@@ -436,5 +438,5 @@
                    FontSize="{DynamicResource FontSizeBody}" />
       </Border>
     </Grid>
-  </Grid>
+  </views:CoverGrid>
 </UserControl>

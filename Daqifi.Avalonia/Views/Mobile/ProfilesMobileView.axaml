@@ -67,7 +67,7 @@
   </UserControl.Styles>
 
   <!-- Root Grid so the confirm overlay can layer over the scrolling content. -->
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="Auto,*,Auto">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="Auto,*,Auto">
 
     <!-- ========== HEADER (fixed top row) ========== -->
     <!-- A fixed Row-0 header keeps the centered empty-state in Row 1 BELOW it, so the two can't
@@ -366,7 +366,7 @@
                           <TextBlock Grid.Column="0" Classes="sectionLabel" Text="FREQ"
                                      FontSize="{DynamicResource FontSizeSmall}" VerticalAlignment="Center"
                                      Margin="0,0,10,0"/>
-                          <Slider Grid.Row="1" Grid.ColumnSpan="4"
+                          <Slider Grid.Row="1" Grid.ColumnSpan="4" AutomationProperties.Name="Sampling frequency"
                                   mobile:TouchSlider.ScrollSafe="True"
                                   Minimum="0" Maximum="{Binding SamplingFrequencySliderMaximum}"
                                   IsSnapToTickEnabled="True"
@@ -444,6 +444,7 @@
               <TextBlock Classes="sectionLabel" Text="NAME"/>
               <!-- desktop: TextBox.Text (NewProfileName) -->
               <TextBox Classes="touch"
+                       AutomationProperties.Name="Profile name"
                        AutomationProperties.AutomationId="NewProfileNameInput"
                        Text="{Binding NewProfileName}"/>
 
@@ -530,7 +531,7 @@
               <TextBlock Classes="sectionLabel" Text="SAMPLING FREQUENCY" Margin="0,6,0,0"/>
               <Grid ColumnDefinitions="*,Auto,Auto">
                 <!-- desktop: Slider.Value (NewProfileFrequencySliderPosition) — a stop index (issue #798) -->
-                <Slider Grid.Column="0"
+                <Slider Grid.Column="0" AutomationProperties.Name="Sampling frequency"
                         mobile:TouchSlider.ScrollSafe="True"
                         Minimum="0" Maximum="{Binding NewProfileFrequencySliderMaximum}"
                         IsSnapToTickEnabled="True"
@@ -664,5 +665,5 @@
     <!-- Spans all rows so the scrim also covers the header and bottom status bar. -->
     <mobile:ConfirmQuestion Grid.Row="0" Grid.RowSpan="3" DataContext="{Binding ConfirmOverlay}" />
 
-  </Grid>
+  </views:CoverGrid>
 </UserControl>

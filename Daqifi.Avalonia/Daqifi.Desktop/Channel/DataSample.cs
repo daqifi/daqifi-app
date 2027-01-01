@@ -23,6 +23,9 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
 
     public string ChannelName { get; init; }
 
+    /// <summary>This sample under another channel name. The original does not change.</summary>
+    internal DataSample WithChannelName(string channelName) => new(this) { ChannelName = channelName };
+
     public string DeviceSerialNo { get; init; }
 
     public string Color { get; init; }
@@ -116,6 +119,25 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
 
     #region Constructors
     public DataSample() { }
+
+    private DataSample(DataSample other)
+    {
+        ID = other.ID;
+        LoggingSessionID = other.LoggingSessionID;
+        Value = other.Value;
+        TimestampTicks = other.TimestampTicks;
+        DeviceName = other.DeviceName;
+        ChannelName = other.ChannelName;
+        DeviceSerialNo = other.DeviceSerialNo;
+        Color = other.Color;
+        Type = other.Type;
+        LoggingSession = other.LoggingSession;
+        CoreChannel = other.CoreChannel;
+        FollowsGap = other.FollowsGap;
+        IsScaled = other.IsScaled;
+        ScaledDecimals = other.ScaledDecimals;
+        ScaledUnit = other.ScaledUnit;
+    }
 
     /// <summary>
     /// Initializes a new <see cref="DataSample"/> from a live streaming device message.

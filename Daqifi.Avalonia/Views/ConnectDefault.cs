@@ -46,6 +46,10 @@ internal sealed class ConnectDefault(
     /// <summary>The channels (type and number) that were asked for and are not on yet.</summary>
     public IReadOnlyCollection<(ChannelType Type, int Index)> Pending => _landing?.Keys ?? [];
 
+    /// <summary>The same for one device: another one that is connected has nothing on its way.</summary>
+    public IReadOnlyCollection<(ChannelType Type, int Index)> PendingOf(IStreamingDevice device) =>
+        ReferenceEquals(_landing?.Device, device) ? Pending : [];
+
     /// <summary>
     /// Turns on every input in <paramref name="analog"/> (the first ones of the demo board), or the set the board had when it last left
     /// in this run (#1200), as on the desktop (#878).

@@ -2319,7 +2319,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// </summary>
     private void RefreshCardLogRetry()
     {
-        // The devices start one after the other, so there is never more than one.
+        // The card logs start one after the other, so there is never more than one.
         var device = IsStartingRun ? ConnectedDevices.FirstOrDefault(connected => connected.IsRetryingSdCardLog) : null;
         var message = device is null ? "" : AbstractStreamingDevice.SdCardLogRetryText(device);
         if (message == CardLogRetryMessage)
@@ -2341,7 +2341,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// device as lost after <see cref="StreamStallWatch.LostAfter"/>. Runs on the elapsed clock's tick.
     /// </summary>
     /// <remarks>
-    /// Not while the devices are still starting: they start one after the other, and one that has not
+    /// Not while the devices are still starting: one can need longer than another, and one that has not
     /// had its start command yet must not read as silent.
     /// </remarks>
     private void CheckForStalledStream()

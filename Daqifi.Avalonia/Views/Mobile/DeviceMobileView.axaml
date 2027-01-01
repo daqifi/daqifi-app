@@ -1,5 +1,6 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:view="using:Daqifi.Desktop.View"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
@@ -88,7 +89,7 @@
       <Button Grid.Column="1" Width="44" Height="44"
               Theme="{StaticResource RoundCloseButton}"
               Foreground="{DynamicResource TextSecondary}"
-              AutomationProperties.Name="Close device settings"
+              AutomationProperties.Name="Close device settings" views:CoverGrid.TakesFocus="True"
               Command="{Binding CloseCommand}">
         <i:Icon Value="mdi-close" FontSize="20" />
       </Button>

@@ -209,7 +209,7 @@ public sealed class KeyboardInsetTests
         var plotArea = Assert.Single(ShellElements(), e => e.Name.LocalName == "Panel"
             && ((string?)e.Attribute("Classes"))?.Split(' ').Contains("plotArea") == true);
         Assert.Null(plotArea.Attribute("MinHeight"));
-        Assert.Equal("{Binding !IsConnected}", (string?)plotArea.Attribute("Classes.noDevice"));
+        Assert.Equal("{Binding !ShowsDevice}", (string?)plotArea.Attribute("Classes.noDevice"));
 
         var style = Assert.Single(ShellElements(), e => e.Name.LocalName == "Style"
             && (string?)e.Attribute("Selector") == "Panel.plotArea.noDevice");
@@ -228,7 +228,7 @@ public sealed class KeyboardInsetTests
     {
         var status = Assert.Single(ShellElements(), e => (string?)e.Attribute("Classes") == "status");
         Assert.Equal("{Binding Status}", (string?)status.Attribute("Text"));
-        Assert.Equal("{Binding !IsConnected}", (string?)status.Attribute("Classes.noDevice"));
+        Assert.Equal("{Binding !ShowsDevice}", (string?)status.Attribute("Classes.noDevice"));
         Assert.Null(status.Attribute("MinHeight"));
         // Both values are tokens, so that they follow the Android font size (#865).
         Assert.Equal("{DynamicResource LineHeightLabel}", (string?)status.Attribute("LineHeight"));

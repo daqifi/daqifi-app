@@ -52,6 +52,7 @@ public sealed class SdCardImportReportTests : IDisposable
         var outcome = SdCardImportReport.DescribeImport("a.bin", Result(log)!);
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
+        Assert.Equal(title is not ("Import Complete" or "Nothing to Import"), outcome.IsIncomplete);
         Assert.False(outcome.IsFailure || outcome.IsWarning || outcome.IsCancelled);
     }
 
@@ -77,6 +78,7 @@ public sealed class SdCardImportReportTests : IDisposable
         var outcome = SdCardImportReport.DescribeCsvExport("a.bin", "a.csv", written: true, Result(log));
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
+        Assert.Equal(title != "Export Complete", outcome.IsIncomplete);
         Assert.False(outcome.IsFailure || outcome.IsWarning || outcome.IsCancelled);
     }
 
@@ -208,6 +210,7 @@ public sealed class SdCardImportReportTests : IDisposable
 
         Assert.Equal((title, message), (outcome.Title, outcome.Message));
         Assert.Equal(title == "Import Stopped", outcome.IsWarning);
+        Assert.Equal(title != "Import Complete", outcome.IsIncomplete);
         Assert.Equal(title == "Import Cancelled", outcome.IsCancelled);
         Assert.False(outcome.IsFailure);
     }

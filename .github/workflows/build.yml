@@ -49,6 +49,11 @@ on:
   # `github.head_ref`, or `github.base_ref`; keep it that way, or gate the new use on
   # `github.event_name`. See .github/merge-queue/README.md.
   merge_group:
+  # Every job, once a night on main. A pull request skips a Mac job that cannot see its change
+  # (the mac-jobs job), and its Mac takes the screens without the layout checks. This run does
+  # neither, and it also covers a commit that an administrator merged past the queue.
+  schedule:
+    - cron: '23 8 * * *'
   workflow_dispatch:
 
 permissions:
@@ -153,20 +158,48 @@ jobs:
           set -euo pipefail
           tree=$(git rev-parse 'HEAD^{tree}')
           echo "queue entry ${GITHUB_SHA} has tree ${tree}"
-          # The six required checks (.github/merge-queue/README.md), plus the one
-          # job a required check carries (headlessbench). The script also refuses any
-          # run in which a job other than this one did not succeed.
+          # The six required checks (.github/merge-queue/README.md), plus the two
+          # jobs that a required check carries (headlessbench, layout). The script also
+          # refuses any run in which a job other than this one did not succeed. A Mac job
+          # may be skipped: record-tree records a tree only if mac-jobs said so.
           python3 .github/scripts/merge_queue_reuse.py \
             --repo "${GITHUB_REPOSITORY}" --tree "${tree}" \
             --workflow-path .github/workflows/build.yml \
             --skip-job "Merge-queue reuse check" \
+            --may-skip "Desktop head on macOS" \
+            --may-skip "iOS head" \
             --required "CI script self-tests" \
             --required "Library + Desktop head + capture harness" \
             --required "HeadlessBench scripted states" \
+            --required "Layout checks" \
             --required "Desktop head on macOS" \
             --required "Android head" \
             --required "iOS head" \
             --required "Avalonia version lockstep"
+
+  # Which of the two Mac jobs can see this change. Macs are what a pull request waits for: the
+  # organization can use 5 at a time, and on 2026-12-31 the median wait was 16 minutes. The script
+  # holds the rules and the numbers behind them.
+  #
+  # Like queue-reuse, it can only save work: a job skips ONLY on the output 'false'. If this job
+  # fails, is cancelled or does not run, there is no output, and both Mac jobs run.
+  mac-jobs:
+    name: Mac jobs this change needs
+    if: ${{ github.event_name == 'pull_request' || github.event_name == 'merge_group' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      macos: ${{ steps.decide.outputs.macos }}
+      ios: ${{ steps.decide.outputs.ios }}
+    steps:
+      # Two commits: the merge of the change, and main below it.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+
+      - name: Read the names of the changed files
+        id: decide
+        run: python3 .github/scripts/mac_jobs_needed.py
 
   desktop:
     name: Library + Desktop head + capture harness
@@ -449,23 +482,23 @@ jobs:
       # only states of the fifteen with a timing threshold (grep the rig for one before adding a
       # state here), so they are the only ones kept off a contended CPU.
       #
-      # session-marks, recording-plan and sensor-setup run alone for another reason: like simulated-board, they need TCP port 9760
-      # for their board, and two states cannot have that port at the same time.
+      # Several states connect the app to a simulated board. They share the CPU like the others: on
+      # Linux each process has its board at a loopback address of its own (States/SimulatedBoardLink.cs).
       - name: Run the HeadlessBench --scripted states
         env:
           OUT: ${{ runner.temp }}/headlessbench
           LOGS: ${{ runner.temp }}/headlessbench-logs
         run: |
           set -euo pipefail
-          # Longest first (durations from the serial run above).
-          parallel_states=(mode-change-mid-session session-list-keys session-10h
-                           rec-refused simulated-board demo-board
+          # Longest first, so that no long state is left for the end (times of 2026-12-31).
+          parallel_states=(number-box-kept-value legend-chip-trim recording-plan
+                           session-list-keys export-readonly demo-board session-marks
+                           sensor-setup mode-change-mid-session session-10h
+                           rec-refused simulated-board compare-sessions
                            first-live-trace session-id-reuse disconnect-mid-stream
-                           phone-pwm-frequency
-                           drop-mid-stream legend-chip-trim name-refused sd-empty
-                           number-box-kept-value
-                           sessions-500 export-readonly profile-names)
-          solo_states=(session-name-box pending-drawer-value session-marks recording-plan sensor-setup)
+                           phone-pwm-frequency drop-mid-stream name-refused sd-empty
+                           sessions-500 profile-names)
+          solo_states=(session-name-box pending-drawer-value)
           states=("${parallel_states[@]}" "${solo_states[@]}")
           mkdir -p "${OUT}" "${LOGS}"
           export OUT LOGS
@@ -540,6 +573,7 @@ jobs:
           required["first-live-trace"].append(("GRAPH-IMAGE", "live"))
           required["simulated-board"] = [("SIM-BOARD", check) for check in ("start", "stop", "restart")]
           required["sensor-setup"] = [("SENSOR", check) for check in ("warns", "opens", "scaled", "graph", "phone")]
+          required["compare-sessions"] = [("COMPARE", check) for check in ("offered", "shown", "wheel", "shift", "line-up", "narrow", "ended", "phone-pick", "phone-shown", "phone-line-up", "phone-landscape", "phone-ended")]
           required["demo-board"] = [("DEMO", check) for check in (
               "offered", "one-click", "signals", "records", "tile", "drawer", "phone-offered", "phone-live")]
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]
@@ -605,6 +639,52 @@ jobs:
           path: ${{ runner.temp }}/headlessbench
           if-no-files-found: ignore
 
+  # The layout checks of the capture harness: does a text fit, does a button do what it says, on
+  # the real screens at the sizes of real phones and windows. They ran five times on a Mac, in the
+  # determinism step below. They measure with the app's own font, and they pass on Linux, where a
+  # runner is easy to get. This job does not compare the pictures: the baseline is for a Mac.
+  #
+  # Not a required check by name. `Avalonia version lockstep` carries it, as it does headlessbench.
+  layout:
+    name: Layout checks
+    needs: queue-reuse
+    # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
+    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+
+      - name: Build the harness
+        run: |
+          dotnet restore tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj
+          dotnet build tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj -c Release --no-restore
+
+      - name: Run every check one time
+        env:
+          OUT: ${{ runner.temp }}/layout
+        run: |
+          set -euo pipefail
+          dotnet run --project tools/parity-audit/AvaloniaCapture/AvaloniaCapture.csproj \
+            -c Release --no-build -- "${OUT}" | tee "${RUNNER_TEMP}/layout.log"
+          # The last check of a full run. Without it the run stopped early or left the checks out.
+          if ! grep -q '^\[OK\]   debug-console-closes' "${RUNNER_TEMP}/layout.log"; then
+            echo "::error::the harness did not reach its last check, debug-console-closes."
+            exit 1
+          fi
+
+      - name: Upload the screens
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: layout-checks
+          path: |
+            ${{ runner.temp }}/layout/*.png
+            ${{ runner.temp }}/layout.log
+          if-no-files-found: ignore
 
   macos:
     name: Desktop head on macOS
@@ -666,9 +746,11 @@ jobs:
     # macos-latest, matching the ios job, because this repo pins no macOS image.
     # Unlike that job nothing here depends on which one arrives: the Desktop head is
     # plain net10.0, so there is no workload to install and no Xcode to select.
-    needs: queue-reuse
+    needs: [queue-reuse, mac-jobs]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.mac-jobs.outputs.macos != 'false' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -899,6 +981,10 @@ jobs:
           PARITY_OUT: ${{ runner.temp }}/parity-audit
           # See the note above the step: the five runs go side by side.
           DETERMINISM_PARALLEL: '5'
+          # The screens only. The layout checks save no picture, and they took about 230 of the
+          # 245 s of a run, five times over. The layout job runs them on Linux, and the nightly
+          # run runs them here too.
+          PARITY_SCREENS_ONLY: ${{ github.event_name == 'schedule' && '0' || '1' }}
         run: |
           set -euo pipefail
           bash tools/parity-audit/run.sh --determinism "${PARITY_OUT}"
@@ -1229,22 +1315,23 @@ jobs:
     # 46 of those waited while 5 of THIS repo's macOS jobs were already running. That
     # wait is the whole gap between the PR p50 (4.5 min) and p90 (9.0 min).
     #
-    # The job is deliberate anyway. The alternative on offer was a path filter, and a
-    # gate that only runs when someone remembers to touch the right directory is not a
-    # gate. It would also buy almost nothing: 62 of 63 PRs in that window touched
-    # Daqifi.Avalonia/, which this head compiles, and none was docs-only. If capacity ever argues otherwise,
-    # narrow it on evidence, not on the assumption
-    # that shared-library changes cannot break a platform head — that assumption is
-    # exactly what #88 records going wrong on macOS.
+    # Until 2026-12-31 this job ran for every change. Then the evidence said otherwise: in the
+    # last 400 runs it was red 2 times, both times together with the Android head, and the
+    # merge queue failed 30 times only because no Mac was free. So it now runs when the change
+    # can reach this head: its own files, projects and packages, this workflow, and the shared
+    # types that its sources name (.github/scripts/mac_jobs_needed.py). A nightly run of main
+    # runs it always.
     #
     # 'latest' rather than a pinned image, unlike everything else in this repo, because
     # the thing that actually has to line up is the image's Xcode MAJOR against the one
     # the pinned SDK's workload wants, and a stale pin does not help with that — an
     # image carries only one Xcode major. When the label moves and the majors diverge,
     # the Xcode step below says so by name instead of failing 200 lines into a build.
-    needs: queue-reuse
+    needs: [queue-reuse, mac-jobs]
     # See the queue-reuse job: `!cancelled()`, never the implicit `success()`.
-    if: ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true' }}
+    if: >-
+      ${{ !cancelled() && needs.queue-reuse.outputs.reuse != 'true'
+          && needs.mac-jobs.outputs.ios != 'false' }}
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1563,29 +1650,35 @@ jobs:
     # Avalonia.iOS by hand; a head whose graph nobody uploads is a head this gate does
     # not actually cover.
     #
-    # It also needs headlessbench, but for a different reason: that job is not a
-    # required check by name, and this one carries it (see the note on that job).
-    needs: [desktop, android, ios, headlessbench]
+    # It also needs headlessbench and layout, but for a different reason: those jobs are not
+    # required checks by name, and this one carries them (see the notes on them).
+    #
+    # When mac-jobs leaves the iOS head out, no project and no package changed, so its graph
+    # is the one that main already passed with, and the other heads are compared without it.
+    needs: [mac-jobs, desktop, android, ios, headlessbench, layout]
     # Explicit results rather than the implicit `success()`, which also looks at the
     # skipped queue-reuse job further up the chain. Skipped here when the heads were
     # skipped by a verified reuse, and when any head failed (as before). headlessbench
-    # is deliberately NOT in this condition: a failed headlessbench must turn this
+    # and layout are deliberately NOT in this condition: a failure there must turn this
     # required check RED, and a job skipped by its `if:` reports as a pass.
     if: >-
       ${{ !cancelled() && needs.desktop.result == 'success'
-          && needs.android.result == 'success' && needs.ios.result == 'success' }}
+          && needs.android.result == 'success'
+          && (needs.ios.result == 'success'
+              || (needs.ios.result == 'skipped' && needs.mac-jobs.outputs.ios == 'false')) }}
     steps:
-      - name: HeadlessBench scripted states must have passed
+      - name: HeadlessBench scripted states and Layout checks must have passed
         env:
-          RESULT: ${{ needs.headlessbench.result }}
+          BENCH: ${{ needs.headlessbench.result }}
+          LAYOUT: ${{ needs.layout.result }}
         run: |
-          if [ "${RESULT}" != "success" ]; then
-            echo "::error::the HeadlessBench scripted states job finished '${RESULT}'," \
-                 "not 'success'. This required check carries that job's verdict, so it" \
-                 "fails too. The cause is in that job's log, not this one."
+          echo "HeadlessBench scripted states: ${BENCH}, Layout checks: ${LAYOUT}"
+          if [ "${BENCH}" != "success" ] || [ "${LAYOUT}" != "success" ]; then
+            echo "::error::one of these two jobs did not finish with 'success'. This required" \
+                 "check carries their verdict, so it fails too. The cause is in the log of" \
+                 "that job, not this one."
             exit 1
           fi
-          echo "HeadlessBench scripted states: ${RESULT}"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -1628,13 +1721,17 @@ jobs:
   # time to a green PR.
   record-tree:
     name: Record the green tree
-    needs: [scripts, desktop, headlessbench, macos, android, ios, avalonia-graph]
+    needs: [scripts, mac-jobs, desktop, headlessbench, layout, macos, android, ios, avalonia-graph]
     if: >-
       ${{ github.event_name == 'pull_request' && !cancelled()
           && needs.scripts.result == 'success' && needs.desktop.result == 'success'
-          && needs.headlessbench.result == 'success'
-          && needs.macos.result == 'success' && needs.android.result == 'success'
-          && needs.ios.result == 'success' && needs.avalonia-graph.result == 'success' }}
+          && needs.headlessbench.result == 'success' && needs.layout.result == 'success'
+          && (needs.macos.result == 'success'
+              || (needs.macos.result == 'skipped' && needs.mac-jobs.outputs.macos == 'false'))
+          && needs.android.result == 'success'
+          && (needs.ios.result == 'success'
+              || (needs.ios.result == 'skipped' && needs.mac-jobs.outputs.ios == 'false'))
+          && needs.avalonia-graph.result == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

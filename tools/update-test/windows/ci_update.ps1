@@ -228,12 +228,17 @@ try {
     WaitTitle $From 90
     Start-Sleep 5
     Press 'Settings'
+    # A stable version must reach the users who do not get betas.
+    $want = if ($To -like '*-*') { 'On' } else { 'Off' }
     $beta = WaitFor 'Receive beta updates' 30
     $p = $null
-    if ($beta.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p) -and "$($p.Current.ToggleState)" -eq 'Off') {
-      $p.Toggle()
-      Say 'turned on Receive beta updates'
+    if (-not $beta.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { throw 'the switch Receive beta updates cannot be read' }
+    if ("$($p.Current.ToggleState)" -ne $want) { $p.Toggle() }
+    for ($i = 0; "$($p.Current.ToggleState)" -ne $want; $i++) {
+      if ($i -ge 20) { throw "Receive beta updates did not turn $want" }
+      Start-Sleep -Milliseconds 500
     }
+    Say "Receive beta updates is $want"
     if (-not (Find 'Download update')) { Start-Sleep 30; if (Find 'Check now') { Press 'Check now' } }
     [void](WaitFor 'Download update' 90)
     if ($GitHub) { Start-Sleep 5; Show }   # the release notes under the button

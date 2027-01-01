@@ -602,7 +602,7 @@ public sealed partial class LivePlot : Control
             if (namesWidth is null)
             {
                 TooNarrow = true;
-                var prompt = new FormattedText(TooNarrowText, culture, FlowDirection.LeftToRight, Typeface.Default, axisSize,
+                var prompt = new FormattedText(TooNarrowText, culture, FlowDirection.LeftToRight, AppFonts.Drawn, axisSize,
                     AxisText) { MaxTextWidth = Math.Max(1, w - 2 * Inset) };
                 ctx.DrawText(prompt, new Point(Inset, plotTop));
                 LeastHeight = Math.Max(LeastHeight, Math.Ceiling(ChromeHeight + prompt.Height));
@@ -1366,7 +1366,7 @@ public sealed partial class LivePlot : Control
             if (!_texts.TryGetValue(key, out formatted))
             {
                 formatted = new FormattedText(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                    Typeface.Default, size, brush);
+                    AppFonts.Drawn, size, brush);
                 if (maxWidth > 0)
                 {
                     formatted.MaxTextWidth = maxWidth;

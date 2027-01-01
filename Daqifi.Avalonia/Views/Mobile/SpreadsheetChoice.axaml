@@ -1,0 +1,46 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
+             xmlns:view="using:Daqifi.Desktop.View"
+             x:Class="Daqifi.Avalonia.Views.Mobile.SpreadsheetChoice"
+             x:DataType="mobile:SpreadsheetChoiceViewModel"
+             x:CompileBindings="True"
+             IsVisible="{Binding IsOpen, FallbackValue=False}" view:BusyCover.IsQuestion="True"
+             KeyboardNavigation.TabNavigation="Cycle">
+  <!-- Looks and closes like ConfirmQuestion. All of the card scrolls, because the text and the buttons can be
+       higher than a phone in landscape. -->
+  <Grid Background="{DynamicResource Scrim}">
+    <Button Command="{Binding CloseCommand}"
+            AutomationProperties.AccessibilityView="Raw" Focusable="False"
+            Background="Transparent" BorderThickness="0"
+            HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+    <Border Background="{DynamicResource SurfaceRaised}"
+            BorderBrush="{DynamicResource BorderDim}" BorderThickness="1"
+            CornerRadius="14" MaxWidth="340" Margin="16,8" Padding="0,4"
+            VerticalAlignment="Center">
+      <ScrollViewer x:Name="CardScroll">
+        <StackPanel Margin="20,14" Spacing="8">
+          <TextBlock Text="SPREADSHEET READY" TextWrapping="Wrap" FontWeight="Bold"
+                     FontSize="{DynamicResource FontSizeTitle}" Foreground="{DynamicResource TextPrimary}" />
+          <TextBlock Text="{Binding FileName}" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                     FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}" />
+          <TextBlock Text="{Binding Note}" IsVisible="{Binding HasNote}" TextWrapping="Wrap"
+                     FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextSecondary}" />
+          <TextBlock Text="{Binding Message}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"
+                     FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextSecondary}" />
+          <Button Content="OPEN IN AN APP" Theme="{StaticResource AccentPillButton}" Command="{Binding OpenCommand}"
+                  MinHeight="44" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,4,0,0" />
+          <UniformGrid Rows="1" ColumnSpacing="8">
+            <Button Content="SAVE" Theme="{StaticResource PillButton}" Command="{Binding SaveCommand}"
+                    MinHeight="44" Padding="4,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <Button Content="SHARE" Theme="{StaticResource PillButton}" Command="{Binding ShareCommand}"
+                    MinHeight="44" Padding="4,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+            <Button Content="CLOSE" Theme="{StaticResource PillButton}" Command="{Binding CloseCommand}"
+                    IsCancel="{Binding IsOpen}"
+                    MinHeight="44" Padding="4,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+          </UniformGrid>
+        </StackPanel>
+      </ScrollViewer>
+    </Border>
+  </Grid>
+</UserControl>

@@ -105,8 +105,8 @@ public sealed class SdCardImportChannelListTests : IDisposable
 
     /// <summary>
     /// An import that stops keeps its committed rows, and its list holds only the channels of those
-    /// rows (review of #1164). Here every analog row is committed and the import fails in the
-    /// digital pass while the only DI2 row is still in the buffer. A listed channel with no row makes
+    /// rows (review of #1164). Here every analog row is committed, the import fails in the digital pass,
+    /// and the database refuses the only DI2 row, which was still in the buffer. A listed channel with no row makes
     /// Logged Data search the whole session for it on each open. (A cancel by the user keeps no
     /// session at all since #1252, so a fault stops this import.)
     /// </summary>
@@ -122,6 +122,9 @@ public sealed class SdCardImportChannelListTests : IDisposable
             }
             else if (i == 1 && completedPasses > 0)
             {
+                using var refuse = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+                refuse.Database.ExecuteSqlRaw(
+                    "CREATE TRIGGER refuse_all BEFORE INSERT ON Samples BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
                 throw new IOException("The link failed."); // the second entry of the digital pass
             }
         });

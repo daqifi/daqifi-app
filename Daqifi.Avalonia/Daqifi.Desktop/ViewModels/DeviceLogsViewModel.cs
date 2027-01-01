@@ -300,8 +300,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private string _importOutcomeTitle = string.Empty;
 
     /// <summary>
-    /// Whether the mobile notice is amber: an Import All that stopped (#1346), or an import or a CSV
-    /// export that the user cancelled. Neither is a failure, and neither is complete.
+    /// Whether the mobile notice is amber: an Import All that stopped (#1346) or left something on the card, or an
+    /// import or a CSV export that is not complete or that the user cancelled. None is a failure, and none is complete.
     /// </summary>
     [ObservableProperty]
     private bool _importOutcomeIsWarning;
@@ -497,6 +497,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     {
         null => string.Empty,
         { IsConnected: false } => "Device disconnected. Reconnect to access the SD card.",
+        DemoDevice => DemoBoard.Signals, // it has no connection of any kind (#1737)
         { ConnectionType: ConnectionType.Usb } => "USB connected",
         _ => "WiFi connected",
     };
@@ -1266,10 +1267,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             outcome = SdCardImportReport.DescribeImport(file.DisplayName, result);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             // The user cancelled (#1252): the importer kept no session and no file, Core puts the
-            // board back, and the user needs no message about what they did.
+            // board back, and the user needs no message about what they did. Unless the database did not remove the session.
+            outcome = SdCardImportReport.DescribeCancelledImport(file.DisplayName, ex, UiThread, _logger);
+            importedSession = outcome?.ImportedSession;
         }
         catch (Exception ex)
         {
@@ -1336,93 +1339,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             for (var i = 0; i < filesToImport.Count; i++)
             {
-                // The user cancelled (#1252). The files imported before this one stay imported.
-                if (ct.IsCancellationRequested)
+                if (!await ImportFileOfBatch(importer, device, filesToImport[i], $"file {i + 1} of {filesToImport.Count}", outcome, ct))
                 {
-                    outcome.Cancelled = true;
                     break;
-                }
-
-                // Re-check connectivity every iteration, not just once before the loop: the device
-                // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
-                // still passes and each remaining file would be issued against a dead transport.
-                //
-                // This sees each loss that Core has reported. A WiFi link that dies in silence is
-                // reported late (see RaiseSdGateChanged). If the next download starts before that,
-                // it ends with the loss or at the stall limit, and the batch stops below: one wait
-                // for the batch, not one for each file.
-                if (!device.IsConnected)
-                {
-                    outcome.DisconnectedMidBatch = true;
-                    break;
-                }
-
-                var file = filesToImport[i];
-                try
-                {
-                    using var progress = ShowProgress(file, "Importing", $"file {i + 1} of {filesToImport.Count}");
-
-                    var result = await Task.Run(() =>
-                        importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
-
-                    outcome.RecordIncompleteData(file.DisplayName, result);
-                    if (!result.SessionPersisted)
-                    {
-                        // Nothing threw, but no finished session came of it — usually an empty log,
-                        // which is what an interrupted logging session leaves on the card and needs
-                        // no attention paid to the device. It belongs in the skipped list; counting
-                        // it as imported would put a session in the summary's total that the user
-                        // will never find. The guidance sentence comes from the importer so this
-                        // and the single-file dialog cannot say different things, and carries no
-                        // file name so a card full of empty logs reads it out once.
-                        outcome.RecordSkip(file.DisplayName, result.OutcomeGuidance);
-                        continue;
-                    }
-
-                    AddImportedSession(result);
-
-                    // Imported, and still with something to say — readings that were NaN and had
-                    // to be left out (#412). Not a skip (the file did import), so it gets its own
-                    // line in the summary rather than being counted as one.
-                    if (result.OutcomeGuidance.Length > 0)
-                    {
-                        outcome.RecordNotice(result.OutcomeGuidance, result.GuidanceNamesFile ? file.DisplayName : null);
-                    }
-
-                    if (result.TimestampQuality.HasDegenerateTimeAxis)
-                    {
-                        outcome.TimestampWarningCount++;
-                    }
-
-                    outcome.ImportedCount++;
-                }
-                catch (OperationCanceledException) when (ct.IsCancellationRequested)
-                {
-                    // Not a skip: the file was not tried to the end. The importer kept nothing of it.
-                    outcome.Cancelled = true;
-                    break;
-                }
-                catch (Exception ex)
-                {
-                    var failure = HandleImportFailure(ex, file.RelativePath, device);
-                    if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
-                    {
-                        outcome.KeptParts.Add((file.DisplayName, kept.Amount));
-                    }
-
-                    // The SD subsystem is unusable, not just this one file — every remaining file
-                    // would fail the same multi-second way, so stop rather than grinding through them.
-                    if (failure.IsCardUnavailable)
-                    {
-                        outcome.AbortingFailure = failure;
-                        outcome.AbortedOnFile = file.DisplayName;
-                        break;
-                    }
-
-                    // Anything else may be specific to this file — an empty log, one corrupt
-                    // directory entry, a rejected command. Skip it and keep going, and name it in
-                    // the summary so the user can retry it on its own.
-                    outcome.RecordSkip(file.DisplayName, failure.Guidance);
                 }
             }
 
@@ -1444,6 +1363,87 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         // After EndBusy, as in ImportFile.
         await ReportImportOutcome(report);
+    }
+
+    /// <summary>
+    /// Imports one file of <see cref="ImportAllFiles"/> and records in <paramref name="outcome"/> how it ended.
+    /// False when the batch must stop at this file.
+    /// </summary>
+    private async Task<bool> ImportFileOfBatch(
+        ISdCardSessionImporter importer, IStreamingDevice device, SdCardFile file, string place, ImportAllOutcome outcome,
+        CancellationToken ct)
+    {
+        // The user cancelled (#1252). The files imported before this one stay imported.
+        if (ct.IsCancellationRequested)
+        {
+            outcome.Cancelled = true;
+            return false;
+        }
+
+        // Re-check connectivity for every file, not just once before the loop: the device
+        // can go away mid-batch, and CoreDevice stays non-null, so the downstream null-guard
+        // still passes and each remaining file would be issued against a dead transport.
+        //
+        // This sees each loss that Core has reported. A WiFi link that dies in silence is
+        // reported late (see RaiseSdGateChanged). If the next download starts before that,
+        // it ends with the loss or at the stall limit, and the batch stops below: one wait
+        // for the batch, not one for each file.
+        if (!device.IsConnected)
+        {
+            outcome.DisconnectedMidBatch = true;
+            return false;
+        }
+
+        try
+        {
+            using var progress = ShowProgress(file, "Importing", place);
+
+            var result = await Task.Run(() =>
+                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
+
+            outcome.RecordIncompleteData(file.DisplayName, result);
+            if (result.SessionPersisted)
+            {
+                AddImportedSession(result);
+            }
+
+            outcome.RecordImport(file.DisplayName, result);
+            return true;
+        }
+        catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
+        {
+            // Not a skip: the file was not tried to the end. The importer kept nothing of it, if the database removed it.
+            outcome.Cancelled = true;
+            if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+            {
+                outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+            }
+
+            return false;
+        }
+        catch (Exception ex)
+        {
+            var failure = HandleImportFailure(ex, file.RelativePath, device);
+            if (KeptImport.AddToList(ex, UiThread, _logger) is { } kept)
+            {
+                outcome.KeptParts.Add((file.DisplayName, kept.Amount));
+            }
+
+            // The SD subsystem is unusable, not just this one file — every remaining file
+            // would fail the same multi-second way, so stop rather than grinding through them.
+            if (failure.IsCardUnavailable)
+            {
+                outcome.AbortingFailure = failure;
+                outcome.AbortedOnFile = file.DisplayName;
+                return false;
+            }
+
+            // Anything else may be specific to this file — an empty log, one corrupt
+            // directory entry, a rejected command. Skip it and keep going, and name it in
+            // the summary so the user can retry it on its own.
+            outcome.RecordSkip(file.DisplayName, failure.Guidance);
+            return true;
+        }
     }
 
     /// <summary>
@@ -1509,57 +1509,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 var ct = BeginCancellableBusy();
                 using var progress = ShowProgress(file, "Exporting");
 
-                SdCardImportResult? result = null;
-                bool written;
-                var earlierContentLost = false;
-                if (LocalPathOf(destination) is { } localPath)
-                {
-                    // A local file (the desktop): the exporter writes the CSV beside it and renames
-                    // it over the file only when it is complete (#236), so a failure keeps a file
-                    // the user picked to replace (review of PR #939). The picked file's stream
-                    // would truncate it before the first byte.
-                    result = await Task.Run(() => _csvExporter.ExportAsync(
-                        device, file.RelativePath, localPath, progress, ct));
-                    written = result.SessionPersisted;
-                }
-                else
-                {
-                    // A file with no usable path (Android, iOS). The writer stages the CSV and copies
-                    // it into the picked file only when it is complete, and removes a file the
-                    // picker created if nothing was written. It logs and swallows a failure of the
-                    // callback, so the callback keeps the exception for the classifier below.
-                    Exception? failure = null;
-                    var outcome = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
-                    {
-                        try
-                        {
-                            result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, ct)
-                                .GetAwaiter().GetResult();
-
-                            // The copy into the picked file does not stop on a cancel, so Cancel goes
-                            // away before it (review of PR #1259). A cancel that came first still wins.
-                            if (!CloseCancelBefore($"Saving {destination.Name}...", ct))
-                            {
-                                throw new OperationCanceledException(ct);
-                            }
-
-                            return result.SessionPersisted;
-                        }
-                        catch (Exception ex)
-                        {
-                            failure = ex;
-                            return false;
-                        }
-                    });
-
-                    if (failure != null)
-                    {
-                        ExceptionDispatchInfo.Throw(failure);
-                    }
-
-                    written = outcome == StorageExportWriter.ReplaceOutcome.Written;
-                    earlierContentLost = outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost;
-                }
+                var (result, written, earlierContentLost) = await WriteCsv(device, file, destination, progress, ct);
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
@@ -1593,6 +1543,63 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             await ReportImportOutcome(report, showDialog, savedPath: savedPath);
         }
+    }
+
+    /// <summary>Writes the CSV of <paramref name="file"/> into the file that the user picked.</summary>
+    /// <returns>
+    /// What the export found in the log, whether the picked file holds the CSV now, and whether a failed
+    /// write took the earlier content of the picked file.
+    /// </returns>
+    private async Task<(SdCardImportResult? Result, bool Written, bool EarlierContentLost)> WriteCsv(
+        IStreamingDevice device, SdCardFile file, IStorageFile destination, SdCardLogProgress progress, CancellationToken ct)
+    {
+        if (LocalPathOf(destination) is { } localPath)
+        {
+            // A local file (the desktop): the exporter writes the CSV beside it and renames
+            // it over the file only when it is complete (#236), so a failure keeps a file
+            // the user picked to replace (review of PR #939). The picked file's stream
+            // would truncate it before the first byte.
+            var exported = await Task.Run(() => _csvExporter.ExportAsync(
+                device, file.RelativePath, localPath, progress, ct));
+            return (exported, exported.SessionPersisted, EarlierContentLost: false);
+        }
+
+        // A file with no usable path (Android, iOS). The writer stages the CSV and copies
+        // it into the picked file only when it is complete, and removes a file the
+        // picker created if nothing was written. It logs and swallows a failure of the
+        // callback, so the callback keeps the exception for the classifier below.
+        SdCardImportResult? result = null;
+        Exception? failure = null;
+        var outcome = await new StorageExportWriter(_logger).WriteAsync(destination, staging =>
+        {
+            try
+            {
+                result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, ct)
+                    .GetAwaiter().GetResult();
+
+                // The copy into the picked file does not stop on a cancel, so Cancel goes
+                // away before it (review of PR #1259). A cancel that came first still wins.
+                if (!CloseCancelBefore($"Saving {destination.Name}...", ct))
+                {
+                    throw new OperationCanceledException(ct);
+                }
+
+                return result.SessionPersisted;
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                return false;
+            }
+        });
+
+        if (failure != null)
+        {
+            ExceptionDispatchInfo.Throw(failure);
+        }
+
+        return (result, outcome == StorageExportWriter.ReplaceOutcome.Written,
+            outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost);
     }
 
     /// <summary>
@@ -1924,7 +1931,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // changes with the message, so setting the message last means the notice is never shown for
         // an instant carrying the previous outcome's colour and heading.
         ImportOutcomeTitle = outcome.Title;
-        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled;
+        ImportOutcomeIsWarning = outcome.IsWarning || outcome.IsCancelled || outcome.IsIncomplete;
         ImportOutcomeIsFailure = outcome.IsFailure;
         ImportedSession = importedSession;
         ImportOutcomeMessage = outcome.Message;

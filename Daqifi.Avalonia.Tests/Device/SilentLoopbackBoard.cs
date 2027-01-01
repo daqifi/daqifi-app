@@ -21,6 +21,9 @@ internal sealed class SilentLoopbackBoard : IDisposable
     /// </summary>
     public static readonly TimeSpan StatusWait = TimeSpan.FromMilliseconds(200);
 
+    /// <summary>The same for a board with an identity reply. The reply must come in this time, also on a busy computer.</summary>
+    public static readonly TimeSpan StatusWaitWithReply = TimeSpan.FromSeconds(1);
+
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
     private readonly CancellationTokenSource _stop = new();
     private readonly byte[]? _identityReply;

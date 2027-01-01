@@ -838,6 +838,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             // Clear channels to prevent ghost channels on reconnect (Issue #29)
             AppLogger.Information($"Cleared {DataChannels.Count} channels for device {DeviceSerialNo}");
             DataChannels = [];
+            AnalogOutputs = [];
 
             CleanupConnection();
             return true;
@@ -2416,13 +2417,16 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    public void InitializeStreaming() => StartCapture(DeviceMode.StreamToApp, () =>
+    public void InitializeStreaming() => InitializeStreaming(static () => false);
+
+    /// <inheritdoc />
+    public void InitializeStreaming(Func<bool> waitForOthers) => StartCapture(DeviceMode.StreamToApp, () =>
     {
         RefuseStartInReconnect();
         try
         {
             if (Mode == DeviceMode.StreamToApp) { TakeFreeBoard(); }
-            StartLiveStream();
+            StartLiveStream(waitForOthers);
         }
         catch (DeviceNotConnectedException ex)
         {
@@ -2465,7 +2469,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
-    private void StartLiveStream()
+    private void StartLiveStream(Func<bool> waitForOthers)
     {
         if (Mode != DeviceMode.StreamToApp)
         {
@@ -2504,6 +2508,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         foreach (var channel in DataChannels.OfType<AbstractChannel>().ToList())
         {
             channel.ResetRejectedScaleResults();
+        }
+
+        if (waitForOthers())
+        {
+            // A drop during the wait ends the start before a question that can get no answer.
+            RefuseStartInReconnect();
+            // Nothing may wait between this and the start command.
+            TakeFreeBoardAgain();
         }
 
         // Again, because a drop during the preparation starts a reconnect too.
@@ -2862,6 +2874,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _digitalOutputs.SetPwmDutyCycle(channel, dutyCyclePercent);
 
     /// <inheritdoc />
+    public IReadOnlyList<Daqifi.Core.Channel.IAnalogOutputChannel> AnalogOutputs { get; private set; } = [];
+
+    /// <inheritdoc />
+    public bool SetAnalogOutput(Daqifi.Core.Channel.IAnalogOutputChannel output, double voltage) =>
+        ExecuteDeviceCommand("set analog output", output.PhysicalName, coreDevice => coreDevice.SetAnalogOutput(output, voltage));
+
+    /// <inheritdoc />
     public int PwmFrequencyHz
     {
         get => _digitalOutputs.PwmFrequencyHz;
@@ -3055,6 +3074,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // A new list, not Clear and AddRange: this is Core's thread, and the UI thread reads the
         // list with no lock. A read during a rebuild in place gave an empty list or a null entry.
         DataChannels = updatedChannels;
+        AnalogOutputs = coreChannels.OfType<Daqifi.Core.Channel.IAnalogOutputChannel>()
+            .OrderBy(output => output.ChannelNumber).ToList();
         SubscribeToCoreSamples(updatedChannels);
     }
 

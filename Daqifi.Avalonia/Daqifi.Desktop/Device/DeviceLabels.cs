@@ -1,3 +1,4 @@
+using Daqifi.Demo;
 using DeviceType = Daqifi.Core.Device.DeviceType;
 using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
 using static Daqifi.Core.Device.DeviceTypeExtensions;
@@ -200,7 +201,7 @@ public static class DeviceLabels
     /// The short label and the connection, as the Device Logs picker shows it: "Nyquist 1 E898 · USB".
     /// </summary>
     public static string WithConnection(IStreamingDevice device) =>
-        $"{For(device)} · {(device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi")}";
+        $"{For(device)} · {(device is DemoDevice ? DemoBoard.Signals : device.ConnectionType == ConnectionType.Usb ? "USB" : "WiFi")}";
 
     /// <summary>
     /// The label from its parts: <paramref name="friendlyName"/> when it is set, otherwise

@@ -38,6 +38,12 @@ public static class AppFonts
     /// <summary>The bundled monospace family. Assets/Fonts holds its regular and bold files.</summary>
     internal const string BundledMono = "avares://Daqifi.Avalonia/Assets/Fonts#DejaVu Sans Mono";
 
+    /// <summary>
+    /// The font of the controls, for a view that draws its texts itself. <see cref="Typeface.Default"/> is the font of
+    /// the phone or the computer. The user can choose that one on some phones, and a wide one takes the room of the lines.
+    /// </summary>
+    internal static readonly Typeface Drawn = new("fonts:Inter#Inter, $Default");
+
     /// <summary>Adds the Consolas stand-in for this platform to the app's font options.</summary>
     public static AppBuilder WithMonospaceFallback(this AppBuilder builder)
     {

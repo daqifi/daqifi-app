@@ -53,6 +53,23 @@ public static class ExternalLaunch
         return OperatingSystem.IsWindows() || opener is null || await EndedWellAsync(opener, TimeSpan.FromSeconds(3));
     }
 
+    /// <summary>
+    /// Opens the file <paramref name="path"/> with the program that the system has for its type, and returns whether
+    /// it did. A failure is logged, not thrown: a computer can have no program for a type.
+    /// </summary>
+    public static async Task<bool> OpenFileAsync(string path)
+    {
+        try
+        {
+            return await OpenUriAsync(path);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"No program opened '{path}'.");
+            return false;
+        }
+    }
+
     /// <summary>False when <paramref name="process"/> ends with an error code in <paramref name="wait"/>.</summary>
     internal static async Task<bool> EndedWellAsync(Process process, TimeSpan wait)
     {

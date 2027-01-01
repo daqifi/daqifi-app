@@ -62,17 +62,20 @@ public sealed class ChannelSeries
     {
         Name = name;
         IsDigital = isDigital;
-        ColorArgb = colorArgb;
+        ColorArgb = ChannelColorArgb = colorArgb;
         _buffer = new double[capacity];
         _times = new double[capacity];
         _blocks = new Block[BlockCapacity];
     }
 
-    public string Name { get; }
+    /// <summary>The name in the legend. It changes on the UI thread, when the user renames the channel.</summary>
+    public string Name { get; internal set; }
     /// <summary>A digital input: its values are 0 and 1, and the live plot gives it a lane (#1313).</summary>
     public bool IsDigital { get; }
-    /// <summary>0xAARRGGBB.</summary>
-    public uint ColorArgb { get; }
+    /// <summary>0xAARRGGBB. It changes on the UI thread, when the user gives the channel another colour.</summary>
+    public uint ColorArgb { get; internal set; }
+    /// <summary>The colour that the channel had when <see cref="ColorArgb"/> was made from it.</summary>
+    internal uint ChannelColorArgb { get; set; }
     /// <summary>
     /// The decimals, 3 to 6, of the scaled samples that <see cref="Append"/> takes from now on
     /// (<c>DataSample.ScaledDecimals</c>). Set on the thread that appends.

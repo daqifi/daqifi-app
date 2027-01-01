@@ -205,6 +205,110 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.DoesNotContain(used.CommandsUntilNow(), IsStartOrStop);
     }
 
+    /// <summary>
+    /// A ready device waits for the others, and another program can take it in that time. Its answer from before the wait
+    /// does not count (review of PR #1778). The wait ends when the other device is ready, or without it.
+    /// </summary>
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    public void A_start_leaves_a_stream_alone_that_began_while_it_waited_for_another_device(int theirInterface, bool otherIsSilent)
+    {
+        var bench = NewBench(ConnectionType.Usb);
+
+        var refusal = StartWhileAnotherDevicePrepares(
+            bench, () => bench.Board.AnotherProgramStreams(theirInterface, OnlyAi5), otherIsSilent);
+
+        Assert.Contains("probably for another program", Assert.IsType<CaptureStartBlockedException>(refusal).Message, StringComparison.Ordinal);
+        Assert.False(bench.Device.IsStreaming);
+        Assert.Empty(bench.Board.EachStart);
+        Assert.Equal([StreamQuery, InterfaceQuery], bench.CommandsUntilNow().TakeLast(2));
+        Assert.True(bench.Board.Streams);
+        Assert.Equal(OnlyAi5, bench.Board.Channels);
+    }
+
+    [Fact]
+    public void A_start_is_refused_when_the_board_gives_no_answer_after_the_wait()
+    {
+        var bench = NewBench(ConnectionType.Usb);
+
+        var refusal = StartWhileAnotherDevicePrepares(bench, () => bench.Board.IsMute = true);
+
+        Assert.Contains("did not say whether another program uses it", Assert.IsType<CaptureStartBlockedException>(refusal).Message, StringComparison.Ordinal);
+        Assert.DoesNotContain(bench.CommandsUntilNow(), IsStartOrStop);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void A_start_after_a_wait_has_the_settings_of_this_app(int theirInterface)
+    {
+        var bench = NewBench(ConnectionType.Usb);
+
+        var refusal = StartWhileAnotherDevicePrepares(bench, () =>
+        {
+            bench.Board.AnotherProgramStreams(theirInterface, OnlyAi5);
+            bench.Board.OtherProgramStops();
+        });
+
+        Assert.Null(refusal);
+        Assert.Equal([bench.Board.OwnStart(OnlyAi0)], bench.EachStart(1));
+    }
+
+    /// <summary>
+    /// The other device still prepares its own start then, and that must not hold up this one: another program can take the
+    /// board in each wait after the answer (review of PR #1778).
+    /// </summary>
+    [Fact]
+    public void After_the_wait_the_answer_and_the_settings_lead_straight_into_the_start()
+    {
+        var bench = NewBench(ConnectionType.Usb);
+        var waits = 0;
+        var commandsAtTheWait = 0;
+
+        bench.Device.InitializeStreaming(() =>
+        {
+            waits++;
+            commandsAtTheWait = bench.CommandsUntilNow().Count;
+            return true;
+        });
+
+        Assert.Equal(1, waits);
+        var after = bench.CommandsUntilNow().Skip(commandsAtTheWait).ToList();
+        Assert.Equal(StreamQuery, after[0]);
+        Assert.StartsWith("SYSTem:StartStreamData", after[^1], StringComparison.Ordinal);
+        Assert.DoesNotContain(after.Skip(1), command => command.Contains('?', StringComparison.Ordinal));
+    }
+
+    /// <summary>Starts the device together with one that gets ready after <paramref name="meanwhile"/>, or not before the first one ended.</summary>
+    private static Exception? StartWhileAnotherDevicePrepares(Bench bench, Action meanwhile, bool otherIsSilent = false)
+    {
+        using var isReady = new ManualResetEventSlim();
+        using var hasEnded = new ManualResetEventSlim();
+        return StartTogether.Run([true, false], (isBench, waitForOthers) =>
+        {
+            if (!isBench)
+            {
+                Assert.True(isReady.Wait(HangGuard));
+                meanwhile();
+                if (otherIsSilent) { Assert.True(hasEnded.Wait(HangGuard)); }
+                waitForOthers();
+                return;
+            }
+
+            try
+            {
+                bench.Device.InitializeStreaming(() =>
+                {
+                    isReady.Set();
+                    return waitForOthers();
+                });
+            }
+            finally { hasEnded.Set(); }
+        })[0];
+    }
+
     [Fact]
     public void REC_on_the_computer_goes_off_and_leaves_no_recording()
     {

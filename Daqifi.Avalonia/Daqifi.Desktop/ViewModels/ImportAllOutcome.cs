@@ -76,6 +76,38 @@ internal sealed class ImportAllOutcome
         }
     }
 
+    /// <summary>Counts a file whose import threw nothing: as imported, or as skipped when no session came of it.</summary>
+    public void RecordImport(string fileName, SdCardImportResult result)
+    {
+        if (!result.SessionPersisted)
+        {
+            // Nothing threw, but no finished session came of it — usually an empty log,
+            // which is what an interrupted logging session leaves on the card and needs
+            // no attention paid to the device. It belongs in the skipped list; counting
+            // it as imported would put a session in the summary's total that the user
+            // will never find. The guidance sentence comes from the importer so this
+            // and the single-file dialog cannot say different things, and carries no
+            // file name so a card full of empty logs reads it out once.
+            RecordSkip(fileName, result.OutcomeGuidance);
+            return;
+        }
+
+        // Imported, and still with something to say — readings that were NaN and had
+        // to be left out (#412). Not a skip (the file did import), so it gets its own
+        // line in the summary rather than being counted as one.
+        if (result.OutcomeGuidance.Length > 0)
+        {
+            RecordNotice(result.OutcomeGuidance, result.GuidanceNamesFile ? fileName : null);
+        }
+
+        if (result.TimestampQuality.HasDegenerateTimeAxis)
+        {
+            TimestampWarningCount++;
+        }
+
+        ImportedCount++;
+    }
+
     /// <summary>Records a note about a file that imported successfully.</summary>
     /// <param name="notice">What the user should know. Deduped, so it must carry no file name.</param>
     /// <param name="fileName">The file to list under the notice, or <c>null</c> to name none.</param>

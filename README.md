@@ -6,7 +6,7 @@
 [![Platforms](https://img.shields.io/badge/platforms-Windows%20%7C%20macOS%20%7C%20Linux%20%7C%20Android%20%7C%20iOS-0083B7?style=flat-square)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-0083B7?style=flat-square)](LICENSE)
 
-**[Install](#install)** · **[First steps](#first-steps)** · **[Signal lab guide](docs/signal-lab-guide.md)** · **[Report a problem](https://github.com/daqifi/daqifi-app/issues)** · **[daqifi.com](https://daqifi.com/)**
+**[Install](#install)** · **[First steps](#first-steps)** · **[User guide](docs/user-guide.md)** · **[Report a problem](https://github.com/daqifi/daqifi-app/issues)** · **[daqifi.com](https://daqifi.com/)**
 
 The free, open-source app for [DAQiFi Nyquist](https://daqifi.com/) data acquisition devices. Connect a
 Nyquist over USB or WiFi, choose its channels, watch the signals live, record them, and send the result
@@ -54,7 +54,8 @@ installs, the firewall rule for IT administrators, and USB access on Linux.
 2. On **Live Graph**, click **CONNECT A DEVICE**. On the **USB** tab, click your Nyquist, then **Connect**.
 3. Click **START WITH AI0** to see analog input 0 live. For other inputs, click **CHOOSE CHANNELS**.
 4. Turn on **REC** at the top right to record, and turn it off to stop.
-5. Open **Logged Data** to look at the recording. **Export session** saves it.
+5. Open **Logged Data** to look at the recording. **Open in spreadsheet** shows it in Excel, and
+   **Export session** saves it.
 
 **On a phone or tablet**
 
@@ -64,6 +65,9 @@ installs, the firewall rule for IT administrators, and USB access on Linux.
 3. Tap **Connect** next to your Nyquist, then **Start streaming**.
 
 An Android device can also connect with a USB-C OTG cable.
+
+The [user guide](docs/user-guide.md) goes on from here, with pictures: sensors, alarms, SD card recordings, exports,
+the phone app and troubleshooting.
 
 ## Privacy
 

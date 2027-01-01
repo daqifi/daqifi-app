@@ -153,6 +153,21 @@ public class MobileLandscapeSessionViewerLayoutTests
     }
 
     /// <summary>
+    /// Beside the four buttons, a phone of 360 dp showed "Sessio…" for "Session 12". In portrait the
+    /// name has the full width, above the buttons. In landscape all of it stays in one line.
+    /// </summary>
+    [Fact]
+    public void A_portrait_viewer_has_the_name_above_the_buttons()
+    {
+        var root = Root();
+
+        Assert.Equal("2", Setter(root, "Grid.viewerName", "Grid.ColumnSpan"));
+        Assert.Equal("1", Setter(root, "StackPanel.viewerActions", "Grid.Row"));
+        Assert.Equal("1", Setter(root, Wide + "Grid.viewerName", "Grid.ColumnSpan"));
+        Assert.Equal("0", Setter(root, Wide + "StackPanel.viewerActions", "Grid.Row"));
+    }
+
+    /// <summary>
     /// The header buttons' MinHeight is a style, 36 in portrait as before and 44 in landscape, so
     /// none of them may set it on the element.
     /// </summary>
@@ -199,6 +214,9 @@ public class MobileLandscapeSessionViewerLayoutTests
     [InlineData("TextBlock", "viewerTitle", "MaxLines")]
     [InlineData("TextBlock", "viewerTitle", "Margin")]
     [InlineData("StackPanel", "viewerActions", "VerticalAlignment")]
+    [InlineData("StackPanel", "viewerActions", "Grid.Row")]
+    [InlineData("StackPanel", "viewerActions", "Margin")]
+    [InlineData("Grid", "viewerName", "Grid.ColumnSpan")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Row")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.Column")]
     [InlineData("ScrollViewer", "viewerLegend", "Grid.ColumnSpan")]

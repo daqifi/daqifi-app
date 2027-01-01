@@ -55,6 +55,7 @@ Check a change against each entry.
 | The app started a log on the card, and the cable came out | The cable comes back | Do not end the log. Say that the board still records, and let the person connect. |
 | A board is connected by USB and records | The person types its WiFi address | Say that the board is connected already. The recording goes on. |
 | Board A is connected | The person chooses to connect A by WiFi in its place, and that fails | A stays connected by USB. |
+| The person chose board A in the list, and board B is on that USB port now | The person connects | Send B only questions. Say that a different board is on the port. |
 | Another program has the USB port open | The person connects | Name that program, if the system tells. Send nothing. |
 | The person presses DISCONNECT | The link closes | Show no loss. |
 
@@ -65,12 +66,12 @@ Check a change against each entry.
 | A new board starts with no channel on the computer, and with all analog inputs on the phone | Yes, the code says why (`ConnectDefault`). |
 | After a silence of a stream, the phone gives up earlier than the computer | Yes, the code says why. |
 | The computer connects a USB board again when its cable comes back. The phone does not | Not known: the documents state it and give no reason. |
-| When WiFi refuses the connection, the computer says that another app can hold it, and the phone says to check the network | An accident. It breaks INV-CON-5. |
+| When the board refuses the WiFi connection, the computer says that another app can hold it, and the phone says to check the network. A board that accepts and closes at once gets the same words on both | An accident. It breaks INV-CON-5. |
 | To change to a new connection, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
 
 ## Open Questions
 
 - [x] What does CONNECT do when another program records on the board already? Decided by the maintainer on 2026-12-24: it asks "Take over / Cancel". Taking over does what CONNECT does today. An automatic reconnect never asks and never takes over (INV-CON-1, INV-CON-2). "Connect and only watch" is not possible today: firmware 3.10.0 refuses the status query of a connect while it streams.
 - [x] Must CONNECT ask the same question when the board records to its SD card? Decided by the maintainer on 2026-12-24: yes, also when no program is connected (INV-CON-1).
-- [ ] When the cable of a board that logs to its card comes back (INV-CON-2): leave it alone and show it as busy? Recommended: yes. Today the reconnect ends the log, and the notice says so afterwards.
+- [x] When the cable of a board that logs to its card comes back (INV-CON-2): leave it alone and show it as busy? Follows from the decisions above, and built so in [#1628](https://github.com/daqifi/daqifi-app/pull/1628): the app does not end the log, and the notice says to connect later.
 - [ ] Must a phone connect a USB board again when its cable comes back? Recommended: no, until a user asks for it. Write down that it is intended.

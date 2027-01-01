@@ -151,7 +151,7 @@ internal static partial class HeadlessBench
             var shot = Capture(main, $"t1-logged-stats-counts-{width}x{height}");
             firstShot ??= shot;
             var scroll = main.GetVisualDescendants().OfType<ScrollViewer>().First(v => v.Name == "StatsScroll");
-            var rows = scroll.GetVisualDescendants().OfType<Grid>().Where(g => g.DataContext is LoggedSeriesLegendItem && g.ColumnDefinitions.Count == 5).ToList();
+            var rows = scroll.GetVisualDescendants().OfType<Grid>().Where(g => g.DataContext is LoggedSeriesLegendItem && g.ColumnDefinitions.Count == 5 && g.IsVisible).ToList();
             var numbers = rows.Select(r => r.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("statValue")).ToList()).ToList();
             // The numbers end at the right of their columns, so the space is before each of them.
             var space = numbers.Min(row => row.Skip(1).Min(t => t.Bounds.Width - t.TextLayout.WidthIncludingTrailingWhitespace));
@@ -186,7 +186,7 @@ internal static partial class HeadlessBench
         var titles = card.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("statCaption")).ToList();
         var titlesRight = titles.Max(t => Right(t, card));
         // The scroll bar is on the right of the rows, so the numbers must end before it.
-        var numbers = scroll.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("statValue")).ToList();
+        var numbers = scroll.GetVisualDescendants().OfType<TextBlock>().Where(t => t.Classes.Contains("statValue") && t.IsEffectivelyVisible).ToList();
         var numbersRight = numbers.Max(t => Right(t, scroll));
         var bar = scroll.GetVisualDescendants().OfType<Avalonia.Controls.Primitives.ScrollBar>()
             .FirstOrDefault(b => b.Orientation == Avalonia.Layout.Orientation.Vertical && b.IsEffectivelyVisible);

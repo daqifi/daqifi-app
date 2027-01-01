@@ -662,6 +662,26 @@ internal sealed class SampleChunkDecoder
         }
     }
 
+    /// <summary>How many bytes at the start of a chunk <see cref="FramesOf"/> needs at most.</summary>
+    internal const int CountBytes = 16;
+
+    /// <summary>The <see cref="Frames"/> of a chunk from its first bytes, without its check.</summary>
+    /// <exception cref="InvalidDataException">The bytes are not the start of a chunk.</exception>
+    internal static int FramesOf(ReadOnlySpan<byte> start)
+    {
+        var source = new ChunkByteSource(start);
+        return ReadCounts(ref source).Frames;
+    }
+
+    private static (int Rows, int Frames) ReadCounts(ref ChunkByteSource source)
+    {
+        var version = source.Byte();
+        if (version != SampleChunkEncoder.Version) { throw new InvalidDataException($"Unknown chunk version {version}."); }
+
+        var rows = source.Count(MaxRows);
+        return (rows, source.Count(rows));
+    }
+
     /// <param name="bytes">The chunk.</param>
     /// <param name="only">The channels to decode, or null for all. The others have no <see cref="Values"/>.</param>
     /// <exception cref="InvalidDataException">The bytes are not a chunk, or are damaged.</exception>
@@ -673,11 +693,7 @@ internal sealed class SampleChunkDecoder
         }
 
         var source = new ChunkByteSource(bytes[..^4]);
-        var version = source.Byte();
-        if (version != SampleChunkEncoder.Version) { throw new InvalidDataException($"Unknown chunk version {version}."); }
-
-        Rows = source.Count(MaxRows);
-        Frames = source.Count(Rows);
+        (Rows, Frames) = ReadCounts(ref source);
         var channels = source.Count(Rows);
         if (ChannelIds.Length != channels) { ChannelIds = new int[channels]; }
         for (var i = 0; i < channels; i++) { ChannelIds[i] = source.Count(int.MaxValue); }

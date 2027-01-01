@@ -10,6 +10,9 @@ public sealed record ChannelLimit(string Channel, string DeviceSerial, string Un
 /// <summary>A test that a recording can pass or fail: a name, and a limit for each channel.</summary>
 public sealed record LimitSet(Guid Id, string Name, IReadOnlyList<ChannelLimit> Limits)
 {
+    /// <summary>The name, because a screen reader gets this text for the test that a closed list shows.</summary>
+    public override string ToString() => Name;
+
     /// <summary>
     /// "Board 1" for the device of a limit, or an empty text when all the limits are for one device. Two devices have channels
     /// with the same names, and a report that hides the serial numbers must still say which of them failed.

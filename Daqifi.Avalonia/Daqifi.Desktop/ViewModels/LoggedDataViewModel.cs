@@ -5,6 +5,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.DialogService;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -67,7 +68,12 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
         _list = new LoggingSessionListViewModel(this, contexts, App.DatabasePath, appLogger);
         FileImport = new SdCardLogFileImport(
             sessionStore,
-            reason => { LoggedDataBusyReason = reason ?? string.Empty; IsLoggedDataBusy = reason is not null; },
+            (reason, percent) =>
+            {
+                LoggedDataBusyReason = reason ?? string.Empty;
+                LoggedDataBusyPercent = percent;
+                IsLoggedDataBusy = reason is not null;
+            },
             appLogger);
     }
 
@@ -213,6 +219,11 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     [RelayCommand]
     private Task DisplayLoggingSession(LoggingSession? session) => _list.DisplaySessionAsync(session);
 
+    /// <summary>The compare button of a row: shows that session pale under the open one, and a second click ends it.</summary>
+    /// <remarks>On while it reads: a second click must be able to end it, and a disabled button loses the keyboard focus.</remarks>
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private Task CompareLoggingSession(LoggingSession? session) => _host.DbLogger.Comparison.CompareCommand.ExecuteAsync(session);
+
     internal Task WhenLoggedDataIdleAsync()
     {
         var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -237,6 +248,25 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
 
     [RelayCommand]
     private Task ExportLoggingSession(LoggingSession? session) => _list.ExportSessionAsync(session);
+
+    /// <summary>
+    /// Opens the session in Excel, or in the program that this computer has for a workbook. A second click opens the
+    /// same file again. The export dialog shows the progress, and stays only when there is something to say.
+    /// </summary>
+    [RelayCommand]
+    private async Task OpenInSpreadsheet(LoggingSession? session)
+    {
+        if (session == null) { return; }
+
+        SelectedLoggingSession = session;
+        if (_openedWorkbooks.Find(session) is { } file && await ExternalLaunch.OpenFileAsync(file)) { return; }
+
+        var export = new ExportDialogViewModel(session.ID, openInSpreadsheet: true);
+        await _dialogService.ShowDialogAsync<ExportDialog>(_host, export);
+        if (export.OpenedWorkbook is { } opened) { _openedWorkbooks.Remember(session, opened); }
+    }
+
+    private readonly OpenedWorkbooks _openedWorkbooks = new();
 
     [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
     private Task ExportAllLoggingSession() => _list.ExportAllSessionsAsync();
@@ -288,8 +318,45 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     /// <summary>Imports the file that the user picked, and tells the user the result.</summary>
     internal async Task ImportLogFileAsync(string path)
     {
-        var outcome = await FileImport.ImportAsync(path);
-        await _host.ShowImportOutcomeAsync(outcome);
+        using var cancellation = new CancellationTokenSource();
+        _importCancellation = cancellation;
+        CanCancelImport = true;
+        SdCardOutcome? outcome;
+        try { outcome = await FileImport.ImportAsync(path, cancellation.Token); }
+        finally
+        {
+            _importCancellation = null;
+            CanCancelImport = false;
+        }
+
+        if (outcome != null) { await _host.ShowImportOutcomeAsync(outcome); }
+    }
+
+    private CancellationTokenSource? _importCancellation;
+
+    /// <summary>The busy pane shows the import of a file, and its Cancel can stop it.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(CancelImportCommand))]
+    private bool _canCancelImport;
+
+    /// <summary>How much of the busy work is done, or null when that is not known.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsLoggedDataBusyBarMoving))]
+    private int? _loggedDataBusyPercent;
+
+    /// <summary>The busy bar moves from side to side: there is no percentage to show.</summary>
+    public bool IsLoggedDataBusyBarMoving => LoggedDataBusyPercent is null;
+
+    /// <summary>Stops the import of a file. What it stored is removed, and the file itself is not changed.</summary>
+    [RelayCommand(CanExecute = nameof(CanCancelImport))]
+    private void CancelImport()
+    {
+        if (_importCancellation is not { } cancellation) { return; }
+
+        CanCancelImport = false;
+        LoggedDataBusyPercent = null;
+        LoggedDataBusyReason = "Cancelling...";
+        _ = cancellation.CancelAsync(); // its callbacks run on the pool
     }
 
     /// <summary>The import of a file from the disk.</summary>
@@ -303,6 +370,7 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     {
         OnPropertyChanged(nameof(LoggingSessions));
         OnPropertyChanged(nameof(HasLoggingSessions));
+        _host.DbLogger?.Comparison.StopComparingWithout(LoggingSessions);
         // A session added or deleted while the user searches joins or leaves the matches.
         RefreshSessionSearch();
         DeleteAllLoggingSessionCommand.NotifyCanExecuteChanged();

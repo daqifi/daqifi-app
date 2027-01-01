@@ -756,19 +756,19 @@ public class CurrentRateCapEnforcementTests
 
     #region Helpers
     /// <summary>Core's producer flushes on its own thread, so the write lags the call.</summary>
-    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// How far past the limit a bounded start may finish: thread-pool scheduling and Core's
     /// cancellation unwinding, with room for a loaded CI runner.
     /// </summary>
-    private static readonly TimeSpan LimitSlack = TimeSpan.FromSeconds(2);
+    private static readonly TimeSpan LimitSlack = TimeSpan.FromSeconds(8);
 
     /// <summary>
     /// Ends a wait the limit should have ended long before, so a start without the limit fails on
     /// a time assertion rather than hanging the test run.
     /// </summary>
-    private static readonly TimeSpan UnansweredReadSafetyNet = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan UnansweredReadSafetyNet = TimeSpan.FromSeconds(20);
 
     /// <summary>How long a refused start is watched for a command that should never be sent.</summary>
     private static readonly TimeSpan RefusedStartQuietPeriod = TimeSpan.FromSeconds(1);

@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -14,6 +16,12 @@ internal sealed record SdCardOutcome(
 {
     /// <summary>The session that the import of a file from the disk made, which the box then offers to open.</summary>
     internal Logger.LoggingSession? ImportedSession { get; init; }
+
+    /// <summary>
+    /// Whether the card still has the only copy of something, or no file was written, although nothing failed. The
+    /// phone's notice is then not green, but the desktop dialog has no warning icon, as with a cancel.
+    /// </summary>
+    internal bool IsIncomplete { get; init; }
 }
 
 /// <summary>
@@ -48,7 +56,10 @@ internal static class SdCardImportReport
             _ => "Nothing to Import",
         };
 
-        return new SdCardOutcome(title, message + IncompleteData(result) + TimestampWarning(result), IsFailure: false);
+        return new SdCardOutcome(title, message + IncompleteData(result) + TimestampWarning(result), IsFailure: false)
+        {
+            IsIncomplete = title is not ("Import Complete" or "Nothing to Import"),
+        };
     }
 
     /// <summary>Words an import that threw.</summary>
@@ -66,6 +77,24 @@ internal static class SdCardImportReport
         ? message
         : $"A part of this log is saved ({kept.Amount}). It is in Logged Data, marked as an incomplete import.\n\n"
           + message.Replace(SdCardFailureClassifier.SAMPLES_MAY_REMAIN, string.Empty, StringComparison.Ordinal);
+
+    /// <summary>
+    /// What to tell the user after a cancel, or <c>null</c> when nothing of the log is left, as it should be. Puts what the
+    /// database did not remove in the list of sessions, where the user can delete it.
+    /// </summary>
+    internal static SdCardOutcome? DescribeCancelledImport(string fileName, Exception cancel, UiThread uiThread, IAppLogger logger)
+    {
+        if (KeptImport.Of(cancel) is not { } kept) { return null; }
+
+        var isListed = KeptImport.AddToList(cancel, uiThread, logger) is not null;
+        var where = !isListed
+            ? "Start the app again, and then delete it in Logged Data."
+            : "It is in Logged Data, where you can delete it.";
+        return new("Import Cancelled", $"The app could not remove the part of {fileName} that was already imported ({kept.Amount}). {where}", IsFailure: true)
+        {
+            ImportedSession = isListed ? kept.Session : null,
+        };
+    }
 
     /// <summary>Words a CSV export that did not throw (#334).</summary>
     /// <param name="fileName">The log on the card.</param>
@@ -104,7 +133,7 @@ internal static class SdCardImportReport
         return new SdCardOutcome(
             result.HasIncompleteData ? "Partial Export" : "Export Complete",
             $"Exported {fileName} to {destinationName}{CountAndGuidance(result)}{IncompleteData(result)}{TimestampWarning(result)}",
-            IsFailure: false);
+            IsFailure: false) { IsIncomplete = result.HasIncompleteData };
     }
 
     /// <summary>
@@ -123,7 +152,7 @@ internal static class SdCardImportReport
         { TruncatedFinalRow: true } or { RowsSkipped: > 0 } => new SdCardOutcome(
             "Incomplete Recording",
             $"{fileName} has no usable readings. No CSV was written.{IncompleteData(result)}",
-            IsFailure: false),
+            IsFailure: false) { IsIncomplete = true },
         { ReadingsNotScaled: > 0 } =>
             NoCsv($"The scale expression of the recording gave no valid result for any reading in {fileName}", result),
         { ReadingsDropped: > 0 } => NoCsv($"Every reading in {fileName} was NaN (it had no numeric value)", result),
@@ -132,7 +161,7 @@ internal static class SdCardImportReport
 
     /// <summary>Not "Export Complete": a user who reads only the title would look for a CSV, or erase the only copy.</summary>
     private static SdCardOutcome NoCsv(string why, SdCardImportResult? result) =>
-        new("No CSV Written", $"{why}, so no CSV was written.{(result is null ? "" : IncompleteData(result))}", IsFailure: false);
+        new("No CSV Written", $"{why}, so no CSV was written.{(result is null ? "" : IncompleteData(result))}", IsFailure: false) { IsIncomplete = true };
 
     /// <summary>
     /// How much data there is, so that the user can tell a full log from one with a few samples (#521),
@@ -191,7 +220,7 @@ internal static class SdCardImportReport
                 1 => "1 file is already imported.\n\n",
                 var count => $"{count} files are already imported.\n\n",
             };
-            return new SdCardOutcome("Nothing to Import", complete + AlreadyPartlyImported(outcome), IsFailure: false);
+            return new SdCardOutcome("Nothing to Import", complete + AlreadyPartlyImported(outcome), IsFailure: false) { IsIncomplete = true };
         }
 
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
@@ -199,7 +228,7 @@ internal static class SdCardImportReport
             : stopped ? "Import Stopped"
             : TitleOfAllFilesTried(outcome);
         return new SdCardOutcome(title, BuildImportAllSummary(outcome), IsFailure: false,
-            IsWarning: stopped, IsCancelled: outcome.Cancelled);
+            IsWarning: stopped, IsCancelled: outcome.Cancelled) { IsIncomplete = title != "Import Complete" };
     }
 
     /// <summary>

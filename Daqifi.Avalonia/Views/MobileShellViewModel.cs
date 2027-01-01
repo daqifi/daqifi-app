@@ -46,6 +46,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Base type, not the concrete WiFi device: the Stream tab drives whichever
     // transport connected — a WiFi DaqifiStreamingDevice OR a USB UsbStreamingDevice
     // (both extend AbstractStreamingDevice, which carries the whole streaming API).
+    // The selected one of the connected devices (Boards).
     private AbstractStreamingDevice? _connected;
 
     // Decides when a running stream has gone silent for too long — see StreamSilenceWatchdog.
@@ -224,6 +225,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(ShowsDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowAddDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowBoardSelector))]
     [NotifyPropertyChangedFor(nameof(ShowChannelSelector))]
     [NotifyPropertyChangedFor(nameof(ShowDeviceList))]
     [NotifyCanExecuteChangedFor(nameof(DisconnectCommand))]
@@ -256,6 +260,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    [NotifyPropertyChangedFor(nameof(ShowAddDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowBoardSelector))]
     [NotifyPropertyChangedFor(nameof(ShowRecordingIndicator))]
     [NotifyPropertyChangedFor(nameof(ShowRecordToggle))]
     [NotifyPropertyChangedFor(nameof(ShowStatusUnderStart))]
@@ -270,6 +276,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderTitle))]
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    [NotifyPropertyChangedFor(nameof(ShowAddDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowBoardSelector))]
     [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
     private bool _isStartingStream;
 
@@ -281,6 +289,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StreamButtonText))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    [NotifyPropertyChangedFor(nameof(ShowAddDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowBoardSelector))]
     [NotifyCanExecuteChangedFor(nameof(StreamToggleCommand))]
     private bool _isWaitingForChannelChange;
 
@@ -295,6 +305,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [NotifyPropertyChangedFor(nameof(PlotPlaceholderDetail))]
     [NotifyPropertyChangedFor(nameof(ShowRecordStyle))]
     [NotifyPropertyChangedFor(nameof(IsDeviceSetupLockedByRun))]
+    [NotifyPropertyChangedFor(nameof(ShowAddDevice))]
+    [NotifyPropertyChangedFor(nameof(ShowBoardSelector))]
     private bool _isLoggingToDevice;
 
     /// <summary>
@@ -393,20 +405,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     private const string StartsWhenChannelsAreOn = "Turning on the channels. Streaming starts when they are on.";
     private const string NoChannelSelected = "Select at least one input below or on the Channels tab.";
-    public bool ShowChannelSelectionHint => IsConnected && Status == NoChannelSelected;
+    public bool ShowChannelSelectionHint => ShowsDevice && Status == NoChannelSelected;
 
     /// <summary>
     /// Whether the status is under the Start button, as the answer to a tap on it, and not at the end
     /// of the page, one screen lower (#1387). During a stream only for the hint, because a landscape
     /// stream hides the end of the page.
     /// </summary>
-    public bool ShowStatusUnderStart => IsConnected && (!IsStreaming || ShowChannelSelectionHint);
+    public bool ShowStatusUnderStart => ShowsDevice && (!IsStreaming || ShowChannelSelectionHint);
 
     // Digital inputs can also be enabled from Channels, without a change to an analog checkbox.
     internal void RefreshChannelSelectionHint()
     {
-        if (!ShowChannelSelectionHint || _connected is not { } device) { return; }
-        var active = device.DataChannels.Exists(channel => IsStreamedInput(channel) && channel.IsActive);
+        if (!ShowChannelSelectionHint) { return; }
+        var active = Boards.Any(board =>
+            board.Device.DataChannels.Exists(channel => IsStreamedInput(channel) && channel.IsActive));
         if (active) { Status = ""; }
     }
 
@@ -500,7 +513,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         : (RecordStream ? "Start recording" : "Start streaming");
 
     /// <summary>The stream button waits while the device starts (#887).</summary>
-    private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange;
+    /// <remarks>It waits for another device that connects too: that device would not be in the stream.</remarks>
+    private bool CanToggleStream() => !IsStartingStream && !IsWaitingForChannelChange && !IsAddingDevice
+        && !(_connecting && IsConnected);
 
     /// <summary>
     /// The plot card's CAPS title when no stream is drawn: no device, idle, or waiting for the
@@ -510,10 +525,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     public string PlotPlaceholderTitle => IsStartingStream
         ? (IsLogToDeviceMode ? "STARTING THE LOG" : "STARTING THE STREAM")
         : IsLoggingToDevice ? "LOGGING TO THE DEVICE"
-        : IsConnected ? "NO CHANNELS STREAMING"
+        : ShowsDevice ? "NO CHANNELS STREAMING"
         : IsScanning ? "LOOKING FOR DEVICES"
         : ScanFoundNothing ? "NO DEVICE FOUND"
         : IsFirstUse ? "CONNECT A NEW NYQUIST"
+        : IsAddingDevice ? "ADD A DEVICE"
         : "NO DEVICE CONNECTED";
 
     /// <summary>The plot card's icon.</summary>
@@ -527,7 +543,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         : IsLoggingToDevice ? LoggingToDeviceDetail
         : IsLogToDeviceMode ? "Log to device is on: the samples go to the device's SD card, not to this screen."
         : !IsConnected && Status == _lostConnectionStatus ? _lostConnectionHint
-        : IsConnected ? "Select your inputs and start streaming to see live data."
+        : ShowsDevice ? "Select your inputs and start streaming to see live data."
         : Devices.Count > 0 ? "Tap your device in the list to connect."
         : IsScanning ? $"This takes up to {Discovery.WifiSweepLimit.TotalSeconds:0} seconds."
         : NoDevicePlotDetail;
@@ -554,8 +570,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // Middle-pane visibility (mutually exclusive by state): scan-result device
     // list before connecting, channel + rate selector once connected, live plot
     // while streaming.
-    public bool ShowDeviceList => !IsConnected && !IsStreaming;
-    public bool ShowChannelSelector => IsConnected && !IsStreaming && !IsLoggingToDevice;
+    public bool ShowDeviceList => !ShowsDevice && !IsStreaming;
+    public bool ShowChannelSelector => ShowsDevice && !IsStreaming && !IsLoggingToDevice;
 
     // Rolling per-channel buffers the LivePlot renders. Each one is drawn in its
     // channel's OWN colour — see SeriesColorArgb.
@@ -572,7 +588,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// keeps the rate that was asked for. With 22000 Hz asked and 3518 Hz streamed, the gap rule
     /// found a gap between every two samples, and the plot drew no trace (#1024).
     /// </summary>
-    public double PlotPointPeriod => 1.0 / Math.Max(1, _connected?.RunningStreamingFrequency ?? SampleRate);
+    /// <remarks>
+    /// With several devices it is the period of the slowest one, so that its trace has no false gaps.
+    /// </remarks>
+    public double PlotPointPeriod => 1.0 / Math.Max(1, RunningBoards
+        .Select(board => board.Device.RunningStreamingFrequency)
+        .DefaultIfEmpty(_connected?.RunningStreamingFrequency ?? SampleRate)
+        .Min());
 
     /// <summary>
     /// The seconds of data the live plot holds (#799). Every sample is plotted now, so the series
@@ -593,16 +615,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // one already subscribed and its samples would never be counted. Guarded by its own lock:
     // the teardown paths can be reached from a device property-change raised off the UI thread,
     // while the render poll re-arms from the UI thread.
-    private readonly HashSet<IChannel> _countedChannels = new(ReferenceEqualityComparer.Instance);
-    // One generation per stream, and one handler delegate closed over it. Unsubscribing cannot
+    private readonly Dictionary<IChannel, BoardRun> _countedChannels = new(ReferenceEqualityComparer.Instance);
+    // The value is the part of its device in the run, which has the handlers.
+    // One generation per stream, and one handler delegate per device closed over it. Unsubscribing cannot
     // stop a SampleReceived invocation that has already read the channel's delegate field, so
     // a callback from the previous stream can still be in flight while the next stream resets the
     // total to zero — and would then credit its sample to the new stream. Checking the generation
     // is how such a callback recognises that it is stale. Both fields are guarded by
     // _countedChannels; the generation is also read unlocked from the receive thread.
     private int _countingGeneration;
-    private EventHandler? _sampleHandler;
-    private OnChannelUpdatedHandler? _plotHandler;
     private long _totalSamples;
 
     /// <summary>
@@ -692,7 +713,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// two kept equal, a profile at the rate the device already holds raises no change and needs
     /// none, because this value is already that rate.
     /// </remarks>
-    private int _requestedRate = AbstractStreamingDevice.DefaultStreamingFrequency;
+    private int _requestedRate
+    {
+        get => BoardOf(_connected)?.RequestedRate ?? _lastRequestedRate;
+        set
+        {
+            _lastRequestedRate = value;
+            if (BoardOf(_connected) is { } board) { board.RequestedRate = value; }
+        }
+    }
+
+    private int _lastRequestedRate = AbstractStreamingDevice.DefaultStreamingFrequency;
 
     /// <summary>
     /// Set while the shell itself writes the device rate: the connect, a pick, the start (during
@@ -747,7 +778,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (restart)
         {
             AppLogger.Instance.AddBreadcrumb("ui", $"Picked {value} Hz while streaming — restarting the stream");
-            if (!TryStopStreamForChange(_connected!, "The rate did not change")) { return; }
+            if (!TryStopStreamForChange("The rate did not change")) { return; }
         }
 
         _requestedRate = value;
@@ -775,12 +806,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// the device does not have (review of #883). So a refused stop keeps the stream, the sample
     /// count and the old rate, puts the old rate back on the picker, and says why.
     /// </remarks>
-    private bool TryStopStreamForChange(AbstractStreamingDevice device, string notChanged)
+    private bool TryStopStreamForChange(string notChanged)
     {
         string? failure = null;
-        try { device.StopStreaming(); }
-        catch (Exception ex) { failure = ReportFailure($"{notChanged}: the stream stop failed", ex); }
-        if (failure == null && device.IsStreaming) { failure = "The device is still streaming. Try again."; }
+        var running = RunningBoards.ToList();
+        foreach (var device in running.Select(board => board.Device))
+        {
+            string? refusal = null;
+            try { device.StopStreaming(); }
+            catch (Exception ex) { refusal = ReportFailure($"{notChanged}: the stream stop failed", ex); }
+            if (refusal == null && device.IsStreaming) { refusal = "The device is still streaming. Try again."; }
+            failure ??= refusal;
+        }
 
         if (failure == null)
         {
@@ -788,9 +825,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return true;
         }
 
+        // A device that did stop leaves the run. The stream goes on with those that still send, so that the
+        // app shows and watches them, and Stop can end them. The next start takes all of them again.
+        var stopped = running.Where(board => !board.Device.IsStreaming).ToList();
+        if (stopped.Count == running.Count) { StopStream(); }
+        else { stopped.ForEach(LeaveRun); }
+        var ended = stopped.Count > 0 ? $" {string.Join(" and ", stopped.Select(board => board.Name))} stopped." : "";
+
         AppLogger.Instance.AddBreadcrumb(
             "streaming", $"{notChanged}: the stream did not stop", BreadcrumbLevel.Warning);
-        Status = $"{notChanged}, because the stream did not stop. {failure}";
+        var stream = running.Count > 1
+            ? $"the stream of {string.Join(" and ", running.Except(stopped).Select(board => board.Name))}"
+            : "the stream";
+        Status = stopped.Count == running.Count
+            ? $"{notChanged}. {failure} The stream stopped."
+            : $"{notChanged}, because {stream} did not stop. {failure}{ended}";
         var runningRate = _requestedRate;
         PostToUiThread(() => ShowRateOnPicker(runningRate));
         return false;
@@ -832,16 +881,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IChannelSelectionHost host = this;
         if (!host.IsPreviewRunning && !host.IsPreviewWaitingForInput) { return; }
 
-        var device = _connected!;
         // A stream that waits for an input is already stopped.
         if (host.IsPreviewRunning)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Changed the channels while streaming — restarting the stream");
-            if (!TryStopStreamForChange(device, "The channels did not change")) { return; }
+            if (!TryStopStreamForChange("The channels did not change")) { return; }
         }
 
         applyChange();
-        if (device.WhenChannelChangesSentAsync().IsCompleted)
+        if (WhenChannelChangesSentAsync().IsCompleted)
         {
             RestartStreamAsPreview();
             return;
@@ -850,7 +898,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var generation = ++_channelChangeWaitGeneration;
         IsWaitingForChannelChange = true;
         Status = "Waiting for the device to take the channel change. Streaming starts when it does.";
-        _ = StartWhenChannelChangesSentAsync(device, generation);
+        _ = StartWhenChannelChangesSentAsync(generation);
     }
 
     /// <summary>
@@ -881,15 +929,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsWaitingForChannelChange = false;
     }
 
+    /// <summary>A profile and the Channels tab can change the channels of each connected device.</summary>
+    private Task WhenChannelChangesSentAsync()
+    {
+        var waits = Boards.Select(board => board.Device.WhenChannelChangesSentAsync()).ToList();
+        return waits is [var only] ? only : Task.WhenAll(waits);
+    }
+
     /// <summary>
     /// Starts the stream once every channel change Core parked has gone out. A change made while
     /// it waits is waited for too. Start is disabled until then (<see cref="IsWaitingForChannelChange"/>).
     /// Nothing starts when the device went away or a stream runs.
     /// </summary>
-    private async Task StartWhenChannelChangesSentAsync(AbstractStreamingDevice device, int generation)
+    private async Task StartWhenChannelChangesSentAsync(int generation)
     {
         Task sent;
-        while (!(sent = device.WhenChannelChangesSentAsync()).IsCompleted)
+        while (!(sent = WhenChannelChangesSentAsync()).IsCompleted)
         {
             await sent.ConfigureAwait(false);
         }
@@ -898,7 +953,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             if (generation != _channelChangeWaitGeneration) { return; }
             IsWaitingForChannelChange = false;
-            if (ReferenceEquals(_connected, device) && !IsStreaming && !IsStartingStream) { RestartStreamAsPreview(); }
+            if (!IsStreaming && !IsStartingStream) { RestartStreamAsPreview(); }
         });
     }
 
@@ -923,11 +978,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// miss it. The picker is updated on the UI thread: the device rate can also change on Core's
     /// thread (a lower ceiling at hydration), and <see cref="AvailableRates"/> is bound.
     /// </remarks>
-    private void OnDeviceRateChangedElsewhere(AbstractStreamingDevice device)
+    private void OnDeviceRateChangedElsewhere(MobileConnectedBoard board)
     {
         if (_shellWritesDeviceRate || IsStreaming || IsLoggingToDevice) { return; }
 
-        var hz = device.StreamingFrequency;
+        var hz = board.Device.StreamingFrequency;
+        if (!ReferenceEquals(board.Device, _connected))
+        {
+            board.RequestedRate = hz;
+            return;
+        }
+
         _requestedRate = hz;
         PostToUiThread(() =>
         {
@@ -1119,7 +1180,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (_scanOwnsStatus) { Status = message; }
     }
 
-    internal bool CanConnect => !_disposed && !_connecting && !IsConnected;
+    internal bool CanConnect => !_disposed && !_connecting && !ShowsDevice;
 
     partial void OnIsConnectedChanged(bool value)
     {
@@ -1132,6 +1193,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ManualConnectCommand.NotifyCanExecuteChanged();
         ConnectUsbCommand.NotifyCanExecuteChanged();
         TryDemoCommand.NotifyCanExecuteChanged();
+        StreamToggleCommand.NotifyCanExecuteChanged();
         foreach (var item in Devices) { item.ConnectCommand.NotifyCanExecuteChanged(); }
     }
 
@@ -1193,7 +1255,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private Task TryDemo() => RunConnectAsync(async () =>
     {
         await ConnectCoreAsync(DemoBoard.Name, DemoBoard.Name, DemoBoard.CreateDevice, "Tap Try the demo to start it again.");
-        if (_connected is DemoDevice && !IsStreaming && !IsLogToDeviceMode) { RestartStreamAsPreview(); }
+        // Beside a real device it is one more device, and the user starts the stream.
+        if (_connected is DemoDevice && !HasSeveralBoards && !IsStreaming && !IsLogToDeviceMode) { RestartStreamAsPreview(); }
     });
 
     // USB (OTG) connect. The button shows only on a platform that registered a USB-host
@@ -1216,6 +1279,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
     private async Task ConnectUsbAsync()
     {
+        if (BoardAt(UsbEndpoint) is { } connected)
+        {
+            Status = AlreadyConnected(connected);
+            return;
+        }
+
         Status = "Connecting via USB…";
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect via USB");
         await WaitForPendingReleaseAsync(UsbEndpoint);
@@ -1271,6 +1340,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private async Task ConnectCoreAsync(
         string label, string endpoint, Func<DaqifiStreamingDevice> factory, string reconnectHint)
     {
+        if (BoardAt(endpoint) is { } connected)
+        {
+            Status = AlreadyConnected(connected);
+            return;
+        }
+
         Status = $"Connecting to {label}…";
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
         await WaitForPendingReleaseAsync(endpoint);
@@ -1385,6 +1460,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
+        var adds = IsAddingDevice || _connecting;
+        if (adds && SameBoard(device) is { } same)
+        {
+            // Over the other link, for example USB beside WiFi. Two streams of one board would fight.
+            ReleaseDevice(device);
+            Status = AlreadyConnected(same);
+            return;
+        }
+
         // A connect that got this far succeeded, and there is nothing left to discover: the
         // user has chosen a device. The sweep used to keep running for the rest of the session
         // (#359), and on Android it holds a WifiManager MulticastLock for as long as it does —
@@ -1404,13 +1488,23 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             EndScanSweep();
         }
 
-        var previous = _connected;
-        if (previous != null && !ReferenceEquals(previous, device))
+        // Kept when the user adds a device (#761). Each connect in the app comes from there or from the
+        // disconnected screen; anything else replaces what was connected.
+        if (!adds)
         {
-            RememberChannelSet(previous);
-            ReleaseDevice(previous);
+            foreach (var previous in Boards.Where(b => !ReferenceEquals(b.Device, device)).ToList())
+            {
+                RememberChannelSet(previous.Device);
+                Boards.Remove(previous);
+                ReleaseDevice(previous.Device);
+            }
         }
         CancelChannelChangeWait();
+        var board = BoardOf(device);
+        if (board is null)
+        {
+            Boards.Add(board = new MobileConnectedBoard(this, device, _reconnectHint));
+        }
         _connected = device;
         // Follow the device's own state instead of trusting the snapshot taken when streaming
         // started. Without this the shell keeps reporting a live stream after the socket dies,
@@ -1432,22 +1526,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // List the analog inputs for the picker before flipping IsConnected, so the selector shows
         // with data, then turn them all on: the phone's one-tap start (#838).
-        var analog = device.DataChannels.ToList()
-            .Where(c => c.Type == ChannelType.Analog && !c.IsOutput)
-            .OrderBy(c => c.Index)
-            .ToList();
-        ClearChannelToggles();
-        foreach (var ch in analog)
-        {
-            var toggle = new ChannelToggle(device, ch, OnChannelPickedByHand);
-            toggle.PropertyChanged += OnChannelToggleChanged;
-            Channels.Add(toggle);
-        }
+        var analog = AnalogInputsOf(device);
+        ListChannelToggles(device);
         _connectDefault.Apply(device, analog, ChannelSets);
         IsStreaming = false;
         IsLoggingToDevice = false;
+        foreach (var other in Boards) { other.IsSelected = ReferenceEquals(other, board); }
         ShowDeviceIdentity(device);
+        IsAddingDevice = false;
         IsConnected = true;
+        OnBoardsChanged();
         RaiseLoggingModeChanged();
         // Short: it is right under the device bar, which shows the firmware and the address, and at
         // two lines the channel boxes do not move when Start changes it. The Device sheet has the serial.
@@ -1460,7 +1548,24 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // The link can drop after the connect ended and before the subscription above. Nothing
         // reports that loss again, so read the state here, as ConnectionManager.Connect does.
-        if (!device.IsConnected) { HandleConnectionLost(); }
+        if (!device.IsConnected) { LoseBoard(board); }
+    }
+
+    private static List<IChannel> AnalogInputsOf(AbstractStreamingDevice device) =>
+        device.DataChannels.ToList()
+            .Where(c => c.Type == ChannelType.Analog && !c.IsOutput)
+            .OrderBy(c => c.Index)
+            .ToList();
+
+    private void ListChannelToggles(AbstractStreamingDevice device)
+    {
+        ClearChannelToggles();
+        foreach (var ch in AnalogInputsOf(device))
+        {
+            var toggle = new ChannelToggle(device, ch, OnChannelPickedByHand);
+            toggle.PropertyChanged += OnChannelToggleChanged;
+            Channels.Add(toggle);
+        }
     }
 
     /// <summary>
@@ -1498,7 +1603,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal void RestartStreamAsPreview()
     {
-        _previewWaitsForInput = _connected is { } device && ActiveStreamedInputs(device).Count == 0;
+        _previewWaitsForInput = _connected is not null && ActiveStreamedInputs().Count == 0;
         ToggleStream(record: false, preview: true);
     }
 
@@ -1508,7 +1613,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private void RunQueuedStart(IStreamingDevice device, bool preview)
     {
-        if (!ReferenceEquals(_connected, device) || IsStreaming) { return; }
+        if (BoardOf(device) is null || IsStreaming || IsAddingDevice) { return; }
         if (!preview) { StreamToggle(); }
         else if (!IsLogToDeviceMode) { RestartStreamAsPreview(); }
     }
@@ -1523,7 +1628,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // The device is still starting (#887). The button is disabled then; this also stops a
         // start that the connect default posts during that time.
         // A restart waits for a parked channel change and starts the stream itself (review of PR #913).
-        if (device == null || IsStartingStream || IsWaitingForChannelChange) { return; }
+        if (device == null || IsStartingStream || IsWaitingForChannelChange || IsAddingDevice) { return; }
         if (IsLoggingToDevice)
         {
             StopDeviceLog(device);
@@ -1558,17 +1663,23 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // tab turned on stream, count, record and plot too (#1313). Read from
         // the CURRENT DataChannels (immune to instance churn), and snapshotted, because Core
         // re-syncs that list from its own thread.
-        var inputs = ActiveStreamedInputs(device);
+        // A device with no active input is not started, and keeps its connection.
+        var starts = Boards
+            .Select(board => (Board: board, Inputs: ActiveStreamedInputs(board.Device)))
+            .Where(start => start.Inputs.Count > 0)
+            .ToList();
+        var inputs = starts.SelectMany(start => start.Inputs).ToList();
         if (inputs.Count == 0)
         {
             Status = NoChannelSelected;
             return;
         }
 
-        // The connect, the last pick or the last profile, whichever came last.
-        var rate = _requestedRate;
-        AppLogger.Instance.AddBreadcrumb(
-            "ui", $"Tapped Start streaming — {inputs.Count} channel(s) at {rate} Hz");
+        foreach (var (board, boardInputs) in starts)
+        {
+            AppLogger.Instance.AddBreadcrumb(
+                "ui", $"Tapped Start streaming — {boardInputs.Count} channel(s) at {board.RequestedRate} Hz");
+        }
 
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
@@ -1577,15 +1688,25 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
-        // From the rate of this start, not the picker: after a profile the picker changes later.
-        var capacity = Math.Clamp(rate * PlotWindowSeconds, 600, MaximumPlotPoints);
-        var seriesByInput = inputs.ToDictionary(
-            channel => (channel.Type, channel.Index),
-            channel => new ChannelSeries(channel.Name, SeriesColorArgb(channel), capacity,
-                isDigital: channel.Type == ChannelType.Digital));
         StopCountingSamples();
         Interlocked.Exchange(ref _totalSamples, 0);
-        BeginCountingSamples(seriesByInput);
+        // The device name is in the legend only when it says something.
+        var severalRun = starts.Count > 1;
+        string SuffixOf(MobileConnectedBoard board) => severalRun ? $" {LegendName(board.Device)}" : string.Empty;
+        var colors = new HashSet<uint>();
+        BeginCountingSamples(starts.ConvertAll(start =>
+        {
+            // The connect, the last pick or the last profile, whichever came last. Not the picker:
+            // after a profile the picker changes later.
+            var capacity = Math.Clamp(start.Board.RequestedRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+            return (start.Board, SeriesByInput: start.Inputs.ToDictionary(
+                channel => (channel.Type, channel.Index),
+                channel => new ChannelSeries(
+                    channel.Name + SuffixOf(start.Board),
+                    UnusedColor(SeriesColorArgb(channel), colors), capacity, isDigital: channel.Type == ChannelType.Digital)
+                { ChannelColorArgb = SeriesColorArgb(channel) }),
+                LegendSuffix: SuffixOf(start.Board));
+        }));
         // Before the lab: a stream without a recording must not have two channels with one name either.
         Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
         SignalLab.SetChannels(inputs);
@@ -1596,22 +1717,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         _shellWritesDeviceRate = true;
         try
         {
-            foreach (var channel in inputs)
-            {
-                Series.Add(seriesByInput[(channel.Type, channel.Index)]);
-            }
+            foreach (var series in starts.SelectMany(start => start.Board.Run!.Series)) { Series.Add(series); }
 
             // Count every channel the device will actually stream. Whatever the device streams is
             // what "samples acquired" has to count. Subscribed BEFORE InitializeStreaming so no
             // sample can arrive uncounted. A re-sync landing between the snapshot and here leaves a
             // subscription on a replaced instance; the render tick's re-arm repairs that within
             // 50 ms, before any sample can be lost, because the device is not streaming yet.
-            foreach (var channel in inputs)
+            foreach (var (board, boardInputs) in starts)
             {
-                CountSamplesFrom(channel);
+                foreach (var channel in boardInputs) { CountSamplesFrom(channel, board.Run!); }
+                board.Device.StreamingFrequency = board.RequestedRate;
             }
-
-            device.StreamingFrequency = rate;
 
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
@@ -1626,7 +1743,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                         "logging", "Mobile recording could not start", BreadcrumbLevel.Error);
                     StopCountingSamples();
                     Status = $"{failure} Nothing was streamed.";
-                    EndStartRateWrite(device, rate);
+                    EndStartRateWrite();
                     return;
                 }
                 IsRecording = true;
@@ -1638,11 +1755,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            FailStart(device, rate, ex);
+            FailStart(ex);
             return;
         }
 
-        _ = StartDeviceAsync(device, rate, inputs.Count);
+        _ = StartDevicesAsync(starts.ConvertAll(start => start.Board), inputs.Count);
     }
 
     /// <summary>
@@ -1656,6 +1773,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             .OrderBy(c => c.Type == ChannelType.Analog ? 0 : 1)
             .ThenBy(c => c.Index)
             .ToList();
+
+    /// <summary>The same of all connected devices, in the order in which they connected.</summary>
+    private List<IChannel> ActiveStreamedInputs() =>
+        Boards.SelectMany(board => ActiveStreamedInputs(board.Device)).ToList();
 
     /// <summary>
     /// Removes the last recording's banner for a new run or recording. A save still being confirmed
@@ -1686,7 +1807,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     [RelayCommand]
     private void ToggleRecording()
     {
-        if (!IsStreaming || IsStartingStream || _connected is not { } device) { return; }
+        if (!IsStreaming || IsStartingStream || _connected is null) { return; }
         if (IsRecording)
         {
             AppLogger.Instance.AddBreadcrumb("ui", "Tapped REC off — the stream continues");
@@ -1694,7 +1815,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
-        var inputs = ActiveStreamedInputs(device);
+        var inputs = RunningBoards.SelectMany(board => ActiveStreamedInputs(board.Device)).ToList();
         if (inputs.Count == 0)
         {
             Status = NoChannelSelected;
@@ -1725,7 +1846,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         IsRecording = true;
         RecordingOutcome = notice;
         AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
-        Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus(device);
+        Status = IsWaitingForFirstSample ? "Waiting for the first sample…" : RunStatus();
         WatchStorage(alreadyWarned: isStorageLow);
     }
 
@@ -1735,7 +1856,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         EndRecording(earlyEnd);
         IsWaitingForFirstSample = false;
-        if (IsStreaming && _connected is { } device) { Status = RunStatus(device); }
+        if (IsStreaming) { Status = RunStatus(); }
     }
 
     /// <summary>
@@ -1765,9 +1886,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private Task _deviceStart = Task.CompletedTask;
 
     /// <summary>
-    /// Starts the device off the UI thread, then completes the start on the UI thread (#887).
+    /// Starts the devices off the UI thread, then completes the start on the UI thread (#887). When one of them
+    /// does not start, none streams: a test with several devices without one of them is not what the user asked for.
     /// </summary>
-    private async Task StartDeviceAsync(AbstractStreamingDevice device, int rate, int channelCount)
+    private async Task StartDevicesAsync(List<MobileConnectedBoard> boards, int channelCount)
     {
         IsStartingStream = true;
         RateNotice = "";
@@ -1781,21 +1903,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var start = RunDeviceStart(() =>
             {
-                try
-                {
-                    device.InitializeStreaming();
-                    if (recording)
-                    {
-                        // The start can lower the rate the session row holds (#980).
-                        Recorder.RecordStreamingRate(device);
-                    }
+                var failed = StartTogether.Run(boards, (board, waitForOthers) => board.Device.InitializeStreaming(waitForOthers))
+                    .FirstOrDefault(why => why is not null);
+                if (failed is not null || !recording) { return failed; }
 
-                    return null;
-                }
-                catch (Exception ex)
-                {
-                    return ex;
-                }
+                // The start can lower the rate the session row holds (#980).
+                try { foreach (var board in boards) { Recorder.RecordStreamingRate(board.Device); } }
+                catch (Exception ex) { return ex; }
+                return null;
             });
             _deviceStart = start;
             failure = await start;
@@ -1806,34 +1921,38 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             startInProgress.Dispose();
         }
 
-        if (!ReferenceEquals(_connected, device))
+        if (boards.Exists(board => !Boards.Contains(board)))
         {
             // Disconnect, a lost connection or Dispose came during the start. Each has already put
             // the shell in the disconnected state, and ReleaseDevice waits for the start before it
             // disconnects, so a device that did start is stopped. What is left is the shell's own:
-            // the sample count and a recording, which IsStreaming never opened or closed.
-            _shellWritesDeviceRate = false;
+            // the sample count and a recording, which IsStreaming never opened or closed. The other
+            // devices of the start do not stream without the one that went away.
+            StopDevices();
             StopCountingSamples();
+            EndStartRateWrite();
             EndRecording();
             return;
         }
 
         if (failure != null)
         {
-            FailStart(device, rate, failure);
+            FailStart(failure);
             return;
         }
 
-        EndStartRateWrite(device, rate);
+        EndStartRateWrite();
         _runChannelCount = channelCount;
-        IsStreaming = device.IsStreaming;
-        if (!IsStreaming)
+        var silent = boards.Find(board => !board.Device.IsStreaming);
+        if (silent is not null)
         {
             // Armed above, but the device never entered streaming — don't leave subscriptions
             // on channels for a stream that is not running.
+            StopDevices();
             StopCountingSamples();
             EndRecording();
         }
+        IsStreaming = silent is null;
         if (IsStreaming)
         {
             // Refresh the Sentry device context: the tags were set at connect time, when no
@@ -1842,17 +1961,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Count through ConnectionManager's helper, not inputs.Count. The two agree while no
             // output is active, but the tag is set from three paths and must mean one thing
             // regardless of which fired last.
-            AppLogger.Instance.SetDeviceContext(
-                device.DevicePartNumber, device.DeviceSerialNo, device.DeviceVersion,
-                device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
-                ConnectionManager.ActiveChannelCount(device));
+            foreach (var device in boards.Select(board => board.Device))
+            {
+                AppLogger.Instance.SetDeviceContext(
+                    device.DevicePartNumber, device.DeviceSerialNo, device.DeviceVersion,
+                    device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
+                    ConnectionManager.ActiveChannelCount(device));
+            }
         }
-        Status = !IsStreaming ? "Device did not enter streaming."
+        Status = silent is not null ? (boards.Count > 1 ? $"{silent.Name} did not enter streaming." : "Device did not enter streaming.")
             : IsWaitingForFirstSample ? "Waiting for the first sample…"
-            : RunStatus(device);
-        RateNotice = IsStreaming && device.RunningStreamingFrequency < rate
-            ? $"Limited to {device.RunningStreamingFrequency} Hz by these channels."
-            : "";
+            : RunStatus();
+        var lowered = boards.Find(board => board.Device.RunningStreamingFrequency < board.RequestedRate);
+        RateNotice = !IsStreaming || lowered is null ? ""
+            : boards.Count > 1 ? $"{lowered.Name} is limited to {lowered.Device.RunningStreamingFrequency} Hz."
+            : $"Limited to {lowered.Device.RunningStreamingFrequency} Hz by these channels.";
     }
 
     /// <summary>
@@ -2075,6 +2198,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>Why the Device sheet refuses a logging-mode change during a run (#536).</summary>
     internal const string LoggingModeLockedByRunMessage = "Stop streaming before you change the logging mode.";
 
+    /// <summary>Why the Device sheet refuses Log to device beside other devices (#761).</summary>
+    internal const string LogToDeviceNeedsOneDevice =
+        "Log to device works with one connected device. Disconnect the other devices first.";
+
     /// <summary>
     /// Puts the connected device in Log to Device or Stream to App mode (#628), through the
     /// desktop's <see cref="LoggingFleet.SwitchMode"/>. Returns null when the device is in the
@@ -2090,6 +2217,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         if (_connected is not { } device || logToDevice == IsLogToDeviceMode) { return null; }
         if (IsDeviceSetupLockedByRun) { return LoggingModeLockedByRunMessage; }
+        if (logToDevice && (HasSeveralBoards || IsAddingDevice || _connecting)) { return LogToDeviceNeedsOneDevice; }
 
         var mode = logToDevice ? DeviceMode.LogToDevice : DeviceMode.StreamToApp;
         AppLogger.Instance.AddBreadcrumb("ui", $"Picked logging mode {mode}");
@@ -2156,8 +2284,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // The user can have disconnected during the reboot.
         if (!ReferenceEquals(_connected, device)) { return null; }
-        ForgetConnectedDevice();
-        ReleaseDevice(device);
+        LetGoOf(device);
         Status = $"Rebooting {name}. Connect to it again when it has restarted.";
         return null;
     }
@@ -2181,14 +2308,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
-    private void FailStart(AbstractStreamingDevice device, int rate, Exception ex)
+    private void FailStart(Exception ex)
     {
         var reason = ReportFailure("Mobile: the stream start failed", ex);
         StopStream();
         // StopStream ends a recording only through the IsStreaming change, and IsStreaming
         // never became true here.
         EndRecording();
-        EndStartRateWrite(device, rate);
+        EndStartRateWrite();
         // After StopStream, which writes "Streaming stopped." and so hid why the start failed.
         Status = $"Could not start the stream. {reason}";
     }
@@ -2199,11 +2326,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// held the rate under the advertised ceiling. Put the requested rate back, as the end of a
     /// stream does, so a profile at that rate is still a change.
     /// </summary>
-    private void EndStartRateWrite(AbstractStreamingDevice device, int rate)
+    private void EndStartRateWrite()
     {
-        if (!device.IsStreaming)
+        foreach (var board in Boards.Where(board => !board.Device.IsStreaming))
         {
-            device.StreamingFrequency = rate;
+            board.Device.StreamingFrequency = board.RequestedRate;
         }
         _shellWritesDeviceRate = false;
     }
@@ -2226,10 +2353,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             SignalLab.EndRun();
             // Put the requested rate back, in case something wrote the device rate during the
             // stream, so the device and the request agree again until the next start.
-            if (_connected is { } device)
-            {
-                WriteDeviceRate(device, _requestedRate);
-            }
+            foreach (var board in Boards) { WriteDeviceRate(board.Device, board.RequestedRate); }
 
             EndRecording();
             StreamingStopped?.Invoke();
@@ -2423,18 +2547,29 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     public void PollActiveSamples()
     {
-        var device = _connected;
-        if (device == null || !IsStreaming) { return; }
+        if (_connected == null || !IsStreaming) { return; }
         if (IsWaitingForFirstSample && _hasPublishedSample?.Invoke() == true)
         {
             IsWaitingForFirstSample = false;
-            Status = RunStatus(device);
+            Status = RunStatus();
         }
         UpdateRecordingElapsed();
         StopRecordingAtItsLength();
         if (!IsStreaming) { return; }
+        var warning = "";
+        foreach (var board in RunningBoards.ToList())
+        {
+            if (board.Run is not { } run) { continue; }
+            PollBoard(board, run, ref warning);
+            if (!IsStreaming) { return; }
+        }
+        ShowStallWarning(warning);
+    }
+
+    private void PollBoard(MobileConnectedBoard board, BoardRun run, ref string warning)
+    {
         var monitored = 0;
-        foreach (var channel in device.DataChannels)
+        foreach (var channel in board.Device.DataChannels)
         {
             if (!IsStreamedInput(channel) || !channel.IsActive) { continue; }
             monitored++;
@@ -2444,7 +2579,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // writes to any more, and the count and the trace would silently stop. Idempotent, so
             // this is a set lookup per channel per tick in the steady state. Every active channel
             // is counted, whether or not it is plotted.
-            CountSamplesFrom(channel);
+            CountSamplesFrom(channel, run);
+            FollowChannel(channel, run);
         }
 
         // Judge silence on EVERY poll, including ones that found no active channel (#358). This
@@ -2458,7 +2594,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // healthy connection — is handled at the trip instead: see CheckForSilentStream. The one
         // piece of the old gate that is kept, a fresh window when a channel comes back, is the
         // watchdog's: see StreamSilenceWatchdog.
-        CheckForSilentStream(monitored);
+        if (CheckForSilentStream(board, run, monitored) is { Length: > 0 } silent && warning.Length == 0) { warning = silent; }
     }
 
     /// <summary>
@@ -2473,12 +2609,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// lets that callback tell it is stale and drop its sample instead of crediting it to a
     /// stream it did not belong to.
     /// </remarks>
-    private void BeginCountingSamples(IReadOnlyDictionary<(ChannelType, int), ChannelSeries> seriesByInput)
+    /// <param name="boards">The devices of the stream, each with a series for each of its inputs.</param>
+    private void BeginCountingSamples(
+        List<(MobileConnectedBoard Board, Dictionary<(ChannelType, int), ChannelSeries> SeriesByInput, string LegendSuffix)> boards)
     {
         lock (_countedChannels)
         {
             var generation = Interlocked.Increment(ref _countingGeneration);
-            var watchdog = _watchdog;
             _stallWarningShown = false;
             StallWarning = "";
             // Every published sample goes into its channel's series, at its DEVICE time since the
@@ -2492,7 +2629,20 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Count digital inputs too, but exclude raw samples rejected by scaling (#540).
             var published = false;
             _hasPublishedSample = () => Volatile.Read(ref published);
-            _plotHandler = (sender, sample) =>
+            // The first device has the watchdog that lives as long as the shell.
+            var watchdog = _watchdog;
+            foreach (var (board, seriesByInput, legendSuffix) in boards)
+            {
+                var watch = watchdog;
+                board.Run = new BoardRun(
+                    watch, (_, _) => CountSample(watch), PlotInto(seriesByInput), seriesByInput, legendSuffix);
+                // The watchdog's backstop lives exactly as long as the count it judges: every path
+                // that ends a stream already stops the count.
+                watch.Start(() => PostToUiThread(OnWatchdogBackstop));
+                watchdog = new StreamSilenceWatchdog(_watchdog.Clock);
+            }
+
+            OnChannelUpdatedHandler PlotInto(Dictionary<(ChannelType, int), ChannelSeries> seriesByInput) => (sender, sample) =>
             {
                 if (Volatile.Read(ref _countingGeneration) != generation) { return; }
                 if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
@@ -2509,20 +2659,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
                 SignalLab.Engine.Log(sample);
             };
-            _sampleHandler = (_, _) =>
+
+            void CountSample(StreamSilenceWatchdog watch)
             {
                 // Raised on the Core receive thread, once per channel per streaming frame —
                 // 1,600 times a second at 16 channels / 100 Hz — so this must stay a compare, a
                 // timestamp and two interlocked writes. Anything touching bound state belongs on
                 // the render tick.
                 if (Volatile.Read(ref _countingGeneration) != generation) { return; }
-                watchdog.SampleArrived();
+                watch.SampleArrived();
                 Interlocked.Increment(ref _totalSamples);
-            };
-
-            // The watchdog's backstop lives exactly as long as the count it judges: every path
-            // that ends a stream already stops the count.
-            watchdog.Start(() => PostToUiThread(OnWatchdogBackstop));
+            }
         }
     }
 
@@ -2540,7 +2687,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     private void OnWatchdogBackstop()
     {
-        if (!IsStreaming || !_watchdog.IsPollOverdue) { return; }
+        if (!IsStreaming || !RunningBoards.Any(board => board.Run!.Watchdog.IsPollOverdue)) { return; }
         PollActiveSamples();
     }
 
@@ -2557,17 +2704,23 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// that one would keep counting — and keep this view-model reachable from the channel — for
     /// a stream that is over.
     /// </remarks>
-    private void CountSamplesFrom(IChannel channel)
+    private void CountSamplesFrom(IChannel channel, BoardRun run)
     {
         lock (_countedChannels)
         {
-            if (_sampleHandler == null) { return; }
-            if (_countedChannels.Add(channel))
+            if (!RunningBoards.Any(board => ReferenceEquals(board.Run, run))) { return; }
+            if (_countedChannels.TryAdd(channel, run))
             {
-                channel.SampleReceived += _sampleHandler;
-                if (_plotHandler != null) { channel.OnChannelUpdated += _plotHandler; }
+                channel.SampleReceived += run.SampleHandler;
+                channel.OnChannelUpdated += run.PlotHandler;
             }
         }
+    }
+
+    private static void Uncount(IChannel channel, BoardRun run)
+    {
+        channel.SampleReceived -= run.SampleHandler;
+        channel.OnChannelUpdated -= run.PlotHandler;
     }
 
     /// <summary>
@@ -2584,19 +2737,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             Interlocked.Increment(ref _countingGeneration);
             _watchdog.Stop();
             StallWarning = "";
-            var handler = _sampleHandler;
-            var plotHandler = _plotHandler;
-            _sampleHandler = null;
-            _plotHandler = null;
             _hasPublishedSample = null;
-            if (handler != null)
+            foreach (var board in Boards)
             {
-                foreach (var channel in _countedChannels)
-                {
-                    channel.SampleReceived -= handler;
-                    if (plotHandler != null) { channel.OnChannelUpdated -= plotHandler; }
-                }
+                board.Run?.Watchdog.Stop();
+                board.Run = null;
             }
+            foreach (var (channel, run) in _countedChannels) { Uncount(channel, run); }
             _countedChannels.Clear();
         }
     }
@@ -2640,12 +2787,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </para>
     /// </remarks>
     /// <param name="monitoredChannels">Active analog input channels seen by this poll.</param>
-    private void CheckForSilentStream(int monitoredChannels)
+    /// <returns>The no-data warning of this device, or an empty text.</returns>
+    private string CheckForSilentStream(MobileConnectedBoard board, BoardRun run, int monitoredChannels)
     {
-        if (!_watchdog.Poll(monitoredChannels > 0, _connected?.RunningStreamingFrequency ?? 0, out var silentSinceLastSample))
+        var device = board.Device;
+        if (!run.Watchdog.Poll(monitoredChannels > 0, device.RunningStreamingFrequency, out var silentSinceLastSample))
         {
-            ShowStallWarning(monitoredChannels > 0 ? _watchdog.SilenceInWindow : TimeSpan.Zero);
-            return;
+            var silentFor = monitoredChannels > 0 ? run.Watchdog.SilenceInWindow : TimeSpan.Zero;
+            return silentFor < StreamStallWatch.WarnAfter(device.RunningStreamingFrequency) ? ""
+                : HasSeveralBoards ? StreamStallWatch.Describe(board.Name, device.ConnectionType, silentFor)
+                : StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor);
         }
 
         var silentSeconds = (int)silentSinceLastSample.TotalSeconds;
@@ -2654,14 +2805,21 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             AppLogger.Instance.Warning(
                 $"No samples arrived for {silentSeconds} s while streaming, and no input channel " +
                 "is enabled any more; stopping the stream.");
+            if (RunningBoards.Count() > 1)
+            {
+                try { device.StopStreaming(); }
+                catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
+                LoseStreamOf(board, "has no enabled channels");
+                return "";
+            }
             EndRecording("No channels are enabled on the device, so the recording stopped.");
             StopStream();
             Status = "Streaming stopped — no channels are enabled on the device. " +
                      "Pick channels and start again.";
-            return;
+            return "";
         }
 
-        var afterPause = _watchdog.IsSilentSincePause;
+        var afterPause = run.Watchdog.IsSilentSincePause;
         AppLogger.Instance.Warning(
             $"No samples arrived for {silentSeconds} s while streaming" +
             (afterPause ? " after the app came back from the background" : "") +
@@ -2672,7 +2830,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // transport underneath cannot be restarted (#99) — offering "Start streaming" on it would
         // just fail silently and re-arm this watchdog. Returning to the device list gives the user
         // the one action that does work: reconnect, which builds a fresh transport.
-        HandleConnectionLost(afterPause ? "sent no data after the app came back from the background" : null);
+        LoseBoard(board, afterPause ? "sent no data after the app came back from the background" : null);
+        return "";
     }
 
     /// <summary>
@@ -2707,16 +2866,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// (review of PR #1191). The status line is hidden then, so only <see cref="StallWarning"/> is
     /// set, which the waiting panel shows.
     /// </remarks>
-    /// <param name="silentFor">
-    /// The silence in the watchdog's current window; zero when no channel is active.
-    /// </param>
-    private void ShowStallWarning(TimeSpan silentFor)
+    /// <param name="warning">The warning of the first silent device, or an empty text when data arrives.</param>
+    private void ShowStallWarning(string warning)
     {
-        if (_connected is not { } device) { return; }
-
-        StallWarning = silentFor >= StreamStallWatch.WarnAfter(device.RunningStreamingFrequency)
-            ? StreamStallWatch.DescribeOnlyDevice(device.ConnectionType, silentFor)
-            : "";
+        StallWarning = warning;
         if (IsWaitingForFirstSample) { return; }
 
         if (StallWarning.Length > 0)
@@ -2727,7 +2880,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         else if (_stallWarningShown)
         {
             _stallWarningShown = false;
-            Status = RunStatus(device);
+            Status = RunStatus();
         }
     }
 
@@ -2735,8 +2888,26 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     // starts, as the status line is.
     private int _runChannelCount;
 
-    private string RunStatus(AbstractStreamingDevice device) =>
-        $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(_runChannelCount, "channel")} @ {device.RunningStreamingFrequency} Hz";
+    private string RunStatus()
+    {
+        var devices = RunningBoards.Count();
+        var rate = RunRate;
+        return $"{(IsRecording ? "Recording" : "Streaming")} {CountOf(_runChannelCount, "channel")}" +
+            (devices > 1 ? $" from {devices} devices" : "") +
+            (rate > 0 ? $" @ {rate} Hz" : "");
+    }
+
+    /// <summary>The rate of the run, or 0 when its devices have different rates.</summary>
+    private int RunRate
+    {
+        get
+        {
+            var rates = RunningBoards.Select(board => board.Device.RunningStreamingFrequency).Distinct().ToList();
+            return rates.Count > 1 ? 0 : rates.Count == 1 ? rates[0] : _connected?.RunningStreamingFrequency ?? 0;
+        }
+    }
+
+    private string ActivityDeviceName => HasSeveralBoards ? $"{Boards.Count} devices" : ConnectedDeviceName;
 
     private BackgroundActivityKind _activityKind;
     private DateTimeOffset _activitySince;
@@ -2749,8 +2920,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     internal BackgroundActivity BackgroundActivity => _activityKind switch
     {
         BackgroundActivityKind.None => BackgroundActivity.None,
-        BackgroundActivityKind.Connected => new(_activityKind, ConnectedDeviceName, 0, 0, _activitySince, _activityRunId),
-        _ => new(_activityKind, ConnectedDeviceName, _runChannelCount, _connected?.RunningStreamingFrequency ?? 0, _activitySince, _activityRunId)
+        BackgroundActivityKind.Connected => new(_activityKind, ActivityDeviceName, 0, 0, _activitySince, _activityRunId),
+        _ => new(_activityKind, ActivityDeviceName, _runChannelCount, RunRate, _activitySince, _activityRunId)
         {
             WaitingForFirstSample = IsWaitingForFirstSample,
             RecordingStartedDuringStream = _recordingStartedDuringStream,
@@ -2775,6 +2946,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             case nameof(IsRecording):
             case nameof(IsLoggingToDevice):
             case nameof(ConnectedDeviceName):
+            case nameof(HasSeveralBoards):
                 var kind = ActivityKindNow;
                 if (kind != _activityKind)
                 {
@@ -2848,10 +3020,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StreamToggle();
     });
 
+    private void StopDevices()
+    {
+        // The only device also when it is not in a run: the stop is the way to clear a start that failed.
+        foreach (var board in Boards.Where(board => board.Run is not null || !HasSeveralBoards).ToList())
+        {
+            try { board.Device.StopStreaming(); }
+            catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
+        }
+    }
+
     private void StopStream()
     {
-        try { _connected?.StopStreaming(); }
-        catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
+        StopDevices();
         StopCountingSamples();
         IsStreaming = false;
         if (IsConnected) { Status = "Streaming stopped."; }
@@ -2868,34 +3049,33 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     private void OnConnectedDevicePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        if (!ReferenceEquals(sender, _connected)) { return; }
+        if (BoardOf(sender) is not { } board) { return; }
 
+        var device = board.Device;
+        var isSelected = ReferenceEquals(device, _connected);
         switch (e.PropertyName)
         {
             case nameof(AbstractStreamingDevice.IsStreaming):
-                if (IsStreaming && _connected is { IsStreaming: false } stopped)
+                if (IsStreaming && board.Run is not null && !device.IsStreaming)
                 {
                     // On a drop, the device reports the end of the stream before the end of the
                     // connection. The lost connection is the reason to show (#1283).
-                    if (stopped.IsConnected) { HandleStreamLost(); }
-                    else { HandleConnectionLost(); }
+                    if (device.IsConnected) { LoseStreamOf(board); }
+                    else { LoseBoard(board); }
                 }
                 break;
 
             case nameof(AbstractStreamingDevice.IsConnected):
-                if (IsConnected && _connected is { IsConnected: false })
+                if (IsConnected && !device.IsConnected)
                 {
-                    HandleConnectionLost();
+                    LoseBoard(board);
                 }
                 break;
 
             // Not gated on IsConnected: a profile can apply while the device is being listed,
             // before the connect flips IsConnected.
             case nameof(AbstractStreamingDevice.StreamingFrequency):
-                if (_connected is { } rateDevice)
-                {
-                    OnDeviceRateChangedElsewhere(rateDevice);
-                }
+                OnDeviceRateChangedElsewhere(board);
                 break;
 
             case nameof(AbstractStreamingDevice.Mode):
@@ -2904,7 +3084,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
             // The device ended the log itself, or a refused stop left it logging (#628).
             case nameof(AbstractStreamingDevice.IsLoggingToSdCard):
-                if (IsLoggingToDevice && _connected is { IsLoggingToSdCard: false })
+                if (IsLoggingToDevice && isSelected && !device.IsLoggingToSdCard)
                 {
                     IsLoggingToDevice = false;
                 }
@@ -2914,7 +3094,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // connect; the device bar follows it.
             case nameof(AbstractStreamingDevice.ShortLabel):
             case nameof(AbstractStreamingDevice.DeviceVersion):
-                if (IsConnected && _connected is { } device)
+                board.Name = device.ShortLabel;
+                if (IsConnected && isSelected)
                 {
                     ShowDeviceIdentity(device);
                 }
@@ -2966,13 +3147,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     {
         var lost = _connected;
         var name = lost?.ShortLabel ?? "device";
+        var hint = BoardOf(lost)?.ReconnectHint ?? _reconnectHint;
         // The plot card has room for the steps. The status must stay short (see LostConnectionText).
         (reason, var advice, _lostConnectionHint) = lost?.LostToOtherProgram switch
         {
             OtherProgramUse.Known => ("is in use by another program", WaitForTheOtherProgram, WaitForTheOtherProgram),
             OtherProgramUse.SdCard => ("is recording to its SD card", WaitForTheRecording, WaitForTheRecording),
             OtherProgramUse.Possible => ("gave no clear answer", AnotherProgramCanUseIt, WhenNoOtherProgramUsesIt),
-            _ => (reason, _reconnectHint, _reconnectHint)
+            _ => (reason, hint, hint)
         };
         var what = reason is null ? $"Lost connection to {name}" : $"{name} {reason}";
         // Read before ForgetConnectedDevice. The device writes this log itself, so it can go on.
@@ -3079,9 +3261,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         SignalLab.Dispose();
         SignalLab.Engine.Dispose();
         ClearChannelToggles();
-        var connected = _connected;
+        var devices = Boards.Select(board => board.Device).ToList();
         ForgetConnectedDevice();
-        if (connected != null) { ReleaseDevice(connected); }
+        foreach (var device in devices) { ReleaseDevice(device); }
     }
 
     /// <summary>
@@ -3106,6 +3288,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var name = device.ShortLabel;
         AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
 
+        if (HasSeveralBoards && BoardOf(device) is { } board)
+        {
+            DisconnectOneOfSeveral(board);
+            return;
+        }
+
         if (IsStreaming) { StopStream(); }
         // Backstop, as in Dispose: StopStream runs only while the shell believes it is streaming.
         StopCountingSamples();
@@ -3117,6 +3305,35 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             : $"Disconnected from {name}. Tap Scan to find devices.";
     }
 
+    /// <summary>The other devices stay connected, and a stream goes on with them.</summary>
+    private void DisconnectOneOfSeveral(MobileConnectedBoard board)
+    {
+        if (board.Run is not null && !RunningBoards.Any(other => !ReferenceEquals(other, board))) { StopStream(); }
+        else if (board.Run is not null)
+        {
+            // Out of the run first, so that the end of its stream is not taken for a loss.
+            LeaveRun(board);
+            try { board.Device.StopStreaming(); }
+            catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
+        }
+
+        DropBoard(board);
+        Status = $"Disconnected from {board.Name}." + (IsStreaming ? $" {RunStatus()}" : "");
+    }
+
+    /// <summary>Lets go of <paramref name="device"/> when no run is on.</summary>
+    private void LetGoOf(AbstractStreamingDevice device)
+    {
+        if (HasSeveralBoards && BoardOf(device) is { } board)
+        {
+            DropBoard(board);
+            return;
+        }
+
+        ForgetConnectedDevice();
+        ReleaseDevice(device);
+    }
+
     /// <summary>
     /// Puts the shell in the disconnected state: no adopted device, and nothing left on screen
     /// that names it.
@@ -3124,11 +3341,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private void ForgetConnectedDevice()
     {
         // First: the cancel below forgets the inputs the connect default is still turning on.
-        if (_connected is { } device) { RememberChannelSet(device); }
+        foreach (var board in Boards) { RememberChannelSet(board.Device); }
         _connectDefault.Cancel();
         CancelChannelChangeWait();
         EndDeviceLogStopConfirmation();
         _connected = null;
+        Boards.Clear();
+        IsAddingDevice = false;
         IsStreaming = false;
         IsLoggingToDevice = false;
         IsConnected = false;
@@ -3139,6 +3358,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ConnectedDeviceDetail = "";
         CloseDeviceSheet();
         RaiseLoggingModeChanged();
+        OnBoardsChanged();
     }
 
     /// <summary>
@@ -3161,7 +3381,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             ChannelSets.Remember(
                 device.DeviceSerialNo,
                 channels.Where(c => c.IsActive).Select(c => (c.Type, c.Index))
-                    .Concat(_connectDefault.Pending));
+                    .Concat(_connectDefault.PendingOf(device)));
         }
         catch (Exception ex)
         {

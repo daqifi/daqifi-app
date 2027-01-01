@@ -5,6 +5,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 using Xunit;
@@ -70,6 +71,95 @@ public sealed class MobileShareSessionTests : IDisposable
         Assert.Equal(string.Empty, appLogs.StatusMessage);
     }
 
+    [Fact]
+    public async Task OpenInSpreadsheet_WritesAWorkbookAndAsksWhatToDoWithIt()
+    {
+        var session = Seed(1, "Bench run: 16ch", timestamps: 25);
+        var appLogs = await OpenAsync();
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
+
+        Assert.Empty(_sharer.Shares);
+        Assert.Empty(_sharer.Opened);
+        var choice = appLogs.SpreadsheetChoice;
+        Assert.True(choice.IsOpen);
+        Assert.False(choice.HasNote);
+
+        choice.OpenCommand.Execute(null);
+
+        // The app that took the file can be one that shows no workbook, so Save and Share stay.
+        Assert.True(choice.IsOpen);
+        Assert.Equal(SpreadsheetChoiceViewModel.OpenedText, choice.Message);
+        var opened = Assert.Single(_sharer.Opened);
+        Assert.Equal("Bench run_ 16ch.xlsx", Path.GetFileName(opened.Path));
+        Assert.Equal("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", opened.MimeType);
+        Assert.Equal(1 + 25, Exporter.WorkbookExporterTests.Read(opened.Path)["Data"].Count);
+        Assert.Equal(string.Empty, appLogs.StatusMessage);
+
+        await choice.ShareCommand.ExecuteAsync(null);
+
+        Assert.False(choice.IsOpen);
+        Assert.Equal((opened.Path, opened.MimeType), (Assert.Single(_sharer.Shares).Path, _sharer.Shares[0].MimeType));
+    }
+
+    [Fact]
+    public async Task OpenInSpreadsheet_WithNoAppForIt_SaysSoAndKeepsTheOtherChoices()
+    {
+        var appLogs = await OpenAsync();
+        _sharer.HasApp = false;
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        appLogs.SpreadsheetChoice.OpenCommand.Execute(null);
+
+        Assert.True(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Equal(SpreadsheetChoiceViewModel.NoAppText, appLogs.SpreadsheetChoice.Message);
+    }
+
+    [Fact]
+    public async Task OpenInSpreadsheet_WhenTheSaveIsCancelled_ShowsTheChoiceAgain_AndBackClosesIt()
+    {
+        var appLogs = await OpenAsync();
+        string? suggested = null;
+        appLogs.SaveWorkbookResolver = name => { suggested = name; return Task.FromResult<global::Avalonia.Platform.Storage.IStorageFile?>(null); };
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        await appLogs.SpreadsheetChoice.SaveCommand.ExecuteAsync(null);
+
+        Assert.Equal("Bench", suggested);
+        Assert.False(appLogs.IsBusy);
+        Assert.True(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.True(MobileBackNavigation.Close(appLogs));
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+    }
+
+    /// <summary>iOS: the share sheet opens and saves the file itself.</summary>
+    [Fact]
+    public async Task OpenInSpreadsheet_WhereOnlyTheShareSheetOpensFiles_GoesThereDirectly()
+    {
+        var appLogs = await OpenAsync();
+        _sharer.CanOpen = false;
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Equal("Bench.xlsx", Path.GetFileName(Assert.Single(_sharer.Shares).Path));
+    }
+
+    /// <summary>The phone has no choice of an average, so it takes the one that fits, and says so.</summary>
+    [Fact]
+    public async Task OpenInSpreadsheet_OfALongRecording_AveragesItAndSaysSo()
+    {
+        var session = Seed(1, "Long", timestamps: 100);
+        var appLogs = await OpenAsync();
+        appLogs.NewWorkbookExporter = () => new WorkbookExporter(_contexts) { MaxCells = 90 };
+
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(session);
+
+        var rows = Exporter.WorkbookExporterTests.Read(Assert.Single(Directory.GetFiles(_sharer.ShareDirectory, "*.xlsx", SearchOption.AllDirectories)))["Data"];
+        Assert.InRange(rows.Count, 2, 1 + 30);
+        Assert.Contains("the average of", appLogs.SpreadsheetChoice.Note);
+    }
+
     /// <summary>
     /// Review of PR #1031: the sheet returns before the receiver reads the file. "Bench:1" and
     /// "Bench_1" have the same safe name, and the second share replaced the first file, so a late
@@ -132,6 +222,24 @@ public sealed class MobileShareSessionTests : IDisposable
 
         Assert.Equal("Couldn't open the share sheet. Try again, or use Export.", appLogs.StatusMessage);
         Assert.False(appLogs.IsBusy);
+    }
+
+    [Theory]
+    [InlineData(false, "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.")]
+    [InlineData(true, "Couldn't make the spreadsheet. Try again, or use Export.")]
+    public async Task Share_WhenThePlatformGivesNoFolder_SaysSoAndIsNoLongerBusy(bool asWorkbook, string message)
+    {
+        var session = Seed(1, "Session_1", timestamps: 3);
+        _sharer.DirectoryFailure = new IOException("no cache folder");
+        var appLogs = await OpenAsync();
+
+        await (asWorkbook ? appLogs.OpenInSpreadsheetCommand : appLogs.ShareSessionCommand).ExecuteAsync(session);
+
+        Assert.Equal(message, appLogs.StatusMessage);
+        Assert.False(appLogs.IsBusy);
+        Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Empty(_sharer.Shares);
+        Assert.Empty(_sharer.Opened);
     }
 
     [Fact]
@@ -238,6 +346,7 @@ public sealed class MobileShareSessionTests : IDisposable
         {
             Sharer = withSharer ? _sharer : null,
             NewExporter = NewExporter,
+            NewWorkbookExporter = () => new WorkbookExporter(_contexts),
         };
         // The constructor starts the first load; a share while it holds IsBusy is dropped.
         await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);
@@ -274,7 +383,9 @@ public sealed class MobileShareSessionTests : IDisposable
 
     private sealed class FakeSharer(string directory) : IFileSharer
     {
-        public string ShareDirectory { get; } = directory;
+        public string ShareDirectory => DirectoryFailure is null ? directory : throw DirectoryFailure;
+
+        public Exception? DirectoryFailure { get; set; }
 
         public List<(string Path, string MimeType, Rect? Anchor)> Shares { get; } = [];
 
@@ -285,6 +396,18 @@ public sealed class MobileShareSessionTests : IDisposable
             if (Failure is not null) { throw Failure; }
             Shares.Add((path, mimeType, anchor));
             return Task.CompletedTask;
+        }
+
+        public List<(string Path, string MimeType)> Opened { get; } = [];
+
+        public bool CanOpen { get; set; } = true;
+
+        public bool HasApp { get; set; } = true;
+
+        public bool Open(string path, string mimeType)
+        {
+            if (HasApp) { Opened.Add((path, mimeType)); }
+            return HasApp;
         }
     }
 }
