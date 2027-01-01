@@ -1,6 +1,6 @@
 """Compares an exported data file with the CSV export of the same recording, with the libraries that labs use.
 
-    python3 -m pip install h5py
+    python3 -m pip install h5py scipy
     python3 check_export.py recording.csv recording.h5
 
 The CSV file must have relative times, commas and all samples. ResearchExporterTests runs this with the Python of
@@ -37,7 +37,16 @@ def read_hdf5(path):
         return channels, dict(f.attrs)
 
 
-READERS = {"h5": read_hdf5}
+def read_matlab(path):
+    from scipy.io import loadmat
+
+    data = loadmat(path, squeeze_me=True, struct_as_record=False)
+    channels = [(np.atleast_1d(data[c.time]), np.atleast_1d(data[c.variable]), c.unit if len(c.unit) else None)
+                for c in np.atleast_1d(data["channels"])]
+    return channels, {name: getattr(data["recording"], name) for name in data["recording"]._fieldnames}
+
+
+READERS = {"h5": read_hdf5, "mat": read_matlab}
 
 
 def main(csv_path, path):
