@@ -80,10 +80,9 @@ internal sealed class TdmsRecordingFile : IResearchFile
     {
         private readonly bool[] _hasGap = new bool[channels.Length];
         private long _first, _last, _rows;
-        private long _shortest = long.MaxValue, _longest;
 
-        /// <summary>A time of each block, to see if the clock ran evenly for the whole recording.</summary>
-        private readonly List<(long Row, long Ticks)> _marks = [];
+        /// <summary>The distances, in ticks, that put each row so far at most a tenth of a distance from its time.</summary>
+        private double _shortest, _longest = double.PositiveInfinity;
 
         public TdmsFile.Node Group => group;
 
@@ -94,17 +93,16 @@ internal sealed class TdmsRecordingFile : IResearchFile
         {
             foreach (var tick in ticks)
             {
-                if (_rows++ == 0) { _first = tick; }
+                if (_rows == 0) { _first = tick; }
                 else
                 {
-                    _shortest = Math.Min(_shortest, tick - _last);
-                    _longest = Math.Max(_longest, tick - _last);
+                    _shortest = Math.Max(_shortest, (tick - _first) / (_rows + 0.1));
+                    _longest = Math.Min(_longest, (tick - _first) / (_rows - 0.1));
                 }
 
                 _last = tick;
+                _rows++;
             }
-
-            _marks.Add((_rows - 1, _last));
 
             for (var c = 0; c < columns.Count; c++) { _hasGap[c + 1] |= HasNaN(columns[c].Span); }
         }
@@ -115,7 +113,7 @@ internal sealed class TdmsRecordingFile : IResearchFile
 
             // The times of a board differ a little from equal distances. A tenth of a distance is too little to see.
             var step = (double)(_last - _first) / (_rows - 1);
-            if (_longest - _shortest > step / 10 || _marks.Any(m => Math.Abs(m.Ticks - _first - m.Row * step) > step / 10)) { yield break; }
+            if (step <= 0 || step < _shortest || step > _longest) { yield break; }
 
             for (var c = 1; c < channels.Length; c++)
             {
