@@ -73,21 +73,24 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         /// <summary>The board did not take the last level: the app gave it up, or is about to.</summary>
         public bool IsCut { get; set; }
 
+        /// <summary>Nobody knows the level: its pin shows UNKNOWN until the board sends a frame.</summary>
+        public bool IsDoubted { get; set; }
+
         /// <summary>
-        /// The board is connected again. It answers then, but possibly sends no frame: the app starts no stream on it. So
-        /// what the user heard is over, and a level that goes out is as good as one from a click.
+        /// The board is connected again in this run. The app starts no stream on it, so no frame can confirm a level, and
+        /// nothing would show a link that dies a second time. But that is a new cut, which the user must hear of.
         /// </summary>
         public void Reconnect(IStreamingDevice? board)
         {
             Board = board;
             Frames = board?.ReceivedStreamFrameCount ?? 0;
-            (IsCut, UnsureSince) = (false, null);
+            (IsCut, IsDoubted, UnsureSince) = (false, true, null);
             Told.Clear();
         }
 
         public void Forget()
         {
-            (Sent, UnsureSince) = (null, null);
+            (Sent, UnsureSince, IsCut, IsDoubted) = (null, null, false, false);
             Possible.Clear();
             Told.Clear();
         }
@@ -207,10 +210,15 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     /// </summary>
     private void CheckBoard(SignalKey pin, Line line)
     {
-        if (PinOf(pin)?.Owner is { } owner && line.Board is { } last && owner != last) { line.Reconnect(owner); }
+        if (line.Sent is not null && PinOf(pin) is { Owner: { } owner } found && owner != line.Board)
+        {
+            line.Reconnect(owner);
+            found.ShowLevelOfBoard(null);
+        }
+
         if (line.IsHeard)
         {
-            if (line is { Sent: { } level, Told.Count: > 0 }) { PinOf(pin)?.ShowLevelOfBoard(level); }
+            if (line is { Sent: { } level, IsDoubted: true }) { PinOf(pin)?.ShowLevelOfBoard(level); }
             line.Confirm();
         }
         else if (line is { Sent: { } sent, UnsureSince: { } since, Told.Count: 0, Board.IsStreamSilent: true }
@@ -259,10 +267,11 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         // A noisy signal can switch for hours: the first one of a run is enough for the log.
         if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {pin.Name} to {Written(level)}."); }
         var board = PinOf(pin)?.Owner;
-        if (line.IsCut || board != line.Board) { line.Reconnect(board); }
+        if (line.IsCut || (line.Sent is not null && board != line.Board)) { line.Reconnect(board); }
+        line.Board = board;
         line.Send(level);
         // The pin shows each level that goes out, also into a link that is known to be dead.
-        if (line.Told.Count > 0) { PinOf(pin)?.ShowLevelOfBoard(null); }
+        if (line.IsDoubted) { PinOf(pin)?.ShowLevelOfBoard(null); }
         if (isSilent) { Tell(pin, line, level); }
     }
 
@@ -273,6 +282,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     private void Tell(SignalKey pin, Line line, bool level)
     {
         if (!line.Possible.Contains(!level) || !line.Told.Add(!level)) { return; }
+        line.IsDoubted = true;
         PinOf(pin)?.ShowLevelOfBoard(null);
         LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(!level)}: the device did not answer when the app set it to {Written(level)}. "
             + "Check what is connected to it.");
