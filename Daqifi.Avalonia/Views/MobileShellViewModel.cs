@@ -50,7 +50,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private AbstractStreamingDevice? _connected;
 
     // Decides when a running stream has gone silent for too long — see StreamSilenceWatchdog.
-    private StreamSilenceWatchdog _watchdog = new(TimeProvider.System);
 
     // What a lost connection tells the user to tap: the route the device was connected by (#981).
     // A scan finds only a device that answers discovery: one connected by IP may not (a bridge, or
@@ -81,12 +80,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal TimeProvider WatchdogClock
     {
-        get => _watchdog.Clock;
-        set
-        {
-            _watchdog.Dispose();
-            _watchdog = new StreamSilenceWatchdog(value);
-        }
+        get => _samples.WatchdogClock;
+        set => _samples.WatchdogClock = value;
     }
 
     public ObservableCollection<MobileDeviceItem> Devices => Discovery.Devices;
@@ -115,6 +110,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => WatchdogClock,
             action => PostToUiThread(action),
             RunQueuedStart);
+        _samples = new StreamSampleCounter(
+            Boards, sample => SignalLab.Engine.Log(sample), () => PostToUiThread(OnWatchdogBackstop));
+        _result = new RecordingResultNotice(() => IsStreaming, action => PostToUiThread(action));
+        _result.PropertyChanged += (_, e) => OnPropertyChanged(e);
         Discovery = new DiscoverySweep(
             action => PostToUiThread(action),
             (reply, key) => new MobileDeviceItem(this, reply, key),
@@ -404,8 +403,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal TimeProvider RecordingClock { get; set; } = TimeProvider.System;
 
-    private Func<bool>? _hasPublishedSample;
-
     private const string StartsWhenChannelsAreOn = "Turning on the channels. Streaming starts when they are on.";
     private const string NoChannelSelected = "Select at least one input below or on the Channels tab.";
     public bool ShowChannelSelectionHint => ShowsDevice && Status == NoChannelSelected;
@@ -444,45 +441,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public bool ShowStopToChangeRateHint => IsRecording && string.IsNullOrEmpty(RateNotice);
 
-    /// <summary>
-    /// What the last recording produced: the saved session, or why nothing was saved. Shown as a
-    /// banner until the next stream starts, so the user knows where the data went.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeDetails))]
-    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
-    private string _recordingOutcome = "";
+    /// <summary>The banner about the last recording. Its properties have the same names here, for the views.</summary>
+    private readonly RecordingResultNotice _result;
 
-    /// <summary>
-    /// True when the last recording's samples are confirmed in SQLite, so APP LOGS lists it.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingSuccess))]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
-    private bool _recordingSaved;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcome"/>
+    public string RecordingOutcome { get => _result.RecordingOutcome; set => _result.RecordingOutcome = value; }
 
-    /// <summary>
-    /// True when the user did not stop the last recording, for example when the connection was lost
-    /// (#1283). Its samples can be saved, but its banner must not look like a success.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingSuccess))]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    private bool _recordingEndedEarly;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingSaved"/>
+    public bool RecordingSaved { get => _result.RecordingSaved; set => _result.RecordingSaved = value; }
 
-    /// <summary>
-    /// True from the stop of a recording until its samples are confirmed in SQLite (or the wait
-    /// for them gives up).
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    private bool _isSavingRecording;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingEndedEarly"/>
+    public bool RecordingEndedEarly { get => _result.RecordingEndedEarly; set => _result.RecordingEndedEarly = value; }
 
-    public bool HasRecordingOutcome => RecordingOutcome.Length > 0;
+    /// <inheritdoc cref="RecordingResultNotice.IsSavingRecording"/>
+    public bool IsSavingRecording { get => _result.IsSavingRecording; set => _result.IsSavingRecording = value; }
+
+    public bool HasRecordingOutcome => _result.HasRecordingOutcome;
 
     /// <summary>
     /// The banner's close button (#984). The banner otherwise stays until the next stream starts,
@@ -499,11 +473,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (!IsSavingRecording) { RecordingOutcome = ""; }
     }
 
-    /// <summary>The banner's green state: the user stopped the recording, and it is saved.</summary>
-    public bool ShowRecordingSuccess => RecordingSaved && !RecordingEndedEarly;
+    /// <inheritdoc cref="RecordingResultNotice.ShowRecordingSuccess"/>
+    public bool ShowRecordingSuccess => _result.ShowRecordingSuccess;
 
-    /// <summary>The banner's amber state: nothing is confirmed saved, or the recording ended early.</summary>
-    public bool ShowRecordingWarning => !ShowRecordingSuccess && !IsSavingRecording;
+    /// <inheritdoc cref="RecordingResultNotice.ShowRecordingWarning"/>
+    public bool ShowRecordingWarning => _result.ShowRecordingWarning;
 
     /// <summary>
     /// The stream button's label, which says whether the tap records: the user must never think
@@ -613,46 +587,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private const int MaximumPlotPoints = 15_000;
 
-    // Channels whose samples are being counted. REFERENCE identity, not AbstractChannel.Equals
-    // — that compares the input, so a replacement instance for the same channel would look like
-    // one already subscribed and its samples would never be counted. Guarded by its own lock:
-    // the teardown paths can be reached from a device property-change raised off the UI thread,
-    // while the render poll re-arms from the UI thread.
-    private readonly Dictionary<IChannel, BoardRun> _countedChannels = new(ReferenceEqualityComparer.Instance);
-    // The value is the part of its device in the run, which has the handlers.
-    // One generation per stream, and one handler delegate per device closed over it. Unsubscribing cannot
-    // stop a SampleReceived invocation that has already read the channel's delegate field, so
-    // a callback from the previous stream can still be in flight while the next stream resets the
-    // total to zero — and would then credit its sample to the new stream. Checking the generation
-    // is how such a callback recognises that it is stale. Both fields are guarded by
-    // _countedChannels; the generation is also read unlocked from the receive thread.
-    private int _countingGeneration;
-    private long _totalSamples;
+    /// <summary>The samples of the stream: their number, their traces and the watchdog for silence.</summary>
+    private readonly StreamSampleCounter _samples;
 
-    /// <summary>
-    /// Samples acquired since streaming started, summed over every streamed channel.
-    /// </summary>
-    /// <remarks>
-    /// Counted at the source — <see cref="IChannel.SampleReceived"/>, which fires once per
-    /// channel per parsed streaming frame on the Core receive thread — so this is the number of
-    /// samples the device actually delivered.
-    /// <para>
-    /// That includes the samples a scale expression drops, which the logging path's
-    /// <see cref="IChannel.OnChannelUpdated"/> never sees. This count is also the watchdog's proof
-    /// that the connection is alive, and an expression with no valid result (<c>x / 0</c>) must
-    /// not make a device that is still sending data look dead (#540).
-    /// </para>
-    /// <para>
-    /// It used to be incremented inside <see cref="PollActiveSamples"/>, which can only ever
-    /// observe the LATEST value per channel per render tick. That capped it at 20 samples per
-    /// channel per second whatever the device was streaming at: at 16 channels / 100 Hz it
-    /// reported about a fifth of the samples acquired, on a screen that calls them samples
-    /// (#120). The plot is still fed from the poll — that decimation is a rendering concern,
-    /// tracked with the rest of the render-path work in #122 — but the count no longer inherits
-    /// the render rate.
-    /// </para>
-    /// </remarks>
-    public long TotalSamples => Interlocked.Read(ref _totalSamples);
+    /// <inheritdoc cref="StreamSampleCounter.TotalSamples"/>
+    public long TotalSamples => _samples.TotalSamples;
 
     /// <summary>
     /// The colour <paramref name="channel"/> is already drawn in everywhere else, as the 0xAARRGGBB
@@ -1383,49 +1322,16 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 RejectStaleTarget(endpoint, device.Port, mismatch);
             }
-            else if (WifiNoAnswer.IsConnectFailure(device))
-            {
-                // The board took the connection, so the network is good: only switching it off
-                // and on helps (#1262).
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, no answer", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}";
-            }
-            else if (WifiNoAnswer.ClosedAtOnce(device))
-            {
-                // Another app holds the board's one connection, or its console stopped answering
-                // (#1262). The network is good either way.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: accepted, closed at once", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}";
-            }
-            else if (WifiNoAnswer.AnsweredProblem(device.LastConnectError) is { } problem)
-            {
-                // The board replied over this network, so the network is good.
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect to {label}: answered, setup failed ({device.LastConnectError?.GetType().Name})",
-                    BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}";
-            }
             else
             {
-                // The reason, not "see device log": the phone has no log screen, and DEVICE LOGS
-                // lists the SD card (#593).
-                var reason = MobileFailureText.DescribeConnectFailure(device.LastConnectError);
-                var detail = device.LastConnectError is SocketException socket
-                    ? $"SocketException {socket.SocketErrorCode}"
-                    : device.LastConnectError?.GetType().Name ?? "no exception";
-                AppLogger.Instance.AddBreadcrumb(
-                    "device", $"Connect refused by {label}: {reason} ({detail})", BreadcrumbLevel.Warning);
-                Status = $"Could not connect to {label} — {reason}. " +
-                         "Make sure that both devices are on the same WiFi network.";
+                (Status, var logEntry) = MobileFailureText.ExplainFailedConnect(device, label);
+                AppLogger.Instance.AddBreadcrumb("device", logEntry, BreadcrumbLevel.Warning);
             }
         }
         catch (Exception ex)
         {
             ReportFailure($"Mobile: the connect to {label} threw", ex);
-            Status = $"Could not connect to {label} — {MobileFailureText.DescribeConnectFailure(ex)}. " +
-                     "Make sure that both devices are on the same WiFi network.";
+            Status = MobileFailureText.NoConnection(label, ex);
         }
     }
 
@@ -1686,18 +1592,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
-        // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
+        // re-subscribes the CURRENT ones (see StreamSampleCounter.CountFrom). Not by name either: the user can
         // rename a channel in the Channels pane at any time, and give two channels one name (#668,
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         StopCountingSamples();
-        Interlocked.Exchange(ref _totalSamples, 0);
         // The device name is in the legend only when it says something.
         var severalRun = starts.Count > 1;
         string SuffixOf(MobileConnectedBoard board) => severalRun ? $" {LegendName(board.Device)}" : string.Empty;
         var colors = new HashSet<uint>();
-        BeginCountingSamples(starts.ConvertAll(start =>
+        _stallWarningShown = false;
+        _samples.Begin(starts.ConvertAll(start =>
         {
             // The connect, the last pick or the last profile, whichever came last. Not the picker:
             // after a profile the picker changes later.
@@ -1729,14 +1635,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // 50 ms, before any sample can be lost, because the device is not streaming yet.
             foreach (var (board, boardInputs) in starts)
             {
-                foreach (var channel in boardInputs) { CountSamplesFrom(channel, board.Run!); }
+                foreach (var channel in boardInputs) { _samples.CountFrom(channel, board.Run!); }
                 board.Device.StreamingFrequency = board.RequestedRate;
             }
 
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
-            ClearRecordingOutcome();
+            _result.Clear();
             if (record)
             {
                 var failure = StartRecorder(inputs, out var notice, out var isStorageLow);
@@ -1782,20 +1688,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Boards.SelectMany(board => ActiveStreamedInputs(board.Device)).ToList();
 
     /// <summary>
-    /// Removes the last recording's banner for a new run or recording. A save still being confirmed
-    /// from the last recording must not overwrite the new one's banner.
-    /// </summary>
-    private void ClearRecordingOutcome()
-    {
-        _recordingGeneration++;
-        BackgroundActivityStatus.BeginRun();
-        IsSavingRecording = false;
-        RecordingSaved = false;
-        RecordingEndedEarly = false;
-        RecordingOutcome = "";
-    }
-
-    /// <summary>
     /// REC on the plot during a stream (#1144). Off, it starts a recording of the running stream
     /// from this moment; on, it ends the recording and keeps the stream. The stream does not stop
     /// or restart, so the plot and the sample count go on.
@@ -1836,19 +1728,19 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 "logging", "Mobile recording could not start during the stream", BreadcrumbLevel.Error);
             // In the outcome banner, not only in the status line, which a landscape stream hides.
             // It replaces an earlier result, and a late save of that result cannot cover it.
-            ClearRecordingOutcome();
+            _result.Clear();
             RecordingOutcome = $"{failure} The stream continues.";
             Status = RecordingOutcome;
             return;
         }
 
-        ClearRecordingOutcome();
+        _result.Clear();
         _recordingStartedDuringStream = true;
         // The recording gave a channel that was renamed during the stream its new name.
         SignalLab.RefreshAlways();
         // A stream that has delivered nothing yet makes the recording wait for its first sample,
         // as a recording that starts with the stream does (#1069).
-        IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
+        IsWaitingForFirstSample = !_samples.HasPublishedSample;
         IsRecording = true;
         RecordingOutcome = notice;
         AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
@@ -2363,7 +2255,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     partial void OnIsStreamingChanged(bool value)
     {
-        IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
+        IsWaitingForFirstSample = value && IsRecording && !_samples.HasPublishedSample;
         if (!value)
         {
             SignalLab.EndRun();
@@ -2403,151 +2295,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopStorageMonitor();
         _recordingStartedDuringStream = false;
         IsRecording = false;
-        RecordingSaved = false;
-        RecordingEndedEarly = earlyEnd is not null;
-        IsSavingRecording = true;
-        RecordingOutcome = earlyEnd is null ? "Saving the recording…" : $"{earlyEnd} Saving the recording…";
-        var run = BackgroundActivityStatus.LatestRun;
-        if (earlyEnd is not null)
-        {
-            BackgroundActivityStatus.ReportRecordingEndedEarly(new(RecordingOutcome, Saving: true, run));
-        }
-        var stop = Recorder.StopAsync();
-        var generation = ++_recordingGeneration;
-        RecordingSaveTask = FinishRecordingAsync(stop, generation, earlyEnd, run);
+        _result.Save(Recorder, earlyEnd);
     }
 
-    private int _recordingGeneration;
-
-    /// <summary>
-    /// Raised on the UI thread when the recorder confirms that a stopped recording's samples are
-    /// committed to SQLite (review of PR #609).
-    /// </summary>
-    /// <remarks>
-    /// The user can open Logged Data while the banner still says "Saving the recording…", and that
-    /// visit reads its APP LOGS snapshot before the commit. The banner is on Live Graph, so nothing
-    /// told the open list to re-read: it showed no new recording until a manual Refresh or another
-    /// visit. <see cref="Mobile.StorageMobileView"/> listens while it is attached and re-reads the
-    /// list in place, without closing a session viewer the user opened meanwhile. Static because the
-    /// shell and the Storage pane are siblings that do not know each other; a committed session is an
-    /// app-wide fact. Subscribers must unsubscribe, as with <c>AbstractChannel.ScaleResultsRejected</c>.
-    /// </remarks>
-    internal static event Action? RecordingCommitted;
-
-    /// <summary>
-    /// Completes when the last stopped recording's outcome is on screen. Internal for tests.
-    /// </summary>
-    internal Task RecordingSaveTask { get; private set; } = Task.CompletedTask;
-
-    private async Task FinishRecordingAsync(
-        Task<RecordingResult> stop, int generation, string? earlyEnd, long run)
-    {
-        RecordingResult result;
-        try { result = await stop.ConfigureAwait(false); }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Error(ex, "Mobile: the recording stop failed");
-            result = new RecordingResult(null, 0, "an unexpected error occurred");
-        }
-
-        var done = new TaskCompletionSource();
-        PostToUiThread(() =>
-        {
-            try
-            {
-                // Before the generation check: a newer stream owns the banner, but this session is
-                // in SQLite all the same, and an APP LOGS list read before the commit must show it.
-                if (result.IsSaved) { RecordingCommitted?.Invoke(); }
-                // Also before it: the Notifications page keeps the result of each recording. The
-                // alert outside the app checks the run itself.
-                if (earlyEnd is not null)
-                {
-                    BackgroundActivityStatus.ReportRecordingEndedEarly(
-                        new(DescribeEarlyEnd(result, earlyEnd), Saving: false, run));
-                }
-                // A newer stream has started (or ended) since: its banner wins.
-                if (generation != _recordingGeneration) { return; }
-                ShowRecordingResult(result, earlyEnd);
-            }
-            finally { done.TrySetResult(); }
-        });
-        await done.Task.ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The recording banner when a save is not confirmed and the stream still runs (review of PR
-    /// #1191). It holds in the banner's two lines at 1.3x text, with the next step.
-    /// </summary>
-    public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
-
-    /// <summary>
-    /// The banner of a recording that ended because the storage is almost full, while the stream goes on. The long
-    /// text was cut after its reason. It is in the notification and on the Notifications page.
-    /// </summary>
-    public const string StoppedForStorageWhileStreaming = "Storage full. See Logged Data.";
-
-    /// <summary>The same, when the save is not confirmed. A tap shows the long text.</summary>
-    public const string StorageStopNotConfirmedWhileStreaming = "Storage full. Save not confirmed.";
-
-    /// <summary>The same, when no sample came before the stop. A tap shows the long text.</summary>
-    public const string StorageStopWithoutSamplesWhileStreaming = "Storage full. No samples saved.";
-
-    /// <summary>
-    /// The banner, the notification and the Notifications page of a recording that the user did not
-    /// stop (#1283): first why it stopped, then what is saved.
-    /// </summary>
-    private static string DescribeEarlyEnd(RecordingResult result, string earlyEnd) =>
-        $"{earlyEnd} " + (result.IsSaved
-            ? $"The {result.CommittedSamples:N0} samples up to then are saved in Logged Data as {result.SessionName}."
-            : DescribeUnsaved(result));
-
-    private static string DescribeUnsaved(RecordingResult result) => result.Problem is { } problem
-        // With the next step, as every failure on the phone (#1177).
-        ? $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP."
-        : "No samples arrived, so no session was saved.";
-
-    private void ShowRecordingResult(RecordingResult result, string? earlyEnd)
-    {
-        IsSavingRecording = false;
-        RecordingSaved = result.IsSaved;
-        var storageStop = earlyEnd == StorageAlmostFull && IsStreaming
-            ? result switch
-            {
-                { IsSaved: true } => StoppedForStorageWhileStreaming,
-                { Problem: not null } => StorageStopNotConfirmedWhileStreaming,
-                _ => StorageStopWithoutSamplesWhileStreaming,
-            }
-            : null;
-        if (storageStop is not null && !result.IsSaved)
-        {
-            // No tap to Logged Data, because no recording is certain to be there. So a tap shows the whole text.
-            _recordingNotice = (storageStop, DescribeEarlyEnd(result, StorageAlmostFull));
-        }
-
-        RecordingOutcome = result switch
-        {
-            _ when storageStop is not null => storageStop,
-            _ when earlyEnd is not null => DescribeEarlyEnd(result, earlyEnd),
-            // REC ended the recording and the stream continues (#1144): the portrait banner then
-            // has two lines, and landscape a one-line pill. The long text below was cut there, and
-            // the cut removed where the session is (#1194). This text is whole in two lines on a
-            // 320 dp phone at 1.3x text; with the sample count it was not. A tap opens Logged Data.
-            { IsSaved: true } when IsStreaming =>
-                $"{result.SessionName} saved. Open Logged Data.",
-            { IsSaved: true } =>
-                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
-            // Short while the stream runs: the banner has two lines then, and the next step was cut
-            // (review of PR #1191). The log has the problem.
-            { Problem: not null } when IsStreaming => UnconfirmedSaveWhileStreaming,
-            _ => DescribeUnsaved(result),
-        };
-        AppLogger.Instance.AddBreadcrumb(
-            "logging",
-            result.IsSaved
-                ? $"Mobile recording saved as {result.SessionName}, {result.CommittedSamples} samples"
-                : $"Mobile recording not confirmed: {result.Problem ?? "no samples"}",
-            result.Problem is null ? BreadcrumbLevel.Info : BreadcrumbLevel.Warning);
-    }
+    /// <inheritdoc cref="RecordingResultNotice.SaveTask"/>
+    internal Task RecordingSaveTask => _result.SaveTask;
 
     /// <summary>
     /// Re-arms the sample subscriptions on each active analog channel and judges the stream for
@@ -2559,12 +2311,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// 50 ms tick, timed by the tick. WiFi delivers frames in bursts, so a pause of more than five
     /// ticks between bursts left no new point and the plot drew a false gap, and a UI stall drew a
     /// diagonal. Each sample now goes into its series as it arrives, at its device time (see
-    /// <see cref="BeginCountingSamples"/>).
+    /// <see cref="StreamSampleCounter.Begin"/>).
     /// </remarks>
     public void PollActiveSamples()
     {
         if (_connected == null || !IsStreaming) { return; }
-        if (IsWaitingForFirstSample && _hasPublishedSample?.Invoke() == true)
+        if (IsWaitingForFirstSample && _samples.HasPublishedSample)
         {
             IsWaitingForFirstSample = false;
             Status = RunStatus();
@@ -2595,7 +2347,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // writes to any more, and the count and the trace would silently stop. Idempotent, so
             // this is a set lookup per channel per tick in the steady state. Every active channel
             // is counted, whether or not it is plotted.
-            CountSamplesFrom(channel, run);
+            _samples.CountFrom(channel, run);
             FollowChannel(channel, run);
         }
 
@@ -2611,82 +2363,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // piece of the old gate that is kept, a fresh window when a channel comes back, is the
         // watchdog's: see StreamSilenceWatchdog.
         if (CheckForSilentStream(board, run, monitored) is { Length: > 0 } silent && warning.Length == 0) { warning = silent; }
-    }
-
-    /// <summary>
-    /// Arms sample counting for a stream that is about to start, on a fresh generation.
-    /// </summary>
-    /// <remarks>
-    /// The handler is built here, once per stream, rather than being a method group, so that it
-    /// carries the generation it belongs to. Detaching a handler cannot cancel an invocation that
-    /// has already read the channel's delegate field, so a callback from the previous stream can
-    /// still run after <see cref="StopCountingSamples"/> — and, if the user restarts quickly
-    /// enough, after the total has been reset for the next one. Comparing generations is what
-    /// lets that callback tell it is stale and drop its sample instead of crediting it to a
-    /// stream it did not belong to.
-    /// </remarks>
-    /// <param name="boards">The devices of the stream, each with a series for each of its inputs.</param>
-    private void BeginCountingSamples(
-        List<(MobileConnectedBoard Board, Dictionary<(ChannelType, int), ChannelSeries> SeriesByInput, string LegendSuffix)> boards)
-    {
-        lock (_countedChannels)
-        {
-            var generation = Interlocked.Increment(ref _countingGeneration);
-            _stallWarningShown = false;
-            StallWarning = "";
-            // Every published sample goes into its channel's series, at its DEVICE time since the
-            // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
-            // bursts, and a UI stall delays nothing here, so the plot's gap rule sees the real
-            // spacing of the samples. Published samples only (OnChannelUpdated): a sample the scale
-            // expression drops is not drawn, as it is not logged (#540). The map and the origin
-            // belong to this stream, so a stale callback cannot draw into the next one.
-            var origin = long.MinValue;
-            // This flag belongs to this run. A late callback cannot confirm a later recording.
-            // Count digital inputs too, but exclude raw samples rejected by scaling (#540).
-            var published = false;
-            _hasPublishedSample = () => Volatile.Read(ref published);
-            // The first device has the watchdog that lives as long as the shell.
-            var watchdog = _watchdog;
-            foreach (var (board, seriesByInput, legendSuffix) in boards)
-            {
-                var watch = watchdog;
-                board.Run = new BoardRun(
-                    watch, (_, _) => CountSample(watch), PlotInto(seriesByInput), seriesByInput, legendSuffix);
-                // The watchdog's backstop lives exactly as long as the count it judges: every path
-                // that ends a stream already stops the count.
-                watch.Start(() => PostToUiThread(OnWatchdogBackstop));
-                watchdog = new StreamSilenceWatchdog(_watchdog.Clock);
-            }
-
-            OnChannelUpdatedHandler PlotInto(Dictionary<(ChannelType, int), ChannelSeries> seriesByInput) => (sender, sample) =>
-            {
-                if (Volatile.Read(ref _countingGeneration) != generation) { return; }
-                if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
-                if (sender is not IChannel { IsOutput: false } channel
-                    || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
-                if (sample.IsScaled)
-                {
-                    series.ScaledDecimals = sample.ScaledDecimals;
-                    if (!ReferenceEquals(series.ScaledUnit, sample.ScaledUnit)) { series.ScaledUnit = sample.ScaledUnit; }
-                }
-                var ticks = sample.TimestampTicks;
-                var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
-                if (start == long.MinValue) { start = ticks; }
-                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
-                SignalLab.Engine.Log(sample);
-            };
-
-            void CountSample(StreamSilenceWatchdog watch)
-            {
-                // Raised on the Core receive thread, once per channel per streaming frame —
-                // 1,600 times a second at 16 channels / 100 Hz — so this must stay a compare, a
-                // timestamp and two interlocked writes. Anything touching bound state belongs on
-                // the render tick.
-                if (Volatile.Read(ref _countingGeneration) != generation) { return; }
-                watch.SampleArrived();
-                Interlocked.Increment(ref _totalSamples);
-            }
-        }
     }
 
     /// <summary>
@@ -2707,61 +2383,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         PollActiveSamples();
     }
 
-    /// <summary>
-    /// Starts counting <paramref name="channel"/>'s samples toward <see cref="TotalSamples"/>.
-    /// Idempotent per channel INSTANCE, so it is safe to call every render tick.
-    /// </summary>
-    /// <remarks>
-    /// The null-handler gate is what makes the render tick's re-arm safe against a teardown
-    /// running at the same time. <see cref="HandleStreamLost"/> and
-    /// <see cref="HandleConnectionLost"/> can be reached from a device property-change raised on
-    /// the Core thread; without the gate, a poll already inside its channel loop could re-attach
-    /// a subscription immediately after <see cref="StopCountingSamples"/> had detached it, and
-    /// that one would keep counting — and keep this view-model reachable from the channel — for
-    /// a stream that is over.
-    /// </remarks>
-    private void CountSamplesFrom(IChannel channel, BoardRun run)
-    {
-        lock (_countedChannels)
-        {
-            if (!RunningBoards.Any(board => ReferenceEquals(board.Run, run))) { return; }
-            if (_countedChannels.TryAdd(channel, run))
-            {
-                channel.SampleReceived += run.SampleHandler;
-                channel.OnChannelUpdated += run.PlotHandler;
-            }
-        }
-    }
-
-    private static void Uncount(IChannel channel, BoardRun run)
-    {
-        channel.SampleReceived -= run.SampleHandler;
-        channel.OnChannelUpdated -= run.PlotHandler;
-    }
-
-    /// <summary>
-    /// Disarms counting, detaches every sample subscription and stops the watchdog's backstop.
-    /// Called on every path that ends a stream, so a stopped or lost stream cannot keep advancing
-    /// the count.
-    /// </summary>
+    /// <summary>Called on every path that ends a stream, so a stopped or lost stream does not count on.</summary>
     private void StopCountingSamples()
     {
-        lock (_countedChannels)
-        {
-            // Advance first: this is what makes any callback still in flight a no-op, including
-            // the ones the detach below cannot reach.
-            Interlocked.Increment(ref _countingGeneration);
-            _watchdog.Stop();
-            StallWarning = "";
-            _hasPublishedSample = null;
-            foreach (var board in Boards)
-            {
-                board.Run?.Watchdog.Stop();
-                board.Run = null;
-            }
-            foreach (var (channel, run) in _countedChannels) { Uncount(channel, run); }
-            _countedChannels.Clear();
-        }
+        _samples.Stop();
+        StallWarning = "";
     }
 
     /// <summary>
@@ -3210,9 +2836,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal bool RecordingStoppedByDispose { get; private set; }
 
-    /// <summary>The text in front of the outcome of a recording that stopped because the app closed.</summary>
-    internal const string AppClosedRecordingPrefix = "The app was closed, so the recording stopped.";
-
     /// <summary>
     /// Shows, on the shell that replaces <paramref name="previous"/>, why its recording stopped and
     /// what it saved (#1015).
@@ -3229,32 +2852,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     internal async Task ShowWhyTheRecordingStoppedAsync(MobileShellViewModel previous)
     {
         if (!previous.RecordingStoppedByDispose) { return; }
-        var generation = _recordingGeneration;
-        RecordingSaved = false;
-        RecordingEndedEarly = true;
-        IsSavingRecording = true;
-        RecordingOutcome = $"{AppClosedRecordingPrefix} Saving the recording…";
-
-        await previous.RecordingSaveTask;
-
-        // Each stream start advances the generation and clears the banner: that stream owns it now.
-        if (generation != _recordingGeneration) { return; }
-        IsSavingRecording = false;
-        RecordingSaved = previous.RecordingSaved;
-        RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+        await _result.ShowResultOfClosedAppAsync(previous._result);
     }
 
     /// <summary>
     /// Shows that a recording stopped because the process ended (#1181), which left no view model to
     /// say so. A stream that the user started since then owns the banner.
     /// </summary>
-    internal void ShowCutRecording(string notice)
-    {
-        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
-        RecordingEndedEarly = true;
-        RecordingSaved = true;
-        RecordingOutcome = notice;
-    }
+    internal void ShowCutRecording(string notice) => _result.ShowCutRecording(notice);
 
     public void Dispose()
     {
