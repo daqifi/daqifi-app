@@ -516,9 +516,10 @@ internal sealed partial class AssistantTools
         work.Status = work.Status with { Message = $"The test records as recording {session.ID}. It takes {plan.Seconds:0.###} s." };
         var switched = new List<SwitchedOutput>();
         var (why, unconfirmed) = (string.Empty, string.Empty);
-        // The boards of the outputs too: one that is lost can have left its output on, and its recording goes on.
+        // The boards of the outputs too: one that is lost or silent can have left its output on. Each of them sends, because
+        // ReadBackAsync turned a digital channel on.
         var boards = plan.Inputs.Select(c => c.Device).Concat(plan.After.Keys.Select(o => o.Device)).Distinct().ToList();
-        var silence = new BoardSilence(plan.Inputs.Select(c => c.Device), access.Time);
+        var silence = new BoardSilence(boards, access.Time);
         try
         {
             // The time of the test starts when each board sends. Two boards do not start at the same moment.

@@ -6,7 +6,7 @@ namespace Daqifi.Desktop.Assistant;
 /// Finds a board that stopped to send during a test. The app calls such a board connected for some time: after the power of
 /// a USB port went, about 16 seconds.
 /// </summary>
-/// <param name="mustSend">The boards with an input in the test.</param>
+/// <param name="mustSend">The boards with an input or an output in the test.</param>
 internal sealed class BoardSilence(IEnumerable<IStreamingDevice> mustSend, TimeProvider time)
 {
     /// <summary>More than the pauses that a good WiFi link has, and five samples at the lowest rate. Alarms use the same.</summary>

@@ -177,6 +177,11 @@ internal sealed class ScriptedDevice : IStreamingDevice
     public Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(
         new BoardLevels(DataChannels.Where(c => c.IsOutput && c.IsDigitalOn).Aggregate(0u, (bits, c) => bits | 1u << c.Index), 0));
 
+    /// <summary>It sends 10 frames a second while it is connected. They have no samples.</summary>
+    public bool SendsFrames { get; set; }
+
+    public long ReceivedStreamFrameCount => SendsFrames && IsConnected ? Environment.TickCount64 / 100 : 0;
+
     /// <summary>The Core channel behind each pin this device built.</summary>
     private readonly Dictionary<IChannel, Daqifi.Core.Channel.DigitalChannel> _corePins = [];
 

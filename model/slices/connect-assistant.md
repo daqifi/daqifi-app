@@ -65,6 +65,7 @@ Check a change against each entry.
 | The question shows | Another board with the same name takes the place of the board | Start nothing, also after a yes. Tell the assistant that the boards changed. |
 | The test runs, each value is in its limits | The person presses STOP | The result is "incomplete" for the assistant, and in Logged Data each time that the person opens the recording. |
 | A test records on board A and DIO1 of board B is HIGH | Board B is lost | End the test. The result is "incomplete", and the app says that DIO1 can still be HIGH. |
+| A test records on board A, DIO1 of board B is HIGH, and no step comes for a long time | Board B is silent, and the app still calls it connected | End the test after 5 seconds without data. The result is "incomplete", and the app says that DIO1 can still be HIGH. |
 | The app is busy, and a step is more than one second late | The step would come | Do not do it. End the test as "incomplete". |
 | The test runs, DIO1 is HIGH | The app has an error | Set DIO1 to its level for the end, save the recording, and tell the assistant that the test ended early. |
 | The test runs, DIO1 is HIGH | The cable comes out | Say in the app and to the assistant that DIO1 can still be HIGH. The result is "incomplete". |

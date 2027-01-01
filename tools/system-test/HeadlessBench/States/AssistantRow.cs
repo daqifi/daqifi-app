@@ -147,7 +147,7 @@ internal static partial class HeadlessBench
                 && LoggingManager.Instance.LoggingSessions.Count == before + 1, $"{Message(error)} The output is LOW.", null);
 
             // INV-AI-9: the board of the output goes away, and the board of the input records on.
-            var other = new ScriptedDevice("SN-OTHER");
+            var other = new ScriptedDevice("SN-OTHER") { SendsFrames = true };
             var relay = other.AddPwmPin(0);
             ConnectScripted(shell, other);
             relay.IsOutput = true;
@@ -269,6 +269,29 @@ internal static partial class HeadlessBench
             Step(1, row, "one-silent-board-of-two", ids.Length == 2 && shell.ConnectedDevices.Count == 2 && State(two) == "failed" && ofTwo.ValueKind == JsonValueKind.Object
                 && ofTwo.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && kept?.TestEndedEarly is { Length: > 0 },
                 $"{Message(two)} The recording keeps: {kept?.TestEndedEarly}", null);
+
+            // The silent board has only an output, which no step switches again for a long time.
+            ConnectAgain();
+            Work("connect_demo_board");
+            var ofOutput = shell.ConnectedDevices.First(d => d.DataChannels.Contains(pin));
+            foreach (var input in ofOutput.DataChannels.Where(c => !c.IsOutput && c.IsActive).ToList()) { ofOutput.RemoveChannel(input); }
+            var all = Ask("list_channels").Value?.GetProperty("channels").EnumerateArray().Select(c => c.GetProperty("id").GetString()!).ToArray() ?? [];
+            var (demoInput, output) = (all.First(id => id.Contains("Demo", StringComparison.Ordinal) && id.EndsWith("AI0", StringComparison.Ordinal)),
+                all.First(id => !id.Contains("Demo", StringComparison.Ordinal) && id.EndsWith("DIO0", StringComparison.Ordinal)));
+            waits = Ask("run_test", $$"""{"name":"Far","channels":["{{demoInput}}"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"{{output}}","level":"high"}],"limits":[{"channel":"{{demoInput}}","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(20));
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            isSilent = true;
+            var cut = System.Diagnostics.Stopwatch.GetTimestamp();
+            PumpUntil(() => !shell.IsRecording, TimeSpan.FromSeconds(20));
+            var late = System.Diagnostics.Stopwatch.GetElapsedTime(cut).TotalSeconds;
+            var far = Finish(waits);
+            var ofFar = far.Value is { } f && f.TryGetProperty("result", out var farResult) ? farResult : default;
+            Step(1, row, "silent-output-board", State(far) == "failed" && late is > 4 and < 7 && ofFar.ValueKind == JsonValueKind.Object
+                && ofFar.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && ofFar.GetProperty("possiblyStillOn").GetArrayLength() == 1 && pin.IsLevelUnknown,
+                $"ended {late:0.0} s after the cut. {Message(far)} Possibly still on: {(ofFar.ValueKind == JsonValueKind.Object ? ofFar.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
 
             void TakeLevel(string line)
             {
