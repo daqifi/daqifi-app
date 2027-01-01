@@ -5,6 +5,7 @@ using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using OxyPlot;
+using OxyPlot.Axes;
 using OxyPlot.Series;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -119,17 +120,21 @@ public class TraceStyleTests
 
     /// <summary>To draw the dashes of a noisy line took seconds at each zoom, and nobody can see them.</summary>
     [Theory]
-    [InlineData(20, false, true)]
-    [InlineData(20, true, true)]
-    [InlineData(2_000, false, false)]
-    [InlineData(20_000, true, false)]
-    public void Only_a_line_that_covers_its_own_dashes_is_solid(int edges, bool isDigital, bool isDashed)
+    [InlineData(20, false, 0, 1, true)]
+    [InlineData(20, true, 0, 1, true)]
+    [InlineData(20, false, 0.49, 0.51, true)]
+    [InlineData(20, false, 2, 3, true)]
+    [InlineData(2_000, false, 0, 1, false)]
+    [InlineData(2_000, false, 0.49, 0.51, false)]
+    [InlineData(20_000, true, 0, 1, false)]
+    public void Only_a_line_that_covers_its_own_dashes_is_solid(int edges, bool isDigital, double bottom, double top, bool isDashed)
     {
         double[] dashes = [4, 2];
         var line = new ChannelLineSeries { IsDigital = isDigital, Dashes = dashes };
         for (var i = 0; i < edges; i++) { line.Points.Add(new DataPoint(i, i % 2)); }
         var model = new PlotModel();
         model.Series.Add(line);
+        model.Axes.Add(new LinearAxis { Position = AxisPosition.Left, Minimum = bottom, Maximum = top });
         var drawn = new DrawnLines();
         ((IPlotModel)model).Update(true);
         ((IPlotModel)model).Render(drawn, new OxyRect(0, 0, 1000, 400));
