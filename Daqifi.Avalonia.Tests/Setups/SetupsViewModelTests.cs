@@ -223,6 +223,23 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.Empty(_lab.Alarms.Alarms);
     }
 
+    /// <summary>A board that went silent: an alarm set the output LOW, and nobody knows if the board got it.</summary>
+    [Fact]
+    public void AnOutputOfUnknownLevel_StopsASetupWithADigitalInput()
+    {
+        var device = Connect();
+        var output = (DigitalChannel)Channel(device, "DIO2");
+        output.Direction = Daqifi.Core.Channel.ChannelDirection.Output;
+        output.ShowLevelOfBoard(null);
+        Choose("Freezer monitor");
+        Setups.ApplyCommand.Execute(null);
+        Assert.Contains("DIO2 is an output that is not LOW", Setups.Problem);
+        Assert.Empty(On(device));
+        output.ShowLevelOfBoard(false);
+        Apply();
+        Assert.Equal(3, On(device).Length);
+    }
+
     [Fact]
     public void AnInputThatIsAnOutput_IsLeftAlone()
     {
