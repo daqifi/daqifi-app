@@ -1266,9 +1266,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 await MarkImportedAsync(device);
             }
 
-            outcome = SdCardImportReport.WithPartsToImport(
-                SdCardImportReport.DescribeImport(file.DisplayName, result),
-                [.. otherParts.Where(part => !part.IsImported && !part.IsImportedWithDataLeftOut)]);
+            outcome = SdCardImportReport.WithPartsToImport(SdCardImportReport.DescribeImport(file.DisplayName, result), otherParts);
         }
         catch (OperationCanceledException ex)
         {

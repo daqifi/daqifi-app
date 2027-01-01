@@ -423,6 +423,28 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.False(vm.ImportOutcomeIsWarning);
     }
 
+    /// <summary>Review of PR #1831: the card has the only copy of the rest of the cut log.</summary>
+    [Fact]
+    public async Task An_import_of_one_part_names_a_part_that_the_app_has_only_partly()
+    {
+        var part = Path.ChangeExtension(FileA, null) + "-1.csv";
+        _cut.Add(FileA);
+        var vm = await Pane(FileA);
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles(
+            [new SdCardFileInfo(FileA, StartA, LogBytes - 6), new SdCardFileInfo(part, null, LogBytes)]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == part));
+
+        var (title, text) = _messages.Shown[^1];
+        Assert.Equal("Partial Import", title);
+        Assert.EndsWith(
+            "Of the same recording, 1 file is only partially imported, because some of its readings cannot be used. Keep the original file. "
+            + "To try again, use the Import button on the row.\n  • " + FileA, text, StringComparison.Ordinal);
+        Assert.True(vm.ImportOutcomeIsWarning);
+    }
+
     /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
     [Fact]
     public async Task A_log_with_no_time_in_its_name_is_never_marked()
