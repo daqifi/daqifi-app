@@ -1,6 +1,7 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Core.Device;
 using Daqifi.Core.Device.SdCard;
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Loggers;
 using Xunit;
 
@@ -24,19 +25,22 @@ public sealed class SdCardFileDownloaderTests
     [Fact]
     public async Task Each_chunk_starts_the_stall_timeout_again()
     {
+        var clock = new ManualClock();
         var device = Nyquist();
-        device.OnDownload = async (name, ct) =>
+        device.OnDownload = (name, ct) =>
         {
             for (var chunk = 1; chunk <= 12; chunk++)
             {
-                await Task.Delay(TimeSpan.FromMilliseconds(200), ct);
+                clock.Advance(TimeSpan.FromSeconds(1.9));
+                clock.FireDueTimers();
+                ct.ThrowIfCancellationRequested();
                 Receive(device, name, chunk * 100);
             }
 
-            return Result(name);
+            return Task.FromResult(Result(name));
         };
 
-        await DownloadAsync(device, stallTimeout: TimeSpan.FromSeconds(2));
+        await DownloadAsync(device, stallTimeout: TimeSpan.FromSeconds(2), clock: clock);
     }
 
     /// <summary>The report of a stall says how much arrived and how long the app waited.</summary>
@@ -104,8 +108,9 @@ public sealed class SdCardFileDownloaderTests
 
     /// <summary>Each call makes its own downloader, as each import in the app does.</summary>
     private static Task DownloadAsync(
-        RecordingStreamingDevice device, TimeSpan? stallTimeout = null, CancellationToken ct = default) =>
-        new SdCardFileDownloader(stallTimeout ?? LongStallTimeout)
+        RecordingStreamingDevice device, TimeSpan? stallTimeout = null, CancellationToken ct = default,
+        TimeProvider? clock = null) =>
+        new SdCardFileDownloader(stallTimeout ?? LongStallTimeout) { Clock = clock ?? TimeProvider.System }
             .DownloadAsync(device, FileName, progress: null, ct)
             .WaitAsync(HangGuard, CancellationToken.None);
 

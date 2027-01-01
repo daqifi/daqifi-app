@@ -893,21 +893,43 @@ public partial class ConnectionDialogViewModel : ObservableObject
         || ConnectManualWifiCommand.IsRunning
         || ConnectHidCommand.IsRunning;
 
-    private async Task ConnectAsync(object? selectedItems)
+    private Task ConnectAsync(object? selectedItems) =>
+        ConnectSelectedAsync(
+            selectedItems, SelectedWiFiDevices, error => WiFiConnectError = error, WiFiConnectErrorFor,
+            StopWiFiDiscoveryAsync, ResumeWiFiDiscoveryKeepingDiscoveredDevices);
+
+    private Task ConnectSerialAsync(object? selectedItems) =>
+        ConnectSelectedAsync(
+            selectedItems, SelectedSerialDevices, error => SerialConnectError = error,
+            device => $"Could not connect to '{DeviceLabels.ForDiscovery(device)}'. " +
+                DescribeSerialConnectFailure(
+                    device, "The device may be in use by another application or not responding."),
+            StopSerialDiscoveryAsync, ResumeSerialDiscoveryKeepingDiscoveredDevices);
+
+    /// <summary>
+    /// Connects the devices selected in one of the two lists, one after the other, and closes the
+    /// dialog when the user has all of them. The first failure stops the run and is shown.
+    /// </summary>
+    private async Task ConnectSelectedAsync<T>(
+        object? selectedItems,
+        ObservableCollection<T> selection,
+        Action<string?> showError,
+        Func<IStreamingDevice, string> describeFailure,
+        Func<Task> stopDiscoveryAsync,
+        Action resumeDiscovery)
+        where T : class, IStreamingDevice
     {
         var selectedDevices = ToStreamingDevices(selectedItems);
         if (selectedDevices.Count == 0) { return; }
 
-        WiFiConnectError = null;
+        showError(null);
         // Shown from here, not from the connect: the drain below can take a whole 3 s WiFi pass.
         using var connecting = BeginConnecting(DeviceLabels.ForDiscovery(selectedDevices[0]));
 
-        // Awaited, unlike the fire-and-forget stop this replaced: the WiFi scan holds a UDP socket the
-        // connect is about to use, and Core's ordered stop is what makes "stopped" mean "released".
-        await StopWiFiDiscoveryAsync();
+        // Awaited: the scan holds the socket or port that the connect is about to use, and Core's
+        // ordered stop is what makes "stopped" mean "released".
+        await stopDiscoveryAsync();
 
-        // Each device's own result, as ConnectSerialAsync reads it. Without this the dialog closed on
-        // every failure and the device simply never appeared, with nothing on screen to say why (#1131).
         var declined = false;
         foreach (var device in selectedDevices)
         {
@@ -917,7 +939,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             {
                 // Out of the selection, so a retry after a later device fails does not connect this
                 // one again and meet the duplicate-device prompt (PR #1139 review).
-                if (device is DaqifiStreamingDevice wifiDevice) { SelectedWiFiDevices.Remove(wifiDevice); }
+                if (device is T connected) { selection.Remove(connected); }
                 continue;
             }
 
@@ -928,16 +950,18 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 continue;
             }
 
-            WiFiConnectError = WiFiConnectErrorFor(result.Device);
+            // Named off the result, not off the loop variable: the message and the outcome it
+            // describes then cannot come from two different devices, whatever else is in flight.
+            showError(describeFailure(result.Device));
 
             // Restart the discovery drained above, and keep the list: the device that failed is the
             // one the user is most likely to try again.
-            ResumeWiFiDiscoveryKeepingDiscoveredDevices();
+            resumeDiscovery();
             return;
         }
 
         // Nothing failed, so say nothing. But stay open: the user does not have each device that was selected.
-        if (declined) { ResumeWiFiDiscoveryKeepingDiscoveredDevices(); }
+        if (declined) { resumeDiscovery(); }
         else { RaiseCloseRequested(); }
     }
 
@@ -961,14 +985,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the board did not accept it.
     /// </summary>
     private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
-        device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
-        : device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
+        device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
             ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
-        : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
-        : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
-        : device is DaqifiStreamingDevice wifi && WifiNoAnswer.AnsweredProblem(wifi.LastConnectError) is { } problem
-            ? $"{problem} {WifiNoAnswer.AnsweredRecovery}"
-        : null;
+        : WifiNoAnswer.ClosedAtOnce(device)
+            ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
+        : WifiNoAnswer.Explain(device);
 
     /// <summary>Shows "Connecting to <paramref name="target"/>…" until the returned notice is disposed (#1134).</summary>
     private ConnectingNotice BeginConnecting(string target)
@@ -1002,60 +1023,6 @@ public partial class ConnectionDialogViewModel : ObservableObject
             owner._connectingNotices.Remove(this);
             owner.ShowLatestConnectingNotice();
         }
-    }
-
-    private async Task ConnectSerialAsync(object? selectedItems)
-    {
-        var selectedDevices = ToStreamingDevices(selectedItems);
-        if (selectedDevices.Count == 0) { return; }
-
-        SerialConnectError = null;
-        using var connecting = BeginConnecting(DeviceLabels.ForDiscovery(selectedDevices[0]));
-
-        await StopSerialDiscoveryAsync();
-
-        // Act on each device's OWN result, per device. A discovered device can fail here (e.g. one
-        // left streaming over WiFi returns a SCPI error when told to switch to USB), and without
-        // this check the dialog closes silently with no feedback at all — the device simply never
-        // appears in the device list.
-        var declined = false;
-        foreach (var device in selectedDevices)
-        {
-            connecting.Show(DeviceLabels.ForDiscovery(device));
-            var result = await _connectDevice(device);
-            if (result.IsConnected)
-            {
-                // Out of the selection, for the same reason as in ConnectAsync.
-                if (device is SerialStreamingDevice serialDevice) { SelectedSerialDevices.Remove(serialDevice); }
-                continue;
-            }
-
-            if (result.WasCancelledByUser)
-            {
-                // The user left this device out, as in ConnectAsync.
-                declined = true;
-                continue;
-            }
-
-            // Named off the result, not off the loop variable: the message and the outcome it
-            // describes then cannot come from two different devices, whatever else is in flight.
-            // The name is the row's title (DeviceLabels.ForDiscovery, issue #816), so the error names
-            // the device the way the list the user just clicked does.
-            SerialConnectError =
-                $"Could not connect to '{DeviceLabels.ForDiscovery(result.Device)}'. " +
-                DescribeSerialConnectFailure(
-                    result.Device, "The device may be in use by another application or not responding.");
-            // Resume the discovery this method drained above, so the dialog is not left with a
-            // frozen list after a failed attempt, and deliberately WITHOUT clearing the list: the
-            // device that just failed is the one the user is most likely to retry, and blanking the
-            // list back to "Scanning…" would make them wait for it to be rediscovered first.
-            // Upstream does not clear here either.
-            ResumeSerialDiscoveryKeepingDiscoveredDevices();
-            return;
-        }
-
-        if (declined) { ResumeSerialDiscoveryKeepingDiscoveredDevices(); }
-        else { RaiseCloseRequested(); }
     }
 
     private async Task ConnectManualSerialAsync()

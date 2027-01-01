@@ -212,6 +212,8 @@ public partial class MobileShellViewModel
             }
         }
 
+        // Without samples, an alarm of this device would say until the stop that its signal is past the limit.
+        SignalLab.Alarms.EndRunOf(board.Device.DeviceSerialNo);
         foreach (var series in run.Series) { Series.Remove(series); }
         _runChannelCount = Math.Max(0, _runChannelCount - run.SeriesByInput.Count);
     }
@@ -327,7 +329,7 @@ public partial class MobileShellViewModel
         Status = $"{what}. {goesOn} goes on without it.";
         // Over the plot too: in landscape the status is hidden during a stream.
         RecordingSaved = false;
-        _recordingNotice = (Status, details);
-        RecordingOutcome = Status;
+        _recordingNotice = WithSavingNotice(Status, details);
+        RecordingOutcome = _recordingNotice.Summary;
     }
 }

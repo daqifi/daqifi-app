@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
              x:DataType="lab:SpectrumViewModel"
              x:CompileBindings="True"
              x:Class="Daqifi.SignalLab.Views.SpectrumSettingsView">
@@ -54,5 +55,22 @@
         <CheckBox Content="Logarithmic frequency"
                   IsChecked="{Binding IsLogFrequency, Mode=TwoWay}"
                   FontSize="{DynamicResource FontSizeSmall}" Margin="0,8,0,0"/>
+        <Grid ColumnDefinitions="*,*" ColumnSpacing="8" RowDefinitions="Auto,Auto" RowSpacing="6" Margin="0,8,0,0">
+            <TextBlock Text="FROM (Hz)" Classes="readoutLabel"/>
+            <TextBlock Grid.Column="1" Text="TO (Hz)" Classes="readoutLabel"/>
+            <TextBox Grid.Row="1" Text="{Binding FromText, UpdateSourceTrigger=LostFocus}"
+                     labviews:EnterKey.Used="{Binding FromText, Mode=OneWay}" labviews:EnterKey.Applies="True" PlaceholderText="Lowest"
+                     TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
+                     AutomationProperties.AutomationId="SpectrumFrom" AutomationProperties.Name="Lowest frequency in hertz"
+                     FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
+            <TextBox Grid.Row="1" Grid.Column="1" Text="{Binding ToText, UpdateSourceTrigger=LostFocus}"
+                     labviews:EnterKey.Used="{Binding ToText, Mode=OneWay}" labviews:EnterKey.Applies="True" PlaceholderText="Highest"
+                     TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
+                     AutomationProperties.AutomationId="SpectrumTo" AutomationProperties.Name="Highest frequency in hertz"
+                     FontFamily="{DynamicResource MonoFontFamily}" FontSize="{DynamicResource FontSizeSmall}"/>
+        </Grid>
+        <TextBlock Text="{Binding RangeHint}" TextWrapping="Wrap"
+                   IsVisible="{Binding RangeHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                   FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}"/>
     </StackPanel>
 </UserControl>

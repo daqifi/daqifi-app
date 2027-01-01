@@ -87,6 +87,26 @@ public sealed class SampleChunkStoreTests : IDisposable
         Assert.Equal([0.0, 1.0, 2.0, 3.0], ReadRows(session, Start + 15, Start + 40).Select(row => row.Value));
     }
 
+    /// <summary>Each device has chunks of its own, also one that joins while the recording runs.</summary>
+    [Fact]
+    public void Four_devices_do_not_share_a_chunk()
+    {
+        string[] serials = ["A", "B", "C", "D"];
+        for (var count = 1; count <= serials.Length; count++)
+        {
+            Commit(1, [.. serials.Take(count).Select((serial, i) => new DataSample
+            {
+                LoggingSessionID = 1, TimestampTicks = Start + count, ChannelName = "AI0", Value = i,
+                DeviceSerialNo = serial, DeviceName = "", Type = ChannelType.Analog, Color = "#FFFF0000",
+            })]);
+        }
+
+        using var session = Open(1);
+        Assert.Equal([0, 1, 2, 3], session.Channels.Select(channel => channel.Stream));
+        Assert.Equal(serials, session.Channels.Select(channel => channel.Label.DeviceSerialNo));
+        Assert.All(ReadRows(session), row => Assert.Equal(serials[(int)row.Value], row.Label.DeviceSerialNo));
+    }
+
     [Fact]
     public void Small_chunks_become_large_ones_while_a_recording_runs()
     {

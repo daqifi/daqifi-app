@@ -564,7 +564,7 @@ public partial class ConnectionManager : ObservableObject
             // The loss handler can also have run already, when it runs on another thread than this
             // continuation (a caller that is not on the UI thread). Either way, the connect did not
             // leave a usable connection — publishing "Connected" here would put the shell back
-            // into a connected state for a device that is gone, and SetDeviceContext below would
+            // into a connected state for a device that is gone, and ReportConnected below would
             // tag every later Sentry event with dead hardware. Treat it as an aborted connect. A
             // drop after this point is the loss handler's to report, like any other drop of a
             // connected device.
@@ -583,14 +583,7 @@ public partial class ConnectionManager : ObservableObject
 
             OnPropertyChanged("ConnectedDevices");
 
-            var connectionType = device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
-            AppLogger.Instance.SetDeviceContext(
-                device.DevicePartNumber,
-                device.DeviceSerialNo,
-                device.DeviceVersion,
-                connectionType,
-                ActiveChannelCount(device));
-            AppLogger.Instance.AddBreadcrumb("device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
+            ReportConnected(device);
 
             RememberWifiDevice(device, _settings());
 
@@ -690,7 +683,7 @@ public partial class ConnectionManager : ObservableObject
             return;
         }
 
-        var connectionType = device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
+        var connectionType = LinkName(device);
         try
         {
             // For a caller that did not record the set before it released the channels.
@@ -708,21 +701,7 @@ public partial class ConnectionManager : ObservableObject
 
             AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
-            if (ConnectedDevices.Count == 0)
-            {
-                AppLogger.Instance.ClearDeviceContext();
-            }
-            else
-            {
-                var remaining = ConnectedDevices[^1];
-                var remainingType = remaining.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
-                AppLogger.Instance.SetDeviceContext(
-                    remaining.DevicePartNumber,
-                    remaining.DeviceSerialNo,
-                    remaining.DeviceVersion,
-                    remainingType,
-                    ActiveChannelCount(remaining));
-            }
+            TagEventsWithRemainingDevice();
         }
         catch (Exception ex)
         {
@@ -1011,18 +990,7 @@ public partial class ConnectionManager : ObservableObject
         // without it every Sentry event from Android arrived with no device model, serial or
         // firmware attached — the desktop's crash reports carry all three, so mobile reports
         // were strictly harder to act on for no reason other than which method was called.
-        EnrichTelemetry(() =>
-        {
-            var connectionType = device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
-            AppLogger.Instance.SetDeviceContext(
-                device.DevicePartNumber,
-                device.DeviceSerialNo,
-                device.DeviceVersion,
-                connectionType,
-                ActiveChannelCount(device));
-            AppLogger.Instance.AddBreadcrumb(
-                "device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
-        });
+        EnrichTelemetry(() => ReportConnected(device));
     }
 
     /// <summary>
@@ -1042,14 +1010,39 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// The channel count reported to Sentry as <c>daqifi.active_channels</c>. Single definition
-    /// on purpose: the tag is set from several places (connect, unregister, stream start), and
-    /// if they disagreed the tag would silently mean different things depending on which fired
-    /// last. Counts every active channel on the device, not just the analog ones a given screen
-    /// happens to be streaming.
+    /// Tags every later Sentry event with <paramref name="device"/>. The one place that sets these
+    /// tags, for connect, disconnect and stream start, so a tag means the same whichever ran last.
+    /// The channel count is every active channel on the device, not just the analog ones a given
+    /// screen happens to be streaming.
     /// </summary>
-    internal static int ActiveChannelCount(IStreamingDevice device) =>
-        device.DataChannels.Count(channel => channel.IsActive);
+    internal static void TagEventsWith(IStreamingDevice device) =>
+        AppLogger.Instance.SetDeviceContext(
+            device.DevicePartNumber,
+            device.DeviceSerialNo,
+            device.DeviceVersion,
+            LinkName(device),
+            device.DataChannels.Count(channel => channel.IsActive));
+
+    /// <summary>
+    /// Tags later events with a device that is still connected, or with none. The tags are global,
+    /// so without this a crash after a drop names the device that is gone. Wrong context is worse
+    /// than none.
+    /// </summary>
+    private void TagEventsWithRemainingDevice()
+    {
+        if (ConnectedDevices.Count == 0) { AppLogger.Instance.ClearDeviceContext(); }
+        else { TagEventsWith(ConnectedDevices[^1]); }
+    }
+
+    private static void ReportConnected(IStreamingDevice device)
+    {
+        TagEventsWith(device);
+        AppLogger.Instance.AddBreadcrumb(
+            "device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
+    }
+
+    private static string LinkName(IStreamingDevice device) =>
+        device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi";
 
     public void UnregisterConnectedDevice(IStreamingDevice device)
     {
@@ -1065,24 +1058,7 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.Name}");
 
-            // Mirror Disconnect()'s teardown. Sentry scope tags are global, so leaving them set
-            // would tag every later event with a device that is no longer connected — mobile
-            // tears down through here rather than Disconnect(), so a crash after a drop would
-            // have named the dead device's model and serial. Wrong context is worse than none.
-            if (ConnectedDevices.Count == 0)
-            {
-                AppLogger.Instance.ClearDeviceContext();
-            }
-            else
-            {
-                var remaining = ConnectedDevices[^1];
-                AppLogger.Instance.SetDeviceContext(
-                    remaining.DevicePartNumber,
-                    remaining.DeviceSerialNo,
-                    remaining.DeviceVersion,
-                    remaining.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
-                    ActiveChannelCount(remaining));
-            }
+            TagEventsWithRemainingDevice();
         });
     }
 

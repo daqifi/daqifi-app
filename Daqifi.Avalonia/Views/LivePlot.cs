@@ -85,6 +85,12 @@ public sealed partial class LivePlot : Control
     private const string TooNarrowText = "Too narrow for the traces. Make the window larger.";
     /// <summary>The largest part of the width that a legend at the side can take (#982).</summary>
     internal const double MaximumSideLegendShare = 0.4;
+    /// <summary>The same for a legend that has too many channels for that, and leaves names out.</summary>
+    internal const double MaximumCutSideLegendShare = 0.5;
+    /// <summary>The most columns of such a legend: three leave a name with no room for its device.</summary>
+    private const int MaximumCutSideColumns = 2;
+    /// <summary>In landscape, a strip that leaves the traces less than this height goes to the side.</summary>
+    private const double LeastTracesUnderStrip = 80;
     /// <summary>
     /// The least name width a legend at the side keeps, at the designed text size: room for "AI15"
     /// (#982 review). Narrower columns put the legend back in the strip.
@@ -965,6 +971,8 @@ public sealed partial class LivePlot : Control
             }
         }
 
+        if (LegendAtSide && analog > 0 && SideLegendOfMany() is { } side) { return side; }
+
         var bottom = LegendTop;
         var hasLanes = false;
         if (analog > 0)
@@ -1027,6 +1035,39 @@ public sealed partial class LivePlot : Control
             }
         }
         return (bottom, width - Inset, hasLanes);
+
+        // The channels of two boards, or 16 at large text, do not fit in the columns above, and a strip with all of them
+        // left the traces a line. Then the columns take half of the width, and name as many channels as they hold.
+        (double, double, bool)? SideLegendOfMany()
+        {
+            var stripColumns = LegendStrip(_legendColumnWidth, _legendValueWidth, available, analog,
+                maximumNameWidth, shortNameWidth, leastNameWidth).Columns;
+            if (height - axisRows - LegendTop - (analog + stripColumns - 1) / stripColumns * lineHeight >= LeastTracesUnderStrip) { return null; }
+            var rows = (int)((height - LegendTop) / lineHeight);
+            for (var columns = MaximumCutSideColumns; columns > 0 && rows >= FewestLegendRows; columns--)
+            {
+                var columnWidth = Math.Min(
+                    Math.Min(_legendColumnWidth, _legendValueWidth + maximumNameWidth + LegendColumnGap),
+                    width * MaximumCutSideLegendShare / columns);
+                if (!SideLegendFits(columnWidth, _legendColumnWidth, _legendValueWidth, leastNameWidth)) { continue; }
+                var left = width - Inset - columns * columnWidth + LegendColumnGap;
+                var shown = ShownInStrip(analog, columns, rows);
+                for (var i = 0; i < shown; i++)
+                {
+                    DrawLabel(i, left + i / rows * columnWidth, LegendTop + i % rows * lineHeight, columnWidth);
+                }
+                if (shown < analog)
+                {
+                    UnnamedAnalogInputs = analog - shown;
+                    var more = Text($"+{UnnamedAnalogInputs} more", size, AxisText);
+                    var x = left + (columns - 1) * columnWidth;
+                    UnnamedCountRight = x + more.Width;
+                    DrawText(ctx, more, new Point(x, LegendTop + (rows - 1) * lineHeight));
+                }
+                return (LegendTop, left - LegendColumnGap, false);
+            }
+            return null;
+        }
 
         // A strip fills each row from left to right.
         void DrawRows(int first, int count, int columns, double columnWidth)

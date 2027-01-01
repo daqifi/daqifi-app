@@ -20,10 +20,11 @@ public sealed partial class RecordedLabViewModel
         var state = own ?? (_isNew ? _store.Newest : null);
         _isNew = false;
         if (state is null) { return; }
-        Tool = state.IsTest ? RecordedTool.Test : state.Tool;
+        Tool = state.IsTest ? RecordedTool.Test : state.IsBands ? RecordedTool.Bands : state.Tool;
         // Also for a new recording: the user runs one test on many of them.
         Test.Restore(state.TestId);
         Spectrum.Restore(state);
+        Bands.Restore(state);
         Capture.Restore(state, withLevel: own is not null);
         if (own is null) { return; }
         if (Signals.FirstOrDefault(s => s.Identity == own.Signal) is { } signal && signal != SelectedSignal)
@@ -42,12 +43,13 @@ public sealed partial class RecordedLabViewModel
         if (recording.Id is not { } id) { return; }
         _unsaved = new RecordedLabState
         {
-            Recording = id, Tool = IsTest ? RecordedTool.Limits : Tool, IsTest = IsTest, TestId = Test.Selected?.Id, Signal = signal.Identity,
+            Recording = id, Tool = IsTest ? RecordedTool.Limits : IsBands ? RecordedTool.Spectrum : Tool, IsTest = IsTest, IsBands = IsBands, TestId = Test.Selected?.Id, Signal = signal.Identity,
             Window = Spectrum.Window.Value, Length = Spectrum.Length.Value, IsPeakHold = Spectrum.IsPeakHold, IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency,
-            IsOverTime = Spectrum.IsOverTime,
+            IsOverTime = Spectrum.IsOverTime, SpectrumFromHz = Spectrum.FromHz, SpectrumToHz = Spectrum.ToHz,
             TriggerKind = Capture.Kind.Value, TriggerLevel = Capture.Level, TriggerHysteresis = Capture.Hysteresis,
             CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,
             LimitKind = Limits.Kind.Value, LimitLevel = Limits.Level, LimitHysteresis = Limits.Hysteresis,
+            BandKind = Bands.Kind.Value, OwnBands = Bands.OwnText, IsBandsDecibels = Bands.IsDecibels, BandReference = Bands.Reference,
         };
         _save?.Cancel();
         _save = new CancellationTokenSource();

@@ -27,6 +27,10 @@ public static class EnterKey
     public static readonly AttachedProperty<bool> IsEditedProperty =
         AvaloniaProperty.RegisterAttached<TextBox, bool>("IsEdited", typeof(EnterKey));
 
+    /// <summary>The box is for a text and not for a number, so each text stays in it.</summary>
+    public static readonly AttachedProperty<bool> IsTextProperty =
+        AvaloniaProperty.RegisterAttached<TextBox, bool>("IsText", typeof(EnterKey));
+
     static EnterKey() => AppliesProperty.Changed.AddClassHandler<TextBox>((box, change) =>
     {
         box.KeyDown -= OnKeyDown;
@@ -50,6 +54,10 @@ public static class EnterKey
 
     public static void SetIsEdited(TextBox box, bool value) => box.SetValue(IsEditedProperty, value);
 
+    public static bool GetIsText(TextBox box) => box.GetValue(IsTextProperty);
+
+    public static void SetIsText(TextBox box, bool value) => box.SetValue(IsTextProperty, value);
+
     /// <summary>At each letter. The event for a changed text comes later, so an old result would stay for a moment.</summary>
     private static void OnPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
     {
@@ -65,7 +73,7 @@ public static class EnterKey
     private static void Apply(TextBox box)
     {
         BindingOperations.GetBindingExpressionBase(box, TextBox.TextProperty)?.UpdateSource();
-        if (!string.IsNullOrWhiteSpace(box.Text) && !LabFormat.TryRead(box.Text, out _))
+        if (!GetIsText(box) && !string.IsNullOrWhiteSpace(box.Text) && !LabFormat.TryRead(box.Text, out _))
         {
             box.SetCurrentValue(TextBox.TextProperty, GetUsed(box));
         }

@@ -18,6 +18,8 @@ public sealed record RecordedLabState
     public bool IsDecibels { get; init; } = true;
     public bool IsLogFrequency { get; init; }
     public bool IsOverTime { get; init; }
+    public double? SpectrumFromHz { get; init; }
+    public double? SpectrumToHz { get; init; }
     public TriggerKind TriggerKind { get; init; }
     public double? TriggerLevel { get; init; }
     public double? TriggerHysteresis { get; init; }
@@ -26,6 +28,15 @@ public sealed record RecordedLabState
     public AlarmKind LimitKind { get; init; }
     public double? LimitLevel { get; init; }
     public double LimitHysteresis { get; init; }
+
+    /// <summary>The tool was the bands, and <see cref="Tool"/> is the spectrum: see <see cref="IsTest"/>.</summary>
+    public bool IsBands { get; init; }
+    public BandKind BandKind { get; init; } = BandKind.ThirdOctave;
+    public string OwnBands { get; init; } = string.Empty;
+    public bool IsBandsDecibels { get; init; } = true;
+
+    /// <summary>The value that is 0 dB in the bands, or null for 1.</summary>
+    public double? BandReference { get; init; }
 
     /// <summary>
     /// The tool was the test, and <see cref="Tool"/> is the limits. An older app would not know the name of the test, and
