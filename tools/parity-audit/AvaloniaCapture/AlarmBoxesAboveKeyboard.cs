@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
+using Daqifi.SignalLab.Views;
 
 internal static partial class AvaloniaCapture
 {
@@ -39,7 +40,7 @@ internal static partial class AvaloniaCapture
                 Pump();
                 flyout.ShowAt(pill);
                 Pump();
-                var alarms = (Daqifi.SignalLab.AlarmsViewModel)content.DataContext!;
+                var alarms = (Daqifi.SignalLab.AlarmsViewModel)content.GetVisualDescendants().OfType<AlarmsPhoneView>().Single().DataContext!;
                 alarms.AddNewCommand.Execute(null);
                 Pump();
                 var root = TopLevel.GetTopLevel(content)!;

@@ -1,0 +1,60 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:lab="using:Daqifi.SignalLab"
+             x:DataType="lab:MathChannelsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.MathPhoneList">
+
+    <!-- The math channels on the phone, one row each. A tap hides or shows the trace. The phone has no editor for them. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="Button.mathRow">
+            <Setter Property="Template">
+                <ControlTemplate>
+                    <Border Background="{TemplateBinding Background}" Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center"/>
+                    </Border>
+                </ControlTemplate>
+            </Setter>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Padding" Value="0,5"/>
+            <Setter Property="MinHeight" Value="44"/>
+            <Setter Property="HorizontalAlignment" Value="Stretch"/>
+        </Style>
+        <Style Selector="Grid.hidden">
+            <Setter Property="Opacity" Value="0.4"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel IsVisible="{Binding !!Channels.Count}" Spacing="4" Margin="0,12,0,0">
+        <TextBlock Text="MATH CHANNELS" Classes="readoutLabel"/>
+        <ScrollViewer MaxHeight="132" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl ItemsSource="{Binding Channels}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="lab:MathChannelViewModel">
+                        <Button Classes="mathRow"
+                                Command="{Binding $parent[ItemsControl].((lab:MathChannelsViewModel)DataContext).ToggleVisibleCommand}"
+                                CommandParameter="{Binding}"
+                                AutomationProperties.Name="{Binding PhoneRowName}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" Classes.hidden="{Binding !IsVisible}">
+                                <Rectangle Width="3" Fill="{Binding Color}" Margin="0,2,10,2"/>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Name}" FontSize="{DynamicResource FontSizeSmall}"
+                                               Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis"/>
+                                    <TextBlock Text="{Binding Formula}" FontSize="{DynamicResource FontSizeMicro}"
+                                               Foreground="{DynamicResource TextTertiary}" TextTrimming="CharacterEllipsis"/>
+                                </StackPanel>
+                                <Panel Grid.Column="2" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <i:Icon Value="mdi-eye-outline" FontSize="16" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding IsVisible}"/>
+                                    <i:Icon Value="mdi-eye-off-outline" FontSize="16" Foreground="{DynamicResource TextSecondary}" IsVisible="{Binding !IsVisible}"/>
+                                </Panel>
+                            </Grid>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </StackPanel>
+</UserControl>

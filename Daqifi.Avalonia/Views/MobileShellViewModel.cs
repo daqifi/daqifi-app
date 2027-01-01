@@ -124,6 +124,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
         SignalLab.Alarms.Raised += StartRecordingAtAlarm;
+        SignalLab.Math.Changed += ShowMathTraces;
         SignalLab.Alarms.Outputs.Pins = () => Boards.SelectMany(board => board.Device.DataChannels.ToList());
         AppSuspension.Suspending += SignalLab.Alarms.Outputs.Suspend;
         AppSuspension.Resumed += SignalLab.Alarms.Outputs.Resume;
@@ -1594,16 +1595,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         StopCountingSamples();
+        _mathSeries = new();
         // The device name is in the legend only when it says something.
         var severalRun = starts.Count > 1;
         string SuffixOf(MobileConnectedBoard board) => severalRun ? $" {LegendName(board.Device)}" : string.Empty;
         var colors = new HashSet<uint>();
         _stallWarningShown = false;
-        _samples.Begin(starts.ConvertAll(start =>
+        var startOfRun = _samples.Begin(starts.ConvertAll(start =>
         {
             // The connect, the last pick or the last profile, whichever came last. Not the picker:
             // after a profile the picker changes later.
-            var capacity = Math.Clamp(start.Board.RequestedRate * PlotWindowSeconds, 600, MaximumPlotPoints);
+            var capacity = PlotCapacityOf(start.Board);
             return (start.Board, SeriesByInput: start.Inputs.ToDictionary(
                 channel => (channel.Type, channel.Index),
                 channel => new ChannelSeries(
@@ -1612,6 +1614,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 { ChannelColorArgb = SeriesColorArgb(channel) }),
                 LegendSuffix: SuffixOf(start.Board));
         }));
+        // With the traces of this run: the lab finishes its last samples after the count has stopped.
+        var mathSeries = _mathSeries;
+        SignalLab.Engine.MathSampleReady = sample => PlotMath(sample, mathSeries, startOfRun());
         // Before the lab: a stream without a recording must not have two channels with one name either.
         Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
         SignalLab.SetChannels(inputs);
@@ -1623,6 +1628,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         try
         {
             foreach (var series in starts.SelectMany(start => start.Board.Run!.Series)) { Series.Add(series); }
+            ShowMathTraces();
 
             // Count every channel the device will actually stream. Whatever the device streams is
             // what "samples acquired" has to count. Subscribed BEFORE InitializeStreaming so no
@@ -1667,6 +1673,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         _ = StartDevicesAsync(starts.ConvertAll(start => start.Board));
     }
+
+    private static int PlotCapacityOf(MobileConnectedBoard board) =>
+        Math.Clamp(board.RequestedRate * PlotWindowSeconds, 600, MaximumPlotPoints);
 
     /// <summary>
     /// The inputs a start streams, and REC records: the inputs that are active on the device,

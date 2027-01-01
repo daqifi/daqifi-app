@@ -1,6 +1,7 @@
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.DiskSpace;
+using Daqifi.Avalonia.Tests.SignalLab;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
@@ -88,6 +89,8 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
     public void Dispose()
     {
+        // The lab keeps its math channels in the settings that the next test reads.
+        _shell.SignalLab.Math.DeleteAll();
         _shell.Dispose();
         _kiln.Dispose();
         _pump.Dispose();
@@ -103,6 +106,19 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
     {
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(_shell.IsStreaming, _shell.Status);
+    }
+
+    /// <summary>A formula belongs to one board: its trace has the name of that board, and goes away with it.</summary>
+    [Fact]
+    public void A_math_channel_leaves_the_graph_with_its_board()
+    {
+        _shell.SignalLab.Math.Load([new("Half", "AI0 / 2", "#FFFFD54F", Device: _pump.Device.DeviceSerialNo)]);
+        Start();
+        Assert.Contains("Half Pump", _shell.Series.Select(s => s.Name));
+        _pump.DropLink();
+        Assert.True(_shell.IsStreaming);
+        Assert.DoesNotContain("Half Pump", _shell.Series.Select(s => s.Name));
+        Assert.NotEmpty(_shell.Series);
     }
 
     private void Poll(int polls, Board? sends = null)

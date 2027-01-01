@@ -98,7 +98,8 @@ internal sealed class StreamSampleCounter(
     /// stream it did not belong to.
     /// </remarks>
     /// <param name="starts">The devices of the stream, each with a series for each of its inputs.</param>
-    public void Begin(
+    /// <returns>The device time of the first sample of this stream. Null before that sample. It stays after the stream, for results that are computed later.</returns>
+    public Func<long?> Begin(
         List<(MobileConnectedBoard Board, Dictionary<(ChannelType, int), ChannelSeries> SeriesByInput, string LegendSuffix)> starts)
     {
         lock (_countedChannels)
@@ -128,6 +129,8 @@ internal sealed class StreamSampleCounter(
                 watch.Start(pollIsOverdue);
                 watchdog = new StreamSilenceWatchdog(_watchdog.Clock);
             }
+
+            return () => Interlocked.Read(ref origin) is var first and not long.MinValue ? first : null;
 
             OnChannelUpdatedHandler PlotInto(Dictionary<(ChannelType, int), ChannelSeries> seriesByInput) => (sender, sample) =>
             {
