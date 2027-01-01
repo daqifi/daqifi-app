@@ -81,10 +81,10 @@ fix changes this file only, and never the text that a person approved.
 Each finding is a difference between a proposed rule and the code. None is corrected here. They come from the source, so confirm each one
 before a fix. The worst are first in each workflow.
 
-1. **The app asks about its own recording as if another program made it, and can end it.** A board is connected by USB and records. The person
-   types its WiFi address. The app does not know the serial number yet, so it asks "Another program gets data from this board now", and says that it can be the own board. After "Take over",
-   its own recording gets no more data, and only then the app sees that this is the same board (`ConnectionManager.RunConnectAttempt`). With firmware that cannot say
-   who uses the board, there is no question at all.
+1. **With firmware before 3.5.0, the app asks about its own recording as if another program made it, and can end it.** A board is connected by USB and
+   records. The person types its WiFi address. That firmware does not say its serial number before the question, so the app says only that it can be the own
+   board. With newer firmware, the app knows its own board and does not connect again (`TakeOverAtConnectTests.The_own_board_is_not_taken_over`). With firmware
+   that cannot say who uses the board, there is no question at all.
 2. **A change to another WiFi address of the same board can leave no connection.** A board takes one WiFi connection, so the computer closes the
    old one before it opens the new one. If the new one fails, the person has neither (`RunConnectAttempt`, `SwitchToNew`).
 3. **The app does not know if the board stopped.** It sends the stop and does not wait for an answer (`AbstractStreamingDevice`). If a stop cannot be sent, both

@@ -64,7 +64,7 @@ public abstract partial class AbstractStreamingDevice
             if (use == OtherProgramUse.Possible) { throw BoardNotTakenException.NoAnswer(ConnectionType); }
             if (AskToTakeOver is not { } ask) { throw BoardNotTakenException.InUse(use); }
 
-            if (!AskUser(ask, new TakeOverQuestion(use, boardName) { Device = this }, coreDevice)) { throw new TakeOverDeclinedException(); }
+            if (!AskUser(ask, new TakeOverQuestion(use, boardName) { Device = this, SerialNumber = coreDevice.Metadata.SerialNumber }, coreDevice)) { throw new TakeOverDeclinedException(); }
             agreed = use;
         }
     }
@@ -163,6 +163,14 @@ public sealed class BoardNotTakenException : Exception
     internal static BoardNotTakenException LinkLost() =>
         new("The connection to the board was lost. Connect again.", OtherProgramUse.None);
 
+    /// <summary>The program that uses the board is this app, over another link. A take-over would end the user's own run.</summary>
+    /// <param name="label">What the app calls the board that it is connected to.</param>
+    /// <param name="use">What the board does for this app.</param>
+    internal static BoardNotTakenException OwnBoard(string label, OtherProgramUse use) => new(
+        $"This is {label}. The app is connected to it already and " +
+        (use == OtherProgramUse.SdCard ? "records to its SD card" : "gets data from it") +
+        " now. To change the connection, press STOP first and then connect again.", use);
+
     /// <summary>An automatic connect, which asks nobody.</summary>
     internal static BoardNotTakenException InUse(OtherProgramUse use) => new(
         use == OtherProgramUse.SdCard
@@ -187,22 +195,35 @@ public sealed record TakeOverQuestion(OtherProgramUse Use, string Board)
     /// <summary>The device that connects.</summary>
     internal AbstractStreamingDevice? Device { get; init; }
 
+    /// <summary>What the board itself said before the question. Empty with firmware before 3.5.0.</summary>
+    internal string? SerialNumber { get; init; }
+
     /// <summary>
     /// <see cref="Text"/>, and a line for a board that this app gets data from now and that can be the same one over
     /// another link. To the new connection, the app itself is the other program then. The serial number tells the
-    /// two apart, but a connect to a typed address or to a USB port does not know it before the question. So only a
-    /// board that is certainly another one gets no line.
+    /// two apart, but old firmware does not say it before the question. So only a board that is certainly another
+    /// one gets no line.
     /// </summary>
     /// <param name="connected">The devices that the app is connected to.</param>
+    /// <exception cref="BoardNotTakenException">It is certainly the same board, so there is nothing to ask.</exception>
     public string TextBeside(IEnumerable<IStreamingDevice> connected)
     {
-        var own = connected.OfType<AbstractStreamingDevice>()
+        var inUse = connected.OfType<AbstractStreamingDevice>()
             .Where(d => Use == OtherProgramUse.SdCard ? d.IsLoggingToSdCard : d.IsStreaming)
-            .Where(d => Device is null || WifiIdentity.SameBoard(d, Device) != false)
+            .ToList();
+        if (inUse.Find(d => IsThisBoard(d) == true) is { } same) { throw BoardNotTakenException.OwnBoard(DeviceLabels.For(same), Use); }
+
+        var own = inUse
+            .Where(d => (IsThisBoard(d) ?? (Device is null ? null : WifiIdentity.SameBoard(d, Device))) != false)
             .Select(d => DeviceLabels.For(d))
             .ToList();
         return own.Count == 0 ? Text : $"{Text}\nThis app uses {string.Join(" and ", own)} now. If this is the same board, you end your own stream or recording.";
     }
+
+    /// <summary>By what the board itself said. Discovery can be out of date. Null when one of the two is not known.</summary>
+    private bool? IsThisBoard(AbstractStreamingDevice device) =>
+        WifiIdentity.Serial(SerialNumber) is { } serial && WifiIdentity.Serial(device.DeviceSerialNo) is { } other
+            ? serial == other : null;
 
     /// <summary>
     /// The name and the link of a board: "Kiln rig (192.168.1.5)", "Nyquist 1 (USB)". Never its serial
