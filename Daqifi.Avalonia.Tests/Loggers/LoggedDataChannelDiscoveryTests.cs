@@ -145,8 +145,8 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
         {
             foreach (var (serial, name) in expected)
             {
-                var stored = context.Samples.Count(x =>
-                    x.LoggingSessionID == session.ID && x.DeviceSerialNo == serial && x.ChannelName == name);
+                var stored = context.SamplesOf(session.ID).Count(x =>
+                    x.DeviceSerialNo == serial && x.ChannelName == name);
                 Assert.True(stored >= Frames - 1, $"{row}: {serial}/{name} has only {stored} stored samples");
             }
         }

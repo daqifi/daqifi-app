@@ -91,7 +91,7 @@ public sealed class StreamPreviewTests : IDisposable
         _writer.WaitForIdle(TimeSpan.FromSeconds(10));
         Assert.False(_writer.HasUnsavedSamples, "The database writer did not finish.");
         using var context = _contexts.CreateDbContext();
-        return (context.Sessions.Count(), context.Samples.Count());
+        return (context.Sessions.Count(), context.AllSamples().Count);
     }
 
     private void StartPreview()
@@ -137,7 +137,7 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Equal((1, 2), Rows());
         var session = Assert.Single(_manager.LoggingSessions);
         using var context = _contexts.CreateDbContext();
-        Assert.Equal(2, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+        Assert.Equal(2, context.SamplesOf(session.ID).Count);
     }
 
     [Fact]
@@ -160,7 +160,7 @@ public sealed class StreamPreviewTests : IDisposable
         Assert.Equal((1, 2), Rows());
         var session = Assert.Single(_manager.LoggingSessions);
         using var context = _contexts.CreateDbContext();
-        Assert.Equal(2, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+        Assert.Equal(2, context.SamplesOf(session.ID).Count);
     }
 
     [Fact]
@@ -298,7 +298,7 @@ public sealed class StreamPreviewTests : IDisposable
         var confirmed = await manager.LastSessionSave.WaitAsync(HangGuard);
 
         using var context = _contexts.CreateDbContext();
-        var rows = context.Samples.LongCount(s => s.LoggingSessionID == session.ID);
+        var rows = context.SamplesOf(session.ID).Count;
         var stored = context.Sessions.Single(s => s.ID == session.ID).SampleCount;
         Assert.Equal(1, rows);
         Assert.Equal(rows, stored);
@@ -337,10 +337,11 @@ public sealed class StreamPreviewTests : IDisposable
         using var context = _contexts.CreateDbContext();
         foreach (var session in context.Sessions.ToList())
         {
-            Assert.Equal(context.Samples.LongCount(s => s.LoggingSessionID == session.ID), session.SampleCount);
+            Assert.Equal(context.SamplesOf(session.ID).Count, session.SampleCount);
         }
         // Every stored row belongs to a session row: no preview sample reached the database.
-        Assert.Equal(0, context.Samples.Count(s => !context.Sessions.Any(x => x.ID == s.LoggingSessionID)));
+        var sessions = context.Sessions.Select(x => x.ID).ToHashSet();
+        Assert.DoesNotContain(context.AllSamples(), s => !sessions.Contains(s.LoggingSessionID));
         Assert.True(context.Sessions.Count() >= 2, "The stream recorded fewer than two sessions.");
     }
 

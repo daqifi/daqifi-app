@@ -227,8 +227,7 @@ public sealed class LiveDigitalOnlyTimePointTests : IDisposable
     private Dictionary<string, int> RowCounts(LoggingSession session)
     {
         using var context = _contexts.CreateDbContext();
-        return context.Samples
-            .Where(sample => sample.LoggingSessionID == session.ID)
+        return context.SamplesOf(session.ID)
             .GroupBy(sample => sample.ChannelName)
             .Select(group => new { group.Key, Count = group.Count() })
             .ToDictionary(group => group.Key, group => group.Count);

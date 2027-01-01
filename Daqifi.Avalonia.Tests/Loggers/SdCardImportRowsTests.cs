@@ -15,15 +15,18 @@ namespace Daqifi.Avalonia.Tests.Loggers;
 /// batch commits. The other import tests look at one rule each; a change that keeps every rule can
 /// still move, repeat or lose a row between them.
 /// </summary>
-public sealed class SdCardImportRowsTests : IDisposable
+public abstract class SdCardImportRowsTests : IDisposable
 {
+    private readonly bool _compact;
+
     private static readonly DateTime Start = new(2026, 12, 22, 10, 15, 0);
 
     private readonly string _directory = Path.Combine(
         Path.GetTempPath(), "daqifi-avalonia-tests", "sd-rows-" + Guid.NewGuid().ToString("N"));
 
-    public SdCardImportRowsTests()
+    protected SdCardImportRowsTests(bool compact)
     {
+        _compact = compact;
         Directory.CreateDirectory(_directory);
         DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath);
     }
@@ -32,6 +35,12 @@ public sealed class SdCardImportRowsTests : IDisposable
     {
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
+
+    /// <summary>The format of each recording since 4.2.0.</summary>
+    public sealed class InChunks() : SdCardImportRowsTests(compact: true);
+
+    /// <summary>The format before it. Both must hold the same samples.</summary>
+    public sealed class InRows() : SdCardImportRowsTests(compact: false);
 
     private string DatabasePath => Path.Combine(_directory, "DAQiFiDatabase.db");
 
@@ -65,28 +74,28 @@ public sealed class SdCardImportRowsTests : IDisposable
             """
             SD Import - log_20261222_101500 (channel numbers unknown), Complete, 22 samples, counts False, start 2026-12-22T10:15:00.0000000
             777, Nq1, 0 Hz, {"Version":2,"Channels":[{"Name":"Motor temp","Input":"AI0","Scaled":true},{"Name":"AI1","Input":"AI1","Scaled":false},{"Name":"AI5","Input":"AI5","Scaled":true},{"Name":"AI2","Input":"AI2","Scaled":false},{"Name":"DI0","Input":"DI0","Scaled":false},{"Name":"Door","Input":"DIO2","Scaled":false}]}
-            0 Motor temp Analog 2 #FF112233 777 Nq1
             0 AI1 Analog 2 #ff1e88e5 777 Nq1
-            10 AI1 Analog 3 #ff1e88e5 777 Nq1
-            40 AI5 Analog 280 #ffe040fb 777 Nq1
-            40 Motor temp Analog 1 #FF112233 777 Nq1
-            50 Motor temp Analog 3 #FF112233 777 Nq1
-            50 AI1 Analog 5 #ff1e88e5 777 Nq1
-            50 AI2 Analog 9 #ff43a047 777 Nq1
-            60 Motor temp Analog 1 #FF112233 777 Nq1
-            60 AI1 Analog 6 #ff1e88e5 777 Nq1
             0 DI0 Digital 1 #ff00e676 777 Nq1
             0 Door Digital 0 #FF445566 777 Nq1
+            0 Motor temp Analog 2 #FF112233 777 Nq1
+            10 AI1 Analog 3 #ff1e88e5 777 Nq1
             10 DI0 Digital 0 #ff00e676 777 Nq1
             10 Door Digital 0 #FF445566 777 Nq1
             20 DI0 Digital 0 #ff00e676 777 Nq1
             20 Door Digital 1 #FF445566 777 Nq1
+            40 AI5 Analog 280 #ffe040fb 777 Nq1
             40 DI0 Digital 1 #ff00e676 777 Nq1
             40 Door Digital 0 #FF445566 777 Nq1
+            40 Motor temp Analog 1 #FF112233 777 Nq1
+            50 AI1 Analog 5 #ff1e88e5 777 Nq1
+            50 AI2 Analog 9 #ff43a047 777 Nq1
             50 DI0 Digital 0 #ff00e676 777 Nq1
             50 Door Digital 0 #FF445566 777 Nq1
+            50 Motor temp Analog 3 #FF112233 777 Nq1
+            60 AI1 Analog 6 #ff1e88e5 777 Nq1
             60 DI0 Digital 0 #ff00e676 777 Nq1
             60 Door Digital 1 #FF445566 777 Nq1
+            60 Motor temp Analog 1 #FF112233 777 Nq1
             """.ReplaceLineEndings("\n"),
             Stored(result.Session.ID));
     }
@@ -107,17 +116,17 @@ public sealed class SdCardImportRowsTests : IDisposable
 
     public static TheoryData<string, string, string> Large => new()
     {
-        { "volts", "complete", "AB3FE9EA0AE9A45C" },
+        { "volts", "complete", "8E93CE50FFDAB43D" },
         { "volts", "cancelled", "5EDD193257B1FD00" },
         { "volts", "bad file", "CDE52B7383D4C8C6" },
         { "volts", "refused batch", "A8C643F1ADD37A05" },
         { "volts", "cancelled, 2nd pass", "9DB62A3CF309D10F" },
-        { "volts", "bad file, 2nd pass", "12E929684F20A3B8" },
-        { "volts", "refused batch, 2nd pass", "17F3678D188830F4" },
-        { "raw", "complete", "5201BBD98FD1B4E4" },
-        { "raw, two units", "complete", "C8A513A2311CA139" },
+        { "volts", "bad file, 2nd pass", "62EBB4AF01C3974A" },
+        { "volts", "refused batch, 2nd pass", "C8DF57E99A39AA9B" },
+        { "raw", "complete", "BAEFECEB099887FF" },
+        { "raw, two units", "complete", "560A1F97D8754844" },
         { "raw, recorded digital", "refused batch", "CCD33883703CD77E" },
-        { "two units", "complete", "CDE3B8D6D4373CA1" },
+        { "two units", "complete", "475B43FF1D3FD746" },
         { "digital only", "complete", "09DA53DA33B3182F" },
         { "digital only", "refused batch, 2nd pass", "7943CF24533D2722" },
         { "recorded digital", "complete", "BBCEA90135F5D7C9" },
@@ -148,7 +157,8 @@ public sealed class SdCardImportRowsTests : IDisposable
                     }
                     else
                     {
-                        Execute("CREATE TRIGGER t BEFORE INSERT ON Samples BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+                        using var refuse = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+                        refuse.RefuseSamples();
                     }
                 }
 
@@ -177,7 +187,7 @@ public sealed class SdCardImportRowsTests : IDisposable
             using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
             var session = context.Sessions.AsNoTracking().Single();
             text.Append(CultureInfo.InvariantCulture,
-                    $"{progress.SamplesProcessed} reported, {context.Samples.Count()} stored, {session.Status}, counts {session.AnalogValuesAreRawCounts}, list ")
+                    $"{progress.SamplesProcessed} reported, {context.AllSamples().Count} stored, {session.Status}, counts {session.AnalogValuesAreRawCounts}, list ")
                 .Append(context.SessionDeviceMetadata.AsNoTracking().SingleOrDefault()?.Channels ?? "none").Append('\n');
         }
 
@@ -196,10 +206,10 @@ public sealed class SdCardImportRowsTests : IDisposable
         }
 
         using var stored = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return text.Append(stored.Sessions.Any() ? Stored(stored.Sessions.Single().ID) : $"no session, {stored.Samples.Count()} samples").ToString();
+        return text.Append(stored.Sessions.Any() ? Stored(stored.Sessions.Single().ID) : $"no session, {stored.AllSamples().Count} samples").ToString();
     }
 
-    /// <summary>The session row, its device rows, and its samples in the order that they were written.</summary>
+    /// <summary>The session row, its device rows, and its samples by time and then by channel: the formats keep them in another order.</summary>
     private string Stored(int sessionId)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
@@ -212,7 +222,7 @@ public sealed class SdCardImportRowsTests : IDisposable
             text.Append(CultureInfo.InvariantCulture, $"\n{row.DeviceSerialNo}, {row.DeviceName}, {row.SamplingFrequencyHz} Hz, {row.Channels}");
         }
 
-        foreach (var sample in context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId).OrderBy(s => s.ID))
+        foreach (var sample in context.SamplesOf(sessionId).OrderBy(s => s.TimestampTicks).ThenBy(s => s.ChannelName, StringComparer.Ordinal))
         {
             text.Append(CultureInfo.InvariantCulture,
                 $"\n{(sample.TimestampTicks - Start.Ticks) / TimeSpan.TicksPerMillisecond} {sample.ChannelName} {sample.Type} {sample.Value:R} {sample.Color} {sample.DeviceSerialNo} {sample.DeviceName}");
@@ -226,7 +236,7 @@ public sealed class SdCardImportRowsTests : IDisposable
         IProgress<ImportProgress>? progress = null, CancellationToken ct = default) =>
         new SdCardSessionImporter(
                 TestDatabase.Contexts(DatabasePath), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, new RecordingAppLogger(),
-                new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)))
+                new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)), newRecordingsInChunks: () => _compact)
             .ImportSessionAsync(
                 new SdCardLogSession("log_20261222_101500.bin", Start, Config, entries), progress, ct, hints);
 
@@ -256,12 +266,6 @@ public sealed class SdCardImportRowsTests : IDisposable
     {
         foreach (var entry in entries) { yield return entry; }
         await Task.CompletedTask;
-    }
-
-    private void Execute(string sql)
-    {
-        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        context.Database.ExecuteSqlRaw(sql);
     }
 
     /// <summary>Unlike <see cref="Progress{T}"/>, calls the test on the thread of the import.</summary>

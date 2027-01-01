@@ -1,5 +1,6 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Loggers;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
@@ -53,7 +54,7 @@ public sealed class SdCardLogFileImportTests : IDisposable
             using (var context = Contexts.CreateDbContext())
             {
                 Assert.Equal(3, context.Sessions.Single(s => s.ID == session.ID).SampleCount);
-                Assert.Equal(3, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+                Assert.Equal(3, context.SamplesOf(session.ID).Count);
             }
 
             var (title, text) = Assert.Single(_messages.Shown);

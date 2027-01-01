@@ -213,7 +213,7 @@ public sealed class CsvImportSampleRateTests : IDisposable
     {
         var rates = new SessionDataRepository(Contexts(), _log).LoadSessionDeviceFrequency(sessionId);
         using var context = Contexts().CreateDbContext();
-        var points = context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId)
+        var points = context.SamplesOf(sessionId)
             .OrderBy(s => s.TimestampTicks).ToList()
             .GroupBy(s => (s.DeviceSerialNo, s.ChannelName))
             .ToDictionary(

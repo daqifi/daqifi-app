@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Loggers;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
@@ -307,7 +308,7 @@ public sealed class QuitDuringRunTests : IDisposable
             _viewModel.Shutdown();
 
             using var context = contexts.CreateDbContext();
-            Assert.Equal(samples, context.Samples.Count(s => s.LoggingSessionID == session));
+            Assert.Equal(samples, context.SamplesOf(session).Count);
         }
         finally
         {

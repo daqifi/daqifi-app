@@ -60,14 +60,14 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
 
         using var context = _contexts.CreateDbContext();
         Assert.All(
-            context.Samples.Where(s => s.LoggingSessionID == NewForm).ToList(),
+            context.SamplesOf(NewForm).ToList(),
             row =>
             {
                 Assert.Equal(string.Empty, row.DeviceName);
                 Assert.NotEqual(string.Empty, row.Color);
             });
         Assert.All(
-            context.Samples.Where(s => s.LoggingSessionID == EarlierForm).ToList(),
+            context.SamplesOf(EarlierForm).ToList(),
             row => Assert.NotEqual(string.Empty, row.DeviceName));
     }
 
@@ -167,7 +167,7 @@ public sealed class SampleDeviceLabelsStoredOnceTests : IDisposable
             context.SaveChanges();
         }
 
-        using var writer = new SessionSampleWriter(_contexts, new RecordingAppLogger());
+        using var writer = new SessionSampleWriter(_contexts, new RecordingAppLogger(), newRecordingsInChunks: () => false);
         foreach (var sample in Samples(NewForm, devices))
         {
             writer.Add(sample);
