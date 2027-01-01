@@ -1,6 +1,6 @@
 # DAQiFi app user guide
 
-This guide is for the DAQiFi app 4.2.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
+This guide is for the DAQiFi app 4.3.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
 
 You don't need a device to follow most of it. Click **TRY THE DEMO** on Live Graph, and a simulated Nyquist sends you live signals that you can record and export. The pictures show this demo wherever possible.
 
@@ -8,7 +8,7 @@ You don't need a device to follow most of it. Click **TRY THE DEMO** on Live Gra
 
 ### Install the app
 
-On Windows, you can get the app from the [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB) or with `winget install DAQiFi.DAQiFi`. On a Mac with Homebrew, run `brew install --cask daqifi/tap/daqifi`. Or download the file for your computer from the [newest release](https://github.com/daqifi/daqifi-app/releases/latest). [Install DAQiFi](installing.md) has more details.
+On Windows, you can get the app from the [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB) or with `winget install DAQiFi.DAQiFi`. On a Mac with Homebrew, run `brew install --cask daqifi/tap/daqifi`. Or download the file for your computer from the [newest release](https://github.com/daqifi/daqifi-app/releases/latest). The Microsoft Store can install an older version, and the app then offers the update by itself. [Install DAQiFi](installing.md) has more details.
 
 | Your computer | File | How to install |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ On Windows, you can get the app from the [Microsoft Store](https://apps.microsof
 
 On Linux, your user also needs access to USB serial ports. Run `sudo usermod -aG dialout $USER` once (on Arch, the group is `uucp`), and restart the computer.
 
-The app tells you when there is a new version. The phone app is in the [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) and on [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app), sometimes a version or two behind the computer.
+The app tells you when there is a new version. The phone app is in the [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) and on [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app). Both stores still have version 4.0.2, so your phone doesn't have everything that this guide shows.
 
 ### Know the connectors
 
@@ -78,7 +78,7 @@ The same panel shows the serial number and the firmware, and lets you name the d
 
 **FREQUENCY** is how many samples the device takes per second from each channel. **UPDATE**, under **FIRMWARE**, installs the newest firmware. If you have it already, the app says that the firmware is up to date and offers to install it again. This works over USB only. Leave the cable in until the app says that it is finished.
 
-You can connect several devices at once. Click **+ ADD DEVICE** on the Devices tab for each one.
+You can connect several devices at once. Click **+ ADD DEVICE** on the Devices tab for each one. **START** then starts all of them together.
 
 ## Choose your channels
 
@@ -106,7 +106,7 @@ Each input of a Nyquist 1 has about 20 kΩ to ground. That lowers the voltage of
 
 ### Digital lines
 
-A digital line is an input until you change it. In its gear, choose **OUTPUT** to switch it **LOW** or **HIGH**, or turn on **PWM OUTPUT** for a pulse with a duty cycle of 1 to 100 %. The PWM frequency is the same for all lines of the device. It goes up to 50,000 Hz, and the lowest value, which depends on the firmware, stands below its box. Check what is wired to a line before you make it an output.
+A digital line is an input until you change it. In its gear, choose **OUTPUT** to switch it **LOW** or **HIGH**, or turn on **PWM OUTPUT** for a pulse with a duty cycle of 1 to 100 %. The PWM frequency is the same for all lines of the device. It goes up to 50,000 Hz, and the lowest value, which depends on the firmware, stands below its box. Check what is wired to a line before you make it an output. If the app shows **UNKNOWN** for an output after you connect, the device did not say which level it drives. Choose one to set it.
 
 ## Watch the signals live
 
@@ -122,7 +122,16 @@ An alarm tells you when a signal goes past a level. Click **+** beside **ALARMS*
 
 If a noisy signal sets the alarm off again and again, use the **HYSTERESIS** box. It is how far the value must come back before the alarm ends.
 
-An alarm can also do something. In its form, choose a digital output under **SWITCH** to turn on a fan or a lamp, or tick **Start a recording**. First set that channel to output in **Channels**. Under **NO SIGNAL**, choose the level for the time when the stream stops. The alarm works only while the app streams. If the connection breaks, the board keeps the last level, so do not use it where a failure can hurt somebody.
+An alarm can also switch a digital output, for example to start a fan while a motor is too hot.
+
+1. In **Channels**, open the gear of the digital line and choose **OUTPUT**.
+2. In the form of the alarm, choose that line under **SWITCH**, and the level it gets during the alarm under **TO**.
+3. Under **AFTER THE ALARM**, choose if the line switches back or keeps its level.
+4. Under **NO SIGNAL**, choose the level for the time when the stream stops or no samples come for 5 seconds.
+
+![An alarm that sets DIO3 to HIGH](images/user-guide/alarm-output.png)
+
+Tick **Start a recording** to record each time the alarm goes off. An alarm works only while the app streams. If the connection breaks or the app crashes, the device keeps the last level. When a device stops answering while an alarm controls its output, the app can't switch the output back. It then shows **UNKNOWN** for the output, and a notice says which level it possibly still has. Do not use an alarm where a failure can hurt somebody.
 
 ### Math channels
 
@@ -144,7 +153,7 @@ The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to
 
 Click the flag beside **REC** to mark a moment while you record, such as when you switched on a pump. You can name the marker afterwards.
 
-With several devices connected, one recording holds them all. Each device keeps time with its own clock, so in a long recording their times slowly move apart. Two Nyquists in our test were 9 milliseconds apart after 30 minutes, which would be about 0.4 seconds in a day.
+With several devices connected, one recording holds them all. They normally start within a fraction of a second of each other, but a device that answers slowly can start later. Each device keeps time with its own clock, so in a long recording their times slowly move apart. Two Nyquists in our test were 9 milliseconds apart after 30 minutes, which would be about 0.4 seconds in a day.
 
 ### Record without watching
 
@@ -167,7 +176,7 @@ With firmware 3.10.0, a recording on the card can miss samples, be split into se
 
 ![A device that logs to its SD card](images/user-guide/sd-logging.png)
 
-To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. Copy your recordings off the card regularly.
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
 
 The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
 
@@ -183,27 +192,47 @@ The card holds the readings of the inputs, not the scaling of your sensors. The 
 
 The flag above the plot lists the markers. You can name them, jump to one, add more, or copy the list into a spreadsheet.
 
-The icons at the right of each recording open its details, export it and delete it. **IMPORT FILE** opens a CSV file that this app exported, or a recording from an SD card. **DELETE ALL** can't be undone, but the app asks first.
+The icons at the right of each recording open its details, open it in a spreadsheet, export it and delete it. **IMPORT FILE** opens a CSV file that this app exported, or a recording from an SD card. **DELETE ALL** can't be undone, but the app asks first.
+
+### Compare two recordings
+
+Did the new pump change anything? Put the recording from before under the one from after.
+
+1. Click the newer recording to open it.
+2. Click the first icon in the row of the other one, **Compare**. Its lines appear pale under the open recording.
+3. If the same event is at another time in the two, click the magnet. The app looks for the shift that puts the two on top of each other. You can also type the seconds under **SHIFT**.
+
+![Two recordings, lined up at the moment when DIO0 goes high](images/user-guide/compare.png)
+
+In **VISIBLE RANGE**, each channel gets a second line with its change: the open recording minus the other one, for the time that both have. In the picture, the highest value of AI0 is 441 mV higher than before. To line up one event of a long recording, zoom in on it first. The small cross beside the magnet ends the comparison.
+
+The app finds the same channel in both by its name, or by its input if you gave it another name in between. It leaves out a channel that has another unit, and says which one.
+
+### Open a recording in Excel
+
+Click the table icon of a recording. The app writes an Excel workbook and opens it in the program that your computer has for it, such as Excel, LibreOffice or Numbers. The time is a real date, and each channel has its own column. The last sheet has the start, the length, and the lowest, highest and average value of each channel.
+
+For Google Sheets, upload the file there with **File** and **Import**. A sheet holds about a million rows, and a longer recording goes on in the next sheet. If a recording is too long for a workbook, the app offers an average.
 
 ### Export
 
-Click the export icon of a recording.
+Click the export icon of a recording, and choose the type of the file.
 
 ![The export window](images/user-guide/export.png)
 
-A **CSV file** opens in Excel, Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
+An **Excel workbook** is the same file that the table icon makes, in a folder that you choose. A **CSV file** opens in Excel, Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
 
 ```
 Time,AI0 (bar),AI1 (V)
 ```
 
-You can export every sample or the average of several, with the time of day or the time since the start. If your spreadsheet puts everything into one column, change the **CSV DELIMITER** in **Settings** to a semicolon.
+You can export every sample or the average of several, with the time of day or the time since the start. If your spreadsheet puts a CSV file into one column, change the **CSV DELIMITER** in **Settings** to a semicolon.
 
 A **Web page** is one file that anybody can open in a browser, without the app and without internet. The reader can zoom, measure and save the CSV from it. The app adds the name and the serial number of your device only if you tick the box. The name of the recording and the names of the channels are always in the file, so look at them before you share it, and rename any that tell too much.
 
 ![A recording as a web page](images/user-guide/web-page.png)
 
-**EXPORT ALL** makes one CSV file per recording in a folder that you choose.
+**EXPORT ALL** makes one file per recording in a folder that you choose, as Excel workbooks or CSV files. It leaves out a recording that is too long for a workbook, and says which one.
 
 ## Signal lab
 
@@ -262,6 +291,8 @@ Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT 
 
 The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
 
+This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, streams, records and exports to CSV. It doesn't have the demo, the sensor setup, alarms, the signal lab, a length for recordings, Excel workbooks, the comparison or several devices at once. The app shows its version at the top of the start page.
+
 1. Switch the Nyquist on.
 2. In the WiFi settings of the phone, join the network that starts with `DAQiFi`. If the device is on your own WiFi already, join that one.
 3. Open the app and tap **SCAN FOR DEVICES**. On an iPhone or iPad, allow the app to find devices on the local network.
@@ -271,11 +302,23 @@ The phone app connects over WiFi. An Android phone can also use a USB-C cable wi
 
 Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
 
-Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The sensor setup is under **Channels**, as on the computer.
+Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
+
+To compare two recordings, open one, tap the icon with the two halves beside **CLOSE**, and choose the other one. The sensor setup is under **Channels**, as on the computer, and an alarm can switch an output here too.
 
 ![A recording on the phone, and an alarm](images/user-guide/phone-more.png)
 
-Markers during a recording, the web page export and firmware updates are only in the app for computers. Logging to the SD card needs a USB connection.
+### Several devices on one phone
+
+With a device connected, stop the stream and tap **ADD DEVICE** below the list of channels. Connect the second one in the same way. Both have to be on the same WiFi network, or one of them on USB with an Android phone.
+
+![Choosing the channels of the second device, and a recording of both](images/user-guide/phone-two.png)
+
+The buttons with the names choose which device you set up, and each one keeps its own channels and rate. **START STREAMING** and **REC** work on all of them, and one recording holds them all. If one device drops out, the others go on, and the app tells you which one is gone.
+
+### Only on a computer
+
+Markers during a recording, the web page export and firmware updates are only in the app for computers. Logging to the SD card works with one connected device, over USB.
 
 ## DAQiFi Live in a browser
 
