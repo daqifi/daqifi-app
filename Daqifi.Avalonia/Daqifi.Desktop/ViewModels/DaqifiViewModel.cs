@@ -1028,8 +1028,41 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     }
     #endregion
 
+    /// <summary>The drawer's DISCONNECT. It asks first when the device records to its SD card.</summary>
     [RelayCommand]
-    private void DisconnectDevice(IStreamingDevice? deviceToDisconnect)
+    private async Task DisconnectDevice(IStreamingDevice? device)
+    {
+        // Before the end of a start, nobody knows if the device records. The disconnect would end that recording.
+        if (device is AbstractStreamingDevice { Mode: DeviceMode.LogToDevice } starting && IsStartingRun)
+        {
+            starting.MayRetrySdCardLog = false;
+            while (IsStartingRun) { await Task.Delay(50); }
+            starting.MayRetrySdCardLog = !_isQuitting;
+            if (!ConnectedDevices.Contains(device)) { return; }
+        }
+
+        string? keptStatus = null;
+        if (device is AbstractStreamingDevice logging && _loggingDevices.IsKnownToBeSdLogging(device)
+            && !ConnectionManager.Instance.IsDeviceBeingUpdated(device))
+        {
+            var name = DeviceLabels.For(device);
+            var answer = await MessageBox.ShowChoiceAsync(
+                DisconnectDuringCardLogQuestion.Text(name), DisconnectDuringCardLogQuestion.Title,
+                DisconnectDuringCardLogQuestion.Keep, DisconnectDuringCardLogQuestion.Stop, MessageBoxImage.Warning);
+            // The cable can come out while the question is open.
+            if (answer is not (MessageBoxResult.Yes or MessageBoxResult.No) || !ConnectedDevices.Contains(device)) { return; }
+            logging.KeepsSdCardLogOnDisconnect = answer == MessageBoxResult.Yes;
+            if (logging.KeepsSdCardLogOnDisconnect) { keptStatus = DisconnectDuringCardLogQuestion.KeptStatus(name); }
+        }
+
+        DisconnectNow(device);
+        if (keptStatus is not null)
+        {
+            await MessageBox.ShowAsync(keptStatus, DisconnectDuringCardLogQuestion.KeptTitle, MessageBoxButton.OK, MessageBoxImage.Information);
+        }
+    }
+
+    private void DisconnectNow(IStreamingDevice? deviceToDisconnect)
     {
         if (deviceToDisconnect == null)
         {
@@ -1338,7 +1371,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     releasing.ReleaseInBackground = true;
                 }
 
-                DisconnectDevice(device);
+                DisconnectNow(device);
 
                 if (releasing != null)
                 {

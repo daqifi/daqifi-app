@@ -47,6 +47,7 @@ Check a change against each entry.
 | The channel AI5 had the name "Pump" at the start of the log, and has the name "Fan" now | The person imports it | The session has "Pump". |
 | Another computer started the log, so its names are not known | The person imports it | Use the plain channel names. Say that names and scales are not known. |
 | The board split one recording into three logs | The person imports them | Make three sessions, and name the part of each later one. Say that some seconds between two parts can be missing. |
+| The board split one recording into three logs | The person imports one of them | Name the two that the app does not have. Do not say complete. |
 | The app has an incomplete import of the log | A new import is complete | Remove the incomplete one, and say so. |
 | The app has all of some logs on the card, and a part of another | The person starts IMPORT ALL again | Leave them out. Say how many are complete, and name the one that is only a part, with "keep the original file". |
 | The log has no date in its name | The person imports it | Say that the start time is the time of the import. |

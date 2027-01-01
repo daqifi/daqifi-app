@@ -53,7 +53,7 @@ public sealed class DeviceLogsDeleteTests : IDisposable
         Assert.Equal("DELETE", vm.ConfirmOverlay.AffirmativeLabel);
         Assert.Equal("Delete log from the SD card?", vm.ConfirmOverlay.Title);
         Assert.Equal(
-            $"{TheName} (P001)\nSize: 1.4 MB\n\nYou cannot undo this. The data stays in this app only if you imported the log.",
+            $"{TheName} (P001)\nSize: 1.4 MB\n\nYou cannot undo this. The app does not show this log as imported. If you need the data, import the log first.",
             vm.ConfirmOverlay.Message);
         Assert.Empty(_deleted);
 

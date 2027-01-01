@@ -21,7 +21,7 @@ Rules of [daqifi-core](https://github.com/daqifi/daqifi-core) that apply: LOG-1 
 - INV-SD-2 — After a stop, the app says "stopped" only when the board has confirmed the end. It never says "saved", because the board does not report that.
 - INV-SD-3 — When the app can know that the log on the card is shorter than the run, or has holes, it says so after the stop, with how much at most is there.
 - INV-SD-4 — The log does not hold the names, scales and colors of the channels. The app keeps them as they were at the start, and the import uses those.
-- INV-SD-5 — A log does not need the app. A lost link, a disconnect and a full disk of the computer do not end it, and the app says that the board can still record and where the log is.
+- INV-SD-5 — A log does not need the app. A lost link and a full disk of the computer do not end it, and the app says that the board can still record and where the log is. A disconnect ends it only after the person says so.
 - INV-SD-6 — While a board logs, the app does nothing to that board that ends the log or changes its settings, unless the person stops the log first. A quit asks.
 - INV-SD-7 — The app calls a list of the card complete only when the board does. It calls a log deleted only when the board confirms it.
 - INV-SD-8 — The app offers a log only where it can start one, over USB. When it leaves this mode by itself, it says so and names the board.
@@ -32,7 +32,7 @@ Check a change against each entry.
 
 - **A log starts:** REC in the mode "Log to Device", Start on the phone in that mode, a board that joins, the second try after standby.
 - **A log ends:** REC off, STOP, a quit after a yes, a full or removed card, a board without power, the connect of another program, an update after a yes.
-- **The app stops watching, and the log goes on:** a pulled cable, DISCONNECT, a crash of the app, a computer that sleeps.
+- **The app stops watching, and the log goes on:** a pulled cable, DISCONNECT with the answer "Keep recording", a crash of the app, a computer that sleeps.
 
 ## Scenarios
 
@@ -48,6 +48,7 @@ Check a change against each entry.
 | Another program used the board during the log | The person stops | Say that the log can be shorter than the run. Do not name a length. |
 | The board does not answer after the stop | The person stops | Say that the end is not confirmed, and where to check. |
 | The board logs | The cable comes out | Say that the board can still record, and where the log is. Do not call it lost. |
+| The board logs | The person presses DISCONNECT | Ask: keep recording, stop and disconnect, or cancel. Say that a board with no power of its own stops when it is unplugged. |
 | The board logs | The person quits the app | Ask. After a yes, stop the log. |
 | The board logs, and its cable came back | The person connects | The app asks before it ends the log: INV-CON-1. |
 | A damaged entry is on the card | The person opens the list | Show the logs that arrived. Say that the list is not complete and that the card may be damaged. |
@@ -63,4 +64,4 @@ Check a change against each entry.
 
 - [x] Must the app switch the WiFi of the board off during a log, because the log loses data while the WiFi module is on? Decided by the maintainer on 2026-12-29: no. Change nothing, and wait for the firmware ([firmware#1657](https://github.com/daqifi/daqifi-nyquist-firmware/issues/1657)).
 - [x] Must the app read after the stop how many bytes did not reach the card, and warn (INV-SD-3)? Built as recommended: yes. The board counts them, Core can read them, and this is the only sign of the fault above.
-- [ ] What does DISCONNECT do during a log? Recommended: leave the log on, as today, and say in the message that the board still records.
+- [x] What does DISCONNECT do during a log? It ended the log and said nothing. Built: it asks, and the person can keep the log on, stop it or cancel.

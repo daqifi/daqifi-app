@@ -345,6 +345,75 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(TimeSpan.FromHours(2))), saw: () => _shell.Status);
     }
 
+    /// <summary>A disconnect ended the log and said nothing.</summary>
+    [Theory]
+    [InlineData("keep")]
+    [InlineData("stop")]
+    [InlineData("cancel")]
+    public async Task A_disconnect_during_a_log_asks_first(string answer)
+    {
+        StartLogFromTheSheet();
+        var question = _shell.TakeOverQuestionOverlay;
+
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+        Assert.True(question.IsOpen && question.HasAlternative);
+        Assert.Equal("KEEP RECORDING", question.AffirmativeLabel);
+        Assert.True(_shell.IsLoggingToDevice);
+        (answer switch { "keep" => question.AffirmativeCommand, "stop" => question.AlternativeCommand, _ => question.NegativeCommand })
+            .Execute(null);
+        await disconnect;
+
+        Assert.Equal(answer == "cancel", _shell.IsConnected);
+        Assert.Equal(answer == "cancel", _shell.IsLoggingToDevice);
+        Assert.Equal(answer == "keep", _device.KeepsSdCardLogOnDisconnect);
+        Assert.Equal(answer == "keep", _shell.Status.EndsWith("It continues to record to its SD card.", StringComparison.Ordinal));
+    }
+
+    /// <summary>The device can record before the phone knows it. Without the wait, the disconnect ended that log and did not ask.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_disconnect_during_the_start_of_a_log_waits_for_it(bool starts)
+    {
+        StartLogFromTheSheet();
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.False(_shell.IsLoggingToDevice);
+        var start = new TaskCompletionSource<Exception?>();
+        _shell.RunDeviceStart = _ => start.Task;
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.True(_shell.IsStartingStream);
+
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+        Assert.True(_shell.IsConnected);
+        typeof(AbstractStreamingDevice).GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!
+            .GetSetMethod(nonPublic: true)!.Invoke(_device, [starts]);
+        start.SetResult(starts ? null : new IOException("the card did not answer"));
+        if (starts)
+        {
+            await Eventually.True(() => _shell.TakeOverQuestionOverlay.IsOpen);
+            _shell.TakeOverQuestionOverlay.NegativeCommand.Execute(null);
+        }
+        await disconnect;
+
+        Assert.Equal(starts, _shell.IsConnected);
+        Assert.Equal(starts, _shell.IsLoggingToDevice);
+    }
+
+    [Fact]
+    public async Task A_lost_cable_closes_the_question_about_the_log()
+    {
+        StartLogFromTheSheet();
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+
+        _device.Connected = false;
+        _device.RaisePropertyChanged(nameof(AbstractStreamingDevice.IsConnected));
+        await disconnect;
+
+        Assert.False(_shell.TakeOverQuestionOverlay.IsOpen);
+        Assert.StartsWith("Lost connection to", _shell.Status, StringComparison.Ordinal);
+        Assert.False(_device.KeepsSdCardLogOnDisconnect);
+    }
+
     /// <summary>#1647: the log ran until the stop, but a part of it did not reach the card.</summary>
     [Fact]
     public async Task A_log_with_gaps_is_not_reported_as_a_normal_stop()
@@ -381,12 +450,14 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
 
     /// <summary>A disconnect during the log ends the run state too, so the tab does not stay locked.</summary>
     [Fact]
-    public void A_disconnect_during_a_phone_started_SD_log_unlocks_the_Channels_tab()
+    public async Task A_disconnect_during_a_phone_started_SD_log_unlocks_the_Channels_tab()
     {
         StartLogFromTheSheet();
         AssertLocked();
 
-        _shell.DisconnectCommand.Execute(null);
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+        _shell.TakeOverQuestionOverlay.AlternativeCommand.Execute(null);
+        await disconnect;
 
         Assert.False(LoggingManager.Instance.Active);
         Assert.False(ChannelsTab.IsSelectionLocked);

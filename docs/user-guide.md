@@ -176,7 +176,7 @@ With firmware 3.10.0, a recording on the card can miss samples, be split into se
 
 ![A device that logs to its SD card](images/user-guide/sd-logging.png)
 
-To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. If the device split a recording into several files, the app names the ones that are left. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
 
 The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
 

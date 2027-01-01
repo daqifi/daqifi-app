@@ -55,12 +55,30 @@
                        FontSize="{DynamicResource FontSizeBody}" />
           </StackPanel>
         </ScrollViewer>
-        <StackPanel x:Name="Buttons" Grid.Row="1" Orientation="Horizontal"
-                    HorizontalAlignment="Right" Spacing="8" Margin="0,8,0,0">
+        <!-- With a second action the three buttons are wider than a phone, so they are one below the other. -->
+        <StackPanel x:Name="Buttons" Grid.Row="1" Classes.stacked="{Binding HasAlternative}"
+                    Spacing="8" Margin="0,8,0,0">
+          <StackPanel.Styles>
+            <Style Selector="StackPanel">
+              <Setter Property="Orientation" Value="Horizontal" />
+              <Setter Property="HorizontalAlignment" Value="Right" />
+            </Style>
+            <Style Selector="StackPanel.stacked">
+              <Setter Property="Orientation" Value="Vertical" />
+              <Setter Property="HorizontalAlignment" Value="Stretch" />
+            </Style>
+            <Style Selector="StackPanel.stacked > Button">
+              <Setter Property="HorizontalAlignment" Value="Stretch" />
+              <Setter Property="HorizontalContentAlignment" Value="Center" />
+            </Style>
+          </StackPanel.Styles>
           <Button Content="CANCEL" Theme="{StaticResource PillButton}"
                   AutomationProperties.AutomationId="ConfirmQuestionCancel"
                   IsDefault="{Binding IsOpen}" IsCancel="{Binding IsOpen}"
                   Command="{Binding NegativeCommand}" MinHeight="44" />
+          <Button x:Name="Alternative" Content="{Binding AlternativeLabel}" Theme="{StaticResource DangerPillButton}"
+                  IsVisible="{Binding HasAlternative}"
+                  Command="{Binding AlternativeCommand}" MinHeight="44" />
           <!-- One of these two shows: the danger style is for an action that destroys data. -->
           <Button x:Name="Destroy" Content="{Binding AffirmativeLabel}" Theme="{StaticResource DangerPillButton}"
                   IsVisible="{Binding AffirmativeIsDestructive}"

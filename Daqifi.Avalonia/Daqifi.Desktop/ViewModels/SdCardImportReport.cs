@@ -1,6 +1,7 @@
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Loggers;
+using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
 
@@ -61,6 +62,42 @@ internal static class SdCardImportReport
             IsIncomplete = title is not ("Import Complete" or "Nothing to Import"),
         };
     }
+
+    /// <summary>
+    /// Adds the other logs of the same recording to the words of an import. A user who imports only the first log has
+    /// the start of the recording, and the title must not say that it is complete. Nor when the app has only a part of
+    /// another log: the card then has the only copy of the rest.
+    /// </summary>
+    internal static SdCardOutcome WithPartsToImport(SdCardOutcome outcome, IEnumerable<SdCardFile> otherParts)
+    {
+        var open = otherParts.Where(part => !part.IsImported).ToList();
+        if (open.Count == 0) { return outcome; }
+
+        var missing = open.Where(part => !part.IsImportedWithDataLeftOut).ToList();
+        var partly = open.Where(part => part.IsImportedWithDataLeftOut).Select(part => part.DisplayName).ToList();
+        var message = outcome.Message;
+        if (missing.Count > 0)
+        {
+            message += "\n\n" + OtherParts(missing, $"To have all of it, import {(missing.Count == 1 ? "this log" : "these logs")} too:");
+        }
+        if (partly.Count > 0) { message += "\n\nOf the same recording, " + AlreadyPartlyImported(partly); }
+
+        return outcome with
+        {
+            Title = outcome.Title != "Import Complete" ? outcome.Title : missing.Count > 0 ? "More Logs to Import" : "Partial Import",
+            Message = message,
+            IsIncomplete = true,
+        };
+    }
+
+    /// <summary>As <see cref="WithPartsToImport"/>, for the CSV of one log. The app does not know which other logs the user exported.</summary>
+    internal static SdCardOutcome WithPartsToExport(SdCardOutcome outcome, IReadOnlyList<SdCardFile> parts) => parts.Count == 0 || outcome.IsFailure
+        ? outcome
+        : outcome with { Message = $"{outcome.Message}\n\n{OtherParts(parts, "Each log needs its own CSV:")}" };
+
+    private static string OtherParts(IReadOnlyList<SdCardFile> parts, string advice) =>
+        $"This recording has {parts.Count} more {(parts.Count == 1 ? "log" : "logs")} on the SD card. {advice}"
+        + Listed(parts.Select(part => part.DisplayName), parts.Count);
 
     /// <summary>Words an import that threw.</summary>
     /// <param name="fileName">The log on the card.</param>
@@ -220,7 +257,7 @@ internal static class SdCardImportReport
                 1 => "1 file is already imported.\n\n",
                 var count => $"{count} files are already imported.\n\n",
             };
-            return new SdCardOutcome("Nothing to Import", complete + AlreadyPartlyImported(outcome), IsFailure: false) { IsIncomplete = true };
+            return new SdCardOutcome("Nothing to Import", complete + AlreadyPartlyImported(outcome.AlreadyPartlyImported), IsFailure: false) { IsIncomplete = true };
         }
 
         var stopped = !outcome.Cancelled && (outcome.DisconnectedMidBatch || outcome.AbortingFailure != null);
@@ -265,7 +302,7 @@ internal static class SdCardImportReport
         List<string> paragraphs =
             [$"Imported {outcome.ImportedCount} of {outcome.TotalCount} files.{alreadyImported}", .. WhyItStopped(outcome)];
 
-        if (outcome.AlreadyPartlyImported.Count > 0) { paragraphs.Add(AlreadyPartlyImported(outcome)); }
+        if (outcome.AlreadyPartlyImported.Count > 0) { paragraphs.Add(AlreadyPartlyImported(outcome.AlreadyPartlyImported)); }
 
         if (outcome.PartialFiles.Count > 0)
         {
@@ -303,9 +340,8 @@ internal static class SdCardImportReport
     /// The files that were left out and are not in the app completely. It must not read as "already imported":
     /// the user can then erase the only copy of the rest.
     /// </summary>
-    private static string AlreadyPartlyImported(ImportAllOutcome outcome)
+    private static string AlreadyPartlyImported(IReadOnlyList<string> files)
     {
-        var files = outcome.AlreadyPartlyImported;
         return (files.Count == 1
                    ? "1 file is only partially imported, because some of its readings cannot be used. Keep the original file. "
                    : $"{files.Count} files are only partially imported, because some of their readings cannot be used. Keep these original files. ")
