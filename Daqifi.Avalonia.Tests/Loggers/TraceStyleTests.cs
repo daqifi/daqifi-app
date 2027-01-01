@@ -116,4 +116,50 @@ public class TraceStyleTests
         Assert.Equal(16, lines.Select(line => string.Join(",", line.Dashes ?? [])).Distinct().Count());
         Assert.All(lines, line => Assert.Equal(OxyColors.Gray, line.Color));
     }
+
+    /// <summary>To draw the dashes of a noisy line took seconds at each zoom, and nobody can see them.</summary>
+    [Theory]
+    [InlineData(20, false, true)]
+    [InlineData(20, true, true)]
+    [InlineData(2_000, false, false)]
+    [InlineData(20_000, true, false)]
+    public void Only_a_line_that_covers_its_own_dashes_is_solid(int edges, bool isDigital, bool isDashed)
+    {
+        double[] dashes = [4, 2];
+        var line = new ChannelLineSeries { IsDigital = isDigital, Dashes = dashes };
+        for (var i = 0; i < edges; i++) { line.Points.Add(new DataPoint(i, i % 2)); }
+        var model = new PlotModel();
+        model.Series.Add(line);
+        var drawn = new DrawnLines();
+        ((IPlotModel)model).Update(true);
+        ((IPlotModel)model).Render(drawn, new OxyRect(0, 0, 1000, 400));
+        Assert.NotEmpty(drawn.DashesOfLongLines);
+        Assert.All(drawn.DashesOfLongLines, d => Assert.Equal(isDashed ? dashes : null, d));
+        Assert.Same(dashes, line.Dashes);
+    }
+
+    private sealed class DrawnLines : ClippingRenderContext
+    {
+        public List<double[]?> DashesOfLongLines { get; } = [];
+
+        public override void DrawLine(
+            IList<ScreenPoint> points, OxyColor stroke, double thickness, EdgeRenderingMode edgeRenderingMode, double[]? dashArray, LineJoin lineJoin)
+        {
+            // The others are of the axes.
+            if (points.Count > 10) { DashesOfLongLines.Add(dashArray); }
+        }
+
+        public override void DrawPolygon(
+            IList<ScreenPoint> points, OxyColor fill, OxyColor stroke, double thickness, EdgeRenderingMode edgeRenderingMode, double[] dashArray, LineJoin lineJoin) { }
+
+        public override void DrawText(
+            ScreenPoint p, string text, OxyColor fill, string fontFamily, double fontSize, double fontWeight, double rotation,
+            HorizontalAlignment horizontalAlignment, VerticalAlignment verticalAlignment, OxySize? maxSize) { }
+
+        public override OxySize MeasureText(string text, string fontFamily, double fontSize, double fontWeight) => new(10, 10);
+
+        protected override void SetClip(OxyRect clippingRectangle) { }
+
+        protected override void ResetClip() { }
+    }
 }

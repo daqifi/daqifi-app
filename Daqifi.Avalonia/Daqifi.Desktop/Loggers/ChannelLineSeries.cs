@@ -42,6 +42,30 @@ public class ChannelLineSeries : LineSeries
     /// <inheritdoc />
     protected override void RenderLine(IRenderContext rc, IList<ScreenPoint> pointsToRender)
     {
+        // The time to draw dashes grows with the length of the line. Two boards with eight noisy inputs of the same colours
+        // held the window for three seconds at each zoom. Dashes that lie on each other cannot be seen, so such a line is solid.
+        var dashes = Dashes;
+        if (dashes is not null && HidesDashes(pointsToRender)) { Dashes = null; }
+        try { RenderTrace(rc, pointsToRender); }
+        finally { Dashes = dashes; }
+    }
+
+    /// <summary>
+    /// Whether the line goes up and down so often that its dashes cover each other: it is this many times as long as it is wide.
+    /// A short piece keeps its dashes, or one steep edge between two gaps would be solid.
+    /// </summary>
+    private static bool HidesDashes(IList<ScreenPoint> points)
+    {
+        const int timesAsLong = 100;
+        const int shortWidth = 20;
+        var longest = timesAsLong * Math.Max(shortWidth, points[^1].X - points[0].X);
+        var length = 0.0;
+        for (var i = 1; i < points.Count && length <= longest; i++) { length += points[i].DistanceTo(points[i - 1]); }
+        return length > longest;
+    }
+
+    private void RenderTrace(IRenderContext rc, IList<ScreenPoint> pointsToRender)
+    {
         if (!IsDigital)
         {
             base.RenderLine(rc, pointsToRender);
