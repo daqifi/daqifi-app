@@ -39,7 +39,7 @@ internal sealed class BoardInUse : IDisposable
             if (!ScriptedReplyTransport.IsConnectQuestion(command)) { return free.ReplyFor(command); }
             OnAsked?.Invoke();
             return IsMute ? null
-                : Line(IsOld ? "DAQiFi,Nq1,7B,01-02;1;**ERROR: -113, \"Undefined header\"" : ScriptedReplyTransport.ConnectAnswer(_streamsTo));
+                : Line(IsOld ? "DAQiFi,Nq1,7B,01-02;1;**ERROR: -113, \"Undefined header\"" : ScriptedReplyTransport.ConnectAnswer(_streamsTo, SaysItsSerial ? serial : 0));
         })
         {
             IsUsbConnection = link == ConnectionType.Usb,
@@ -72,6 +72,9 @@ internal sealed class BoardInUse : IDisposable
 
     /// <summary>The board answers no question about its stream.</summary>
     public bool IsMute { get; set; }
+
+    /// <summary>The answer to the question of a connect has the serial number, as with firmware 3.5.0 and later.</summary>
+    public bool SaysItsSerial { get; init; }
 
     /// <summary>The firmware streams, but it does not know the question where to.</summary>
     public bool IsOld { get; init; }

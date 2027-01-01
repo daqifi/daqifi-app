@@ -45,8 +45,9 @@ internal sealed class ScriptedReplyTransport(Func<string, byte[]?> reply) : Stre
 
     /// <summary>The answer to <see cref="IsConnectQuestion"/>.</summary>
     /// <param name="streamsTo">Where the stream goes: 0 USB, 1 WiFi, 2 SD card, 3 USB with the SD card. Null for no stream.</param>
-    public static string ConnectAnswer(string? streamsTo) =>
-        $"{Identification};{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
+    /// <param name="serial">The serial number that the board says. 0, which Core takes for none, is a board that does not say it.</param>
+    public static string ConnectAnswer(string? streamsTo, ulong serial = 0) =>
+        $"DAQiFi,Nq1,{(serial == 0 ? "0" : serial.ToString("X16"))},01-02;{(streamsTo is null ? 0 : 1)};{streamsTo ?? "0"};{(streamsTo is "2" or "3" ? 1 : 0)}";
 
     /// <summary>The answer to <c>*IDN?</c>. Core puts that question around others, to know which answer is the last.</summary>
     public const string Identification = "DAQiFi,Nq1,7B,01-02";

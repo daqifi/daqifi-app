@@ -316,5 +316,46 @@ public sealed class TakeOverAtConnectTests
             "\nThis app uses Kiln rig now. If this is the same board, you end your own stream or recording.", StringComparison.Ordinal));
     }
 
+    /// <summary>The board says its serial number before the question, so the app knows its own board (finding 1 of the evidence).</summary>
+    [Theory]
+    [InlineData(ConnectionType.Wifi, "0", "gets data from it")]
+    [InlineData(ConnectionType.Usb, "1", "gets data from it")]
+    [InlineData(ConnectionType.Wifi, "2", "records to its SD card")]
+    public async Task The_own_board_is_not_taken_over(ConnectionType link, string streamsTo, string use)
+    {
+        using var board = new BoardInUse(link, streamsTo, serial: 511) { SaysItsSerial = true };
+        var own = OwnBoard(streams: streamsTo != "2");
+        board.Device.AskToTakeOver = (question, _) => TakeOverQuestion.AskOnUiThreadAsync(
+            action => action(), () => { question.TextBeside([own]); return Task.FromResult(true); });
+
+        Assert.False(await Connect(board));
+
+        Assert.Empty(board.Changes);
+        Assert.Equal(
+            $"This is Kiln rig. The app is connected to it already and {use} now. To change the connection, press STOP first and then connect again.",
+            Assert.IsType<BoardNotTakenException>(board.Device.LastConnectError).Message);
+    }
+
+    /// <summary>The address can be of another board now than when the app found it, so the board's own word counts.</summary>
+    [Fact]
+    public async Task Another_board_gets_the_question_with_no_word_about_the_own_one()
+    {
+        using var board = new BoardInUse(ConnectionType.Wifi, "0", serial: 512) { SaysItsSerial = true };
+        board.Device.DeviceSerialNo = "511";
+        string? asked = null;
+        board.Device.AskToTakeOver = (question, _) => { asked = question.TextBeside([OwnBoard(streams: true)]); return Task.FromResult(false); };
+
+        Assert.False(await Connect(board));
+
+        Assert.DoesNotContain("This app uses", Assert.IsType<string>(asked), StringComparison.Ordinal);
+    }
+
+    private static Views.ShellTestDevice OwnBoard(bool streams)
+    {
+        var own = new Views.ShellTestDevice("Nq1") { DeviceSerialNo = "511", FriendlyName = "Kiln rig", IsStreaming = streams };
+        typeof(AbstractStreamingDevice).GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!.SetValue(own, !streams);
+        return own;
+    }
+
     private static Task<bool> Connect(BoardInUse board) => Task.Run(board.Device.Connect).WaitAsync(HangGuard);
 }
