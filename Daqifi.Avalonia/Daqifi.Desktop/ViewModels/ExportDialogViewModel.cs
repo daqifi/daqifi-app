@@ -737,7 +737,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         // A file that appeared at the destination after the checks before the first write, which the
         // final move refused to replace. Said plainly, and not an error to report.
         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message;
+        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message
+            ?? (ex as FileTooLongForDriveException)?.Message;
         if (formatMessage != null)
         {
             AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {formatMessage}");

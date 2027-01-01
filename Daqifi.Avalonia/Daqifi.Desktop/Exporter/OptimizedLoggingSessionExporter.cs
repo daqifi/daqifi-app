@@ -370,13 +370,16 @@ public class OptimizedLoggingSessionExporter
                 PublishWithoutReplacing(stagingPath, filepath);
             }
         }
-        catch
+        catch (Exception ex)
         {
             // Release the handle before unlinking — Windows refuses to delete an open file, and the
             // writer above has not closed the stream if constructing the writer is what failed.
             // Stream.Dispose is idempotent, so the ordinary path double-disposing is a no-op.
             staging.Dispose();
+            var tooLong = DestinationFailureClassifier.TooLongForDrive(ex, stagingPath, filepath);
             DiscardStagedExport(stagingPath);
+            if (tooLong != null) { throw tooLong; }
+
             throw;
         }
     }

@@ -3,6 +3,9 @@ using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Exporter;
 
+/// <summary>The exported file reached the longest length that its drive allows. The message is for the user.</summary>
+internal sealed class FileTooLongForDriveException(string message, Exception inner) : Exception(message, inner);
+
 /// <summary>
 /// Decides whether a failed write is the destination's fault, and turns it into a sentence that
 /// tells the user what to do about it. The single place either question is answered, for every
@@ -69,6 +72,50 @@ internal static class DestinationFailureClassifier
         if (!OperatingSystem.IsWindows()) { return io.HResult == ENOSPC; }
 
         return io.HResult is FACILITY_WIN32 + ERROR_DISK_FULL or FACILITY_WIN32 + ERROR_HANDLE_DISK_FULL;
+    }
+
+    /// <summary>
+    /// The failure to report when the file became longer than its drive allows, or null for every other failure. Most USB
+    /// sticks and memory cards are FAT32, which takes no file over 4 GB. A recording of a few hours can be longer as a file.
+    /// </summary>
+    /// <remarks>
+    /// On macOS and Linux .NET raises an <see cref="ArgumentOutOfRangeException"/> for this. Windows calls it a full disk, also
+    /// when much space is free. Measured on a FAT32 drive on each of the three, which call the format msdos, vfat and FAT32.
+    /// So the exception alone says nothing. The unfinished file does: a write failed when it was as long as the drive allows.
+    /// </remarks>
+    /// <param name="staging">The unfinished file, closed and not yet deleted.</param>
+    /// <param name="filepath">The file that the user chose.</param>
+    /// <param name="stateOf">Gives the format and the free bytes of the drive, and the length of the unfinished file. A test gives its own.</param>
+    internal static FileTooLongForDriveException? TooLongForDrive(
+        Exception ex, string staging, string filepath, Func<string, (string Format, long FreeBytes, long Length)>? stateOf = null)
+    {
+        const long longestFile = (1L << 32) - 1;
+        const long longestWrite = 64L << 20; // longer than each write of an export, so the failed one began this near to the limit
+        const int ERROR_FILE_TOO_LARGE = unchecked((int)0x800700DF);
+        var isFull = IsDiskFull(ex);
+        if (!isFull && ex is not ArgumentOutOfRangeException && !(OperatingSystem.IsWindows() && ex.HResult == ERROR_FILE_TOO_LARGE)) { return null; }
+
+        try
+        {
+            var (format, free, length) = (stateOf ?? StateOf)(staging);
+            if (format.ToUpperInvariant() is not ("FAT" or "FAT32" or "VFAT" or "MSDOS")
+                || length < longestFile - longestWrite
+                || (isFull && free < longestWrite)) { return null; }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+
+        return new FileTooLongForDriveException(
+            $"Could not write '{Path.GetFileName(filepath)}' — this drive takes no file over 4 GB, because its format is FAT32. "
+            + "Choose another drive, or export averages to make the file smaller.", ex);
+    }
+
+    private static (string Format, long FreeBytes, long Length) StateOf(string staging)
+    {
+        var drive = new DriveInfo(Path.GetDirectoryName(Path.GetFullPath(staging))!);
+        return (drive.DriveFormat, drive.AvailableFreeSpace, new FileInfo(staging).Length);
     }
 
     /// <summary>
