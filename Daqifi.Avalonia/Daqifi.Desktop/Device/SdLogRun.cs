@@ -6,11 +6,14 @@ namespace Daqifi.Desktop.Device;
 /// the count of the device is not the count of this log, so nothing is known about the length, and
 /// null when the log ran until the stop and only has gaps.
 /// </param>
-/// <param name="LostShare">
-/// The part of the log that the device could not write to the card, from 0 to 1. Only for a log that ran until the stop.
-/// </param>
+/// <param name="Loss">What the device could not write to the card. Only for a log that ran until the stop.</param>
 // Downstream-only: no upstream counterpart.
-public readonly record struct ShortSdLog(TimeSpan? AtMost, double? LostShare = null);
+public readonly record struct ShortSdLog(TimeSpan? AtMost, SdLogLoss? Loss = null);
+
+/// <summary>Data of a log that did not reach the SD card.</summary>
+/// <param name="Share">The missing part, above 0 and below 1. Null when the counters of the device do not give it.</param>
+/// <param name="IsAll">The device wrote nothing to the card.</param>
+public readonly record struct SdLogLoss(double? Share, bool IsAll = false);
 
 /// <summary>A log to the SD card that the app stopped: how long it ran for the app, and at which rate.</summary>
 /// <remarks>
@@ -47,8 +50,10 @@ internal readonly record struct SdLogRun(long AskedAt, TimeSpan Elapsed, int Rat
     /// </remarks>
     internal ShortSdLog? FindShortLog(ulong? timerTicks, ulong? cardBytes, ulong? lostBytes, ulong? allBytes, TimeSpan longest)
     {
-        ShortSdLog? gaps = lostBytes is > 0 and var lost && allBytes is > 0 and var all
-            ? new ShortSdLog(null, Math.Min(1, lost / (double)all))
+        // The lost bytes alone prove a gap. The share needs a total that fits them.
+        ShortSdLog? gaps = lostBytes is > 0 and var lost
+            ? new ShortSdLog(null, cardBytes == 0 ? new SdLogLoss(null, IsAll: true)
+                : new SdLogLoss(allBytes is { } all && lost < all ? lost / (double)all : null))
             : null;
         if (timerTicks is not { } ticks || RateHz <= 0) { return gaps; }
 
