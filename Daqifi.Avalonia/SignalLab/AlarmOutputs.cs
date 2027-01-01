@@ -70,6 +70,21 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
             if (sent is { } level) { Possible.Add(level); }
         }
 
+        /// <summary>The board did not take the last level: the app gave it up, or is about to.</summary>
+        public bool IsCut { get; set; }
+
+        /// <summary>
+        /// The board is connected again. It answers then, but possibly sends no frame: the app starts no stream on it. So
+        /// what the user heard is over, and a level that goes out is as good as one from a click.
+        /// </summary>
+        public void Reconnect(IStreamingDevice? board)
+        {
+            Board = board;
+            Frames = board?.ReceivedStreamFrameCount ?? 0;
+            (IsCut, UnsureSince) = (false, null);
+            Told.Clear();
+        }
+
         public void Forget()
         {
             (Sent, UnsureSince) = (null, null);
@@ -192,6 +207,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     /// </summary>
     private void CheckBoard(SignalKey pin, Line line)
     {
+        if (PinOf(pin)?.Owner is { } owner && line.Board is { } last && owner != last) { line.Reconnect(owner); }
         if (line.IsHeard)
         {
             if (line is { Sent: { } level, Told.Count: > 0 }) { PinOf(pin)?.ShowLevelOfBoard(level); }
@@ -221,22 +237,29 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         var level = line.Task.TakeLevel();
         // A frame from before this moment says nothing about a level that goes out now.
         var isSilent = line.Task.IsSilent || (PinOf(pin)?.Owner ?? line.Board)?.IsStreamSilent == true;
-        if (level is { } last) { Drive(pin, line, last, isSilent); }
+        if (level is { } last) { Drive(pin, line, last, isSilent, isEnd: true); }
         else if (isSilent && line.Sent is { } sent && !line.IsHeard) { Tell(pin, line, sent); }
         line.Forget();
     }
 
     /// <param name="isSilent">Nobody looks after this, so a silent board is told now.</param>
-    private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false)
+    /// <param name="isEnd">This is the last level. Before it one notice is enough, also when the alarm goes on switching.</param>
+    private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false, bool isEnd = false)
     {
         if (line.IsHeard) { line.Confirm(); }
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
-        if (problem == NotConnected) { Tell(pin, line, level); }
+        if (problem == NotConnected)
+        {
+            line.IsCut = true;
+            if (isEnd || line.Told.Count == 0) { Tell(pin, line, level); }
+        }
+
         if (problem.Length > 0) { return; }
         // A noisy signal can switch for hours: the first one of a run is enough for the log.
         if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {pin.Name} to {Written(level)}."); }
-        line.Board = PinOf(pin)?.Owner;
+        var board = PinOf(pin)?.Owner;
+        if (line.IsCut || board != line.Board) { line.Reconnect(board); }
         line.Send(level);
         // The pin shows each level that goes out, also into a link that is known to be dead.
         if (line.Told.Count > 0) { PinOf(pin)?.ShowLevelOfBoard(null); }
