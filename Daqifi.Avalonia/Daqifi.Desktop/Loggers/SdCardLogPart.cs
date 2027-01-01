@@ -44,6 +44,29 @@ internal sealed partial record SdCardLogPart(string RecordingName, DateTime Reco
             : (file.FileName, 1);
     }
 
+    /// <summary>
+    /// The later parts in <paramref name="listed"/> that follow <paramref name="log"/>, the first log of a recording, with none
+    /// missing between them: the app can join these. None for a later part, and none from the first place where two folders
+    /// hold a log of the same name, because nothing says which one is of this recording. An empty log is left out, and the
+    /// parts after it still follow.
+    /// </summary>
+    internal static IReadOnlyList<SdCardFile> FollowingPartsOf(SdCardFile log, IReadOnlyCollection<SdCardFile> listed)
+    {
+        // Without the time of the board in its name, "pump-1.bin" can be a name that a user gave.
+        if (Of(log.FileName) != null || listed.Count(file => IsNamed(file, log.FileName)) > 1) { return []; }
+
+        var parts = new List<SdCardFile>();
+        for (var number = 1; ; number++)
+        {
+            var name = $"{Path.GetFileNameWithoutExtension(log.FileName)}-{number}{Path.GetExtension(log.FileName)}";
+            var named = listed.Where(file => IsNamed(file, name)).ToList();
+            if (Of(name) is null || named.Count != 1) { return parts; }
+            if (!named[0].IsEmpty) { parts.Add(named[0]); }
+        }
+
+        static bool IsNamed(SdCardFile file, string name) => string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase);
+    }
+
     [GeneratedRegex(@"^(?<recording>log_(?<start>[0-9]{8}_[0-9]{6}))-(?<number>[1-9][0-9]{0,3})(\.[^.]*)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PartName();

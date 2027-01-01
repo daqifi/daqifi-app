@@ -86,7 +86,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     [Fact]
     public async Task The_CSV_of_one_part_names_the_other_logs_of_the_recording()
     {
-        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
+        // Not "-1": a log between them is missing, so nothing says when this one began.
+        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-2{Path.GetExtension(TheFile)}";
         Usb();
         var vm = await OpenPane();
         vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = "P001/" + part });

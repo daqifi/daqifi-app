@@ -681,7 +681,7 @@ public sealed class DeviceLogsImportOutcomeTests : IDisposable
             IStreamingDevice device,
             string fileName,
             IProgress<ImportProgress>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default, IReadOnlyList<string>? laterParts = null)
         {
             OnImport?.Invoke(fileName);
 

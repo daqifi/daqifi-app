@@ -594,6 +594,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         && listed.SourceLogPath == loaded.SourceLogPath
         && listed.PartialSourceLogPath == loaded.PartialSourceLogPath
         && listed.SourceLogBytes == loaded.SourceLogBytes
+        && listed.SourceLogLaterParts == loaded.SourceLogLaterParts
         && listed.SourceDeviceSerial == loaded.SourceDeviceSerial
         && listed.UtcOffsetMinutes == loaded.UtcOffsetMinutes
         && listed.PreviousFirstSampleId == loaded.PreviousFirstSampleId

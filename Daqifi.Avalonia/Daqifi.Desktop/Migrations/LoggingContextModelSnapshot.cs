@@ -104,6 +104,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<long?>("SourceLogBytes")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("SourceLogLaterParts")
+                    .HasColumnType("TEXT");
+
                 b.Property<string>("SourceLogPath")
                     .HasColumnType("TEXT");
 

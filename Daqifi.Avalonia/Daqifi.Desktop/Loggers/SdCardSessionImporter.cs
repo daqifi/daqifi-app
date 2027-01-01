@@ -25,6 +25,12 @@ public interface ISdCardSessionImporter
     /// </param>
     /// <param name="progress">Optional import progress.</param>
     /// <param name="ct">Cancels the import.</param>
+    /// <param name="laterParts">
+    /// The paths of the later logs of the same recording, in their order and with none missing between them
+    /// (<see cref="SdCardLogPart.FollowingPartsOf"/>). They go into the same session, each at its time by the clock of the
+    /// device. When one cannot be downloaded, the session has the logs before it, and the result says why
+    /// (<see cref="SdCardImportResult.LaterPartFailure"/>).
+    /// </param>
     /// <exception cref="SdCardTransferStalledException">
     /// Thrown when the device stops sending data mid-transfer (see
     /// <see cref="SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT"/>). Core's own typed stalls — a
@@ -34,7 +40,8 @@ public interface ISdCardSessionImporter
         IStreamingDevice device,
         string fileName,
         IProgress<ImportProgress>? progress = null,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        IReadOnlyList<string>? laterParts = null);
 }
 
 public partial class SdCardSessionImporter : ISdCardSessionImporter
@@ -166,7 +173,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         IStreamingDevice device,
         string fileName,
         IProgress<ImportProgress>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyList<string>? laterParts = null)
     {
         _logger.Information($"Starting import of '{fileName}' from device {device.DeviceSerialNo}");
 
@@ -198,8 +206,99 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // Also before the download: the name that a recording from this device stores (#1424).
         var deviceLabel = device.ShortLabel;
 
+        var logs = new List<DownloadedLog>();
+        try
+        {
+            logs.Add(await DownloadAsync(device, fileName, progress, ct));
+            var laterPartFailure = await DownloadLaterPartsAsync(device, laterParts ?? [], logs, progress, ct);
+            progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
+
+            var feedback = new ParseFeedback([.. logs.Select(log => log.Bytes)]);
+            var parsed = await ParseDownloadAsync(device, fileName, logs, deviceConfig, feedback, ct);
+            var joined = logs.Skip(1).Take(parsed.Logs - 1).Select(log => (log.Path, log.Bytes)).ToList();
+            var result = await ImportSessionAsync(
+                parsed.Log, progress, ct,
+                parsed.Hints with
+                {
+                    DeviceAnalogPortCount = deviceConfig.AnalogPortCount,
+                    DeviceHasScaling = deviceHasScaling,
+                    DeviceLabel = deviceLabel,
+                    Source = new SdCardLogSource(device.DeviceSerialNo, fileName, logs[0].Bytes) { LaterParts = joined },
+                },
+                feedback);
+
+            _logger.Information(
+                $"Imported '{fileName}'{(joined.Count > 0 ? $" and {joined.Count} later part(s)" : "")} from device " +
+                $"{device.DeviceSerialNo}: {result.SamplesImported} sample(s)");
+            return result with { LaterParts = [.. joined.Select(part => part.Path)], LaterPartFailure = laterPartFailure };
+        }
+        finally
+        {
+            foreach (var log in logs)
+            {
+                await log.Content.DisposeAsync();
+                try
+                {
+                    File.Delete(log.Content.Name);
+                }
+                catch (Exception ex)
+                {
+                    _logger.Warning($"Failed to clean up temp file '{log.Content.Name}': {ex}");
+                }
+            }
+        }
+    }
+
+    /// <summary>A log of the card in a temporary file of this computer.</summary>
+    /// <param name="Path">The path on the card.</param>
+    /// <param name="Name">
+    /// The name of the log, and not the temp path, so the parser can read the date from it.
+    /// </param>
+    /// <param name="Bytes">The size that arrived.</param>
+    /// <param name="Content">The temporary file, open. The import closes and deletes it.</param>
+    private sealed record DownloadedLog(string Path, string Name, long Bytes, FileStream Content);
+
+    /// <summary>
+    /// Downloads the later parts of a recording behind its first log. It ends at the first part that cannot be downloaded,
+    /// because the time of a log after a missing one is not known.
+    /// </summary>
+    /// <returns>
+    /// Why it ended early, or <c>null</c>. Only while the device is connected: a lost device or a cancel ends the import, as
+    /// with one log.
+    /// </returns>
+    private async Task<Exception?> DownloadLaterPartsAsync(
+        IStreamingDevice device, IReadOnlyList<string> paths, List<DownloadedLog> logs, IProgress<ImportProgress>? progress,
+        CancellationToken ct)
+    {
+        foreach (var path in paths)
+        {
+            var before = logs.Sum(log => log.Bytes);
+            var all = progress is null
+                ? null
+                : new InlineProgress(report => progress.Report(ImportProgress.Downloading(before + (report.BytesDownloaded ?? 0))));
+            try
+            {
+                logs.Add(await DownloadAsync(device, path, all, ct));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && !ct.IsCancellationRequested && device.IsConnected)
+            {
+                _logger.Warning(ex, $"Could not download '{path}', so the import has only the {logs.Count} log(s) of the recording before it.");
+                return ex;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class InlineProgress(Action<ImportProgress> handler) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) => handler(value);
+    }
+
+    private async Task<DownloadedLog> DownloadAsync(
+        IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
+    {
         var downloadResult = await _downloader.DownloadAsync(device, fileName, progress, ct);
-        progress?.Report(new ImportProgress(0, null)); // The download is over; the parse starts.
 
         if (string.IsNullOrEmpty(downloadResult.FilePath))
         {
@@ -219,66 +318,32 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             throw new InvalidOperationException("Downloaded file path is not in the expected temp directory.");
         }
 
-        try
+        var content = new FileStream(
+            downloadResult.FilePath, FileMode.Open, FileAccess.Read,
+            FileShare.Read | FileShare.Delete, 65536, useAsync: true);
+
+        // Log download result for diagnostics
+        _logger.Information(
+            $"Download complete: FileName='{downloadResult.FileName}', " +
+            $"ReportedSize={downloadResult.SizeInBytes}, " +
+            $"DiskSize={content.Length}, " +
+            $"TempPath='{downloadResult.FilePath}'");
+
+        if (content.Length == 0)
         {
-            // Log download result for diagnostics
-            var fileInfo = new FileInfo(downloadResult.FilePath);
-            _logger.Information(
-                $"Download complete: FileName='{downloadResult.FileName}', " +
-                $"ReportedSize={downloadResult.SizeInBytes}, " +
-                $"DiskSize={fileInfo.Length}, " +
-                $"TempPath='{downloadResult.FilePath}'");
-
-            if (fileInfo.Length == 0)
-            {
-                // A legitimately empty log, not a failure. Core v1.4.0 discriminates the two using
-                // the directory listing's reported size (daqifi-core#398 gap 2): a marker-only
-                // transfer for a file the listing calls non-empty — or whose listed size is unknown
-                // — still raises SdCardEmptyTransferException from inside the download call, so
-                // reaching here means the listing itself said 0 bytes. An interrupted logging
-                // session routinely leaves such a file on a FAT card; it imports as an empty
-                // session rather than failing with advice to power-cycle a device that is fine.
-                _logger.Warning(
-                    $"SD card file '{fileName}' is empty: the device listed it as 0 bytes and served no " +
-                    "data. Importing it as an empty session.");
-            }
-
-            await using var fileStream = new FileStream(
-                downloadResult.FilePath, FileMode.Open, FileAccess.Read,
-                FileShare.Read, 65536, useAsync: true);
-            var feedback = new ParseFeedback();
-            var parsed = await ParseDownloadAsync(device, fileName, downloadResult.FileName, fileStream, deviceConfig, feedback, ct);
-            var result = await ImportSessionAsync(
-                parsed.Log, progress, ct,
-                parsed.Hints with
-                {
-                    DeviceAnalogPortCount = deviceConfig.AnalogPortCount,
-                    DeviceHasScaling = deviceHasScaling,
-                    DeviceLabel = deviceLabel,
-                    Source = new SdCardLogSource(device.DeviceSerialNo, fileName, fileInfo.Length),
-                },
-                feedback);
-
-            _logger.Information(
-                $"Imported '{fileName}' from device {device.DeviceSerialNo}: " +
-                $"{result.SamplesImported} sample(s)");
-            return result;
+            // A legitimately empty log, not a failure. Core v1.4.0 discriminates the two using
+            // the directory listing's reported size (daqifi-core#398 gap 2): a marker-only
+            // transfer for a file the listing calls non-empty — or whose listed size is unknown
+            // — still raises SdCardEmptyTransferException from inside the download call, so
+            // reaching here means the listing itself said 0 bytes. An interrupted logging
+            // session routinely leaves such a file on a FAT card; it imports as an empty
+            // session rather than failing with advice to power-cycle a device that is fine.
+            _logger.Warning(
+                $"SD card file '{fileName}' is empty: the device listed it as 0 bytes and served no " +
+                "data. Importing it as an empty session.");
         }
-        finally
-        {
-            // Clean up temp file
-            if (File.Exists(downloadResult.FilePath))
-            {
-                try
-                {
-                    File.Delete(downloadResult.FilePath);
-                }
-                catch (Exception ex)
-                {
-                    _logger.Warning($"Failed to clean up temp file '{downloadResult.FilePath}': {ex}");
-                }
-            }
-        }
+
+        return new DownloadedLog(fileName, downloadResult.FileName, content.Length, content);
     }
 
     /// <summary>
@@ -286,11 +351,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// what is known about those channels.
     /// </summary>
     /// <param name="device">The device the log came from.</param>
-    /// <param name="fileName">The path of the log on the card.</param>
-    /// <param name="logName">
-    /// The name of the log, and not the temp path, so the parser can read the date from it.
-    /// </param>
-    /// <param name="file">The downloaded file.</param>
+    /// <param name="fileName">The path of the log on the card, the first one of a recording.</param>
+    /// <param name="files">The downloaded logs, which are parts of one recording when there is more than one.</param>
     /// <param name="deviceConfig">
     /// The snapshot taken before the download: calibration, resolution and port range, to scale raw ADC
     /// values to volts.
@@ -308,8 +370,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// record that fits the log is bound to the path here, so a later log of the same name in another folder
     /// cannot take it over.</para>
     /// </remarks>
-    private async Task<(SdCardLogSession Log, ImportChannelHints Hints)> ParseDownloadAsync(
-        IStreamingDevice device, string fileName, string logName, FileStream file,
+    /// <returns>The log, what is known about its channels, and how many of <paramref name="files"/> it has.</returns>
+    private async Task<(SdCardLogSession Log, ImportChannelHints Hints, int Logs)> ParseDownloadAsync(
+        IStreamingDevice device, string fileName, IReadOnlyList<DownloadedLog> files,
         SdCardDeviceConfiguration deviceConfig, ParseFeedback feedback, CancellationToken ct)
     {
         _logger.Information(
@@ -318,11 +381,9 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         var options = new SdCardParseOptions
         {
-            Progress = feedback,
             ConfigurationOverride = deviceConfig,
-            // Core reads no time from the name of a later part (#1638).
-            SessionStartTime = SdCardLogPart.Of(logName)?.RecordingStart,
         };
+        var logs = files.Count;
 
         var recorded = _channelStore.Find(device.DeviceSerialNo, fileName, NameIsUnique);
         SdCardLogSession log;
@@ -348,7 +409,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 _channelStore.Bind(device.DeviceSerialNo, fileName, recorded);
             }
 
-            return (named, recordedHints);
+            return (named, recordedHints, logs);
         }
 
         // Two folders hold this name, or the name of the recording this is a part of, and neither
@@ -371,15 +432,38 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
             log = await ParseAsync(options with { ConfigurationOverride = deviceConfig with { FullScaleCount = 0 } });
         }
 
-        return (log, new ImportChannelHints(SameNameInAnotherFolder: countsOnly));
+        return (log, new ImportChannelHints(SameNameInAnotherFolder: countsOnly), logs);
 
         bool NameIsUnique(string name) => device.SdCardFiles.Count(f =>
             string.Equals(f.FileName, name, StringComparison.OrdinalIgnoreCase)) <= 1;
 
-        Task<SdCardLogSession> ParseAsync(SdCardParseOptions parseOptions)
+        async Task<SdCardLogSession> ParseAsync(SdCardParseOptions parseOptions)
         {
-            file.Position = 0;
-            return SdCardLogFile.ParseAsync(file, logName, parseOptions, ct);
+            var parts = new List<SdCardLogSession>();
+            foreach (var (file, index) in files.Take(logs).Select((file, index) => (file, index)))
+            {
+                file.Content.Position = 0;
+                parts.Add(await SdCardLogFile.ParseAsync(file.Content, file.Name, parseOptions with
+                {
+                    Progress = feedback.ForLog(index),
+                    // Core reads no time from the name of a later part (#1638).
+                    SessionStartTime = SdCardLogPart.Of(file.Name)?.RecordingStart,
+                }, ct));
+            }
+
+            try
+            {
+                return SdCardLogFile.Join(parts);
+            }
+            catch (ArgumentException ex) when (parts.Count > 1)
+            {
+                // Not one recording after all, or no clock to place the later logs with. They stay on the list, and each
+                // one can be imported on its own.
+                _logger.Warning(ex, $"The logs after '{fileName}' cannot be joined to it, so only that one is imported.");
+                logs = 1;
+                feedback.KeepOnlyFirst();
+                return parts[0];
+            }
         }
     }
 
@@ -419,13 +503,48 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     // Progress<T> posts asynchronously and could deliver the last report after the dialog.
     // Core reads the file while Samples is enumerated. Capture each report inline and use
     // the final one, including when a channel-width check causes a second parse.
-    internal sealed class ParseFeedback : IProgress<SdCardParseProgress>
+    /// <param name="sizes">The size of each log of the recording. One log needs none: Core says it.</param>
+    internal sealed class ParseFeedback(params long[] sizes) : IProgress<SdCardParseProgress>
     {
-        public SdCardParseProgress? Latest { get; private set; }
-        public void Report(SdCardParseProgress value) => Latest = value;
+        private readonly SdCardParseProgress?[] _latest = new SdCardParseProgress?[Math.Max(1, sizes.Length)];
+        private int _count = Math.Max(1, sizes.Length);
+        private int _reading;
 
-        /// <summary>How much of the log is read, or null when its size is not known.</summary>
-        internal int? Percent => Latest is { TotalBytes: > 0 } at ? ImportProgress.PercentOf(at.BytesRead, at.TotalBytes) : null;
+        /// <summary>The log of a file of its own, or the first one of a recording.</summary>
+        public void Report(SdCardParseProgress value) => Report(0, value);
+
+        internal IProgress<SdCardParseProgress> ForLog(int index) => new OneLog(this, index);
+
+        /// <summary>The later logs could not be joined, so what they reported is not about this import.</summary>
+        internal void KeepOnlyFirst() => _count = 1;
+
+        /// <summary>A log ends inside of a record.</summary>
+        internal bool TruncatedFinalRow => _latest.Take(_count).Any(log => log?.TruncatedFinalRow == true);
+
+        internal int RowsSkipped => _latest.Take(_count).Sum(log => log?.RowsSkipped ?? 0);
+
+        /// <summary>How much of the recording is read, or null when its size is not known.</summary>
+        internal int? Percent
+        {
+            get
+            {
+                if (_latest[_reading] is not { TotalBytes: > 0 } at) { return null; }
+                return _count == 1
+                    ? ImportProgress.PercentOf(at.BytesRead, at.TotalBytes)
+                    : ImportProgress.PercentOf(sizes.Take(_reading).Sum() + at.BytesRead, sizes.Sum());
+            }
+        }
+
+        private void Report(int log, SdCardParseProgress value)
+        {
+            _latest[log] = value;
+            _reading = Math.Min(log, _count - 1);
+        }
+
+        private sealed class OneLog(ParseFeedback all, int index) : IProgress<SdCardParseProgress>
+        {
+            public void Report(SdCardParseProgress value) => all.Report(index, value);
+        }
     }
 
     /// <summary>
@@ -502,8 +621,8 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
 
         WarnAboutLosses(logSession.FileName, session, writer, timestampQuality);
 
-        var truncated = feedback?.Latest?.TruncatedFinalRow == true;
-        var skipped = feedback?.Latest?.RowsSkipped ?? 0;
+        var truncated = feedback?.TruncatedFinalRow == true;
+        var skipped = feedback?.RowsSkipped ?? 0;
         if (truncated || skipped > 0)
         {
             _logger.Warning($"Incomplete SD card file '{logSession.FileName}'. " +
@@ -643,6 +762,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
                 writer.AnalogSource == AnalogChannelSource.Position ? SdCardImportGuidance.AnalogNamesByPosition : null,
                 writer.NaNDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 SdCardLogPart.Of(logSession.FileName) != null ? SdCardImportGuidance.LaterPartOfARecording : null,
+                hints.Source is { LaterParts.Count: > 0 and var later } ? SdCardImportGuidance.PartsJoined(later + 1) : null,
                 replaced.Count > 0 ? SdCardImportGuidance.IncompleteImportReplaced : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished),
         };
@@ -1050,6 +1170,15 @@ public sealed record SdCardImportResult
     /// their scale or unit (#1345), so an Import All must name the log beside it.
     /// </summary>
     public bool GuidanceNamesFile { get; init; }
+
+    /// <summary>The paths of the later logs of the same recording that the session has too.</summary>
+    public IReadOnlyList<string> LaterParts { get; init; } = [];
+
+    /// <summary>
+    /// Why the next later log of the recording could not be downloaded, so that the session has only the logs before it, or
+    /// <c>null</c>.
+    /// </summary>
+    internal Exception? LaterPartFailure { get; init; }
 
     /// <summary>Core discarded an incomplete final record. Keep all preceding complete samples.</summary>
     public bool TruncatedFinalRow { get; init; }

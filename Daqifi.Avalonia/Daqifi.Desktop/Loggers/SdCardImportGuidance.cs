@@ -58,6 +58,11 @@ internal static class SdCardImportGuidance
         + "part. Its times start at the start of the recording, because the log does not say when the part began. "
         + "Some seconds of readings between two parts can be missing, because the device can lose them when it changes to a new log.";
 
+    /// <summary>The device split the recording, and the app put it together by the clock of the device.</summary>
+    internal static string PartsJoined(int logs) =>
+        $"The device split this recording into {logs} logs. They are one recording in the app. "
+        + "Some seconds of readings between two logs can be missing, because the device can lose them when it changes to a new log.";
+
     /// <summary>The new session has all samples of the earlier one (#1209).</summary>
     internal const string IncompleteImportReplaced =
         "The earlier incomplete import of this log was removed.";

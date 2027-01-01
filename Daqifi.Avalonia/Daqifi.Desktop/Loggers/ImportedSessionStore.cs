@@ -1,3 +1,4 @@
+using System.Globalization;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -12,7 +13,29 @@ namespace Daqifi.Desktop.Loggers;
 /// <param name="DeviceSerial">The serial number of the device.</param>
 /// <param name="Path">The path on the card, <see cref="Models.SdCardFile.RelativePath"/>: two folders can hold logs of one name (#1085).</param>
 /// <param name="Bytes">The size of the downloaded log. The list of the card gives the same number, until the log changes (#1286).</param>
-internal sealed record SdCardLogSource(string DeviceSerial, string Path, long Bytes);
+internal sealed record SdCardLogSource(string DeviceSerial, string Path, long Bytes)
+{
+    /// <summary>The later logs of the same recording that are in the same session, in their order.</summary>
+    internal IReadOnlyList<(string Path, long Bytes)> LaterParts { get; init; } = [];
+
+    /// <summary><see cref="LaterParts"/> as <see cref="LoggingSession.SourceLogLaterParts"/> keeps them, or null without one.</summary>
+    internal string? LaterPartsText => LaterParts.Count == 0
+        ? null
+        : string.Join('\n', LaterParts.Select(part => string.Create(CultureInfo.InvariantCulture, $"{part.Bytes} {part.Path}")));
+
+    /// <summary>Reads <see cref="LaterPartsText"/>. A line that it cannot read is left out: that log then counts as not imported.</summary>
+    internal static IEnumerable<(string Path, long Bytes)> ReadLaterParts(string? text)
+    {
+        foreach (var line in (text ?? string.Empty).Split('\n'))
+        {
+            if (line.Split(' ', 2) is [var size, { Length: > 0 } path]
+                && long.TryParse(size, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes))
+            {
+                yield return (path, bytes);
+            }
+        }
+    }
+}
 
 /// <summary>
 /// The database side of an import, of an SD card log or of a CSV export: it makes the session row,
@@ -68,6 +91,7 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
             SourceDeviceSerial = source?.DeviceSerial,
             SourceLogPath = source?.Path,
             SourceLogBytes = source?.Bytes,
+            SourceLogLaterParts = source?.LaterPartsText,
             UtcOffsetMinutes = LoggingSession.ToOffsetMinutes(utcOffset),
 
             // Committed before a single sample is parsed, so from this moment until the import
@@ -122,10 +146,10 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         using var context = loggingContext.CreateDbContext();
         return context.Sessions
             .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.SourceLogPath != null && s.SourceLogBytes != null)
-            .Select(s => new { s.SourceDeviceSerial, s.SourceLogPath, s.SessionStart, s.SourceLogBytes })
+            .Select(s => new { s.SourceDeviceSerial, s.SourceLogPath, s.SessionStart, s.SourceLogBytes, s.SourceLogLaterParts })
             .AsEnumerable()
             .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
-            .Select(s => (s.SourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value))
+            .SelectMany(s => LogsOf(s.SourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value, s.SourceLogLaterParts))
             .ToHashSet();
     }
 
@@ -145,12 +169,16 @@ internal sealed class ImportedSessionStore(IDbContextFactory<LoggingContext> log
         using var context = loggingContext.CreateDbContext();
         return context.Sessions
             .Where(s => s.Status == SessionStatus.Complete && !s.AnalogValuesAreRawCounts && s.PartialSourceLogPath != null && s.SourceLogBytes != null)
-            .Select(s => new { s.SourceDeviceSerial, s.PartialSourceLogPath, s.SessionStart, s.SourceLogBytes })
+            .Select(s => new { s.SourceDeviceSerial, s.PartialSourceLogPath, s.SessionStart, s.SourceLogBytes, s.SourceLogLaterParts })
             .AsEnumerable()
             .Where(s => DeviceSerials.SameDevice(s.SourceDeviceSerial, serial))
-            .Select(s => (s.PartialSourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value))
+            .SelectMany(s => LogsOf(s.PartialSourceLogPath!, s.SessionStart, s.SourceLogBytes!.Value, s.SourceLogLaterParts))
             .ToHashSet();
     }
+
+    /// <summary>Each log that one session holds. The name of a later part has the start of the recording too.</summary>
+    private static IEnumerable<(string Path, DateTime Start, long Bytes)> LogsOf(string path, DateTime start, long bytes, string? laterParts) =>
+        SdCardLogSource.ReadLaterParts(laterParts).Select(part => (part.Path, start, part.Bytes)).Prepend((path, start, bytes));
 
     /// <summary>Commits <paramref name="batch"/> and what it changes in the session, in one transaction.</summary>
     /// <param name="session">The session the import created.</param>

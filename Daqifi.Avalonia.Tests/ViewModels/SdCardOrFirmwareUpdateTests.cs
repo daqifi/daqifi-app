@@ -422,7 +422,7 @@ public sealed class SdCardOrFirmwareUpdateTests : IDisposable
         public void End() => _end.TrySetException(new IOException("the end of the test"));
 
         public Task<SdCardImportResult> ImportFromDeviceAsync(
-            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default)
+            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default, IReadOnlyList<string>? laterParts = null)
         {
             Interlocked.Increment(ref _starts);
             return _end.Task;

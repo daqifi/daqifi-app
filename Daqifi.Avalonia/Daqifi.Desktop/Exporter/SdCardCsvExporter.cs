@@ -55,7 +55,7 @@ internal sealed class SdCardCsvExporter
 
     /// <summary>
     /// Downloads <paramref name="fileName"/> from <paramref name="device"/> and writes it as CSV to
-    /// <paramref name="csvPath"/>.
+    /// <paramref name="csvPath"/>, with the later logs of the same recording when <paramref name="laterParts"/> names them.
     /// </summary>
     /// <returns>
     /// What the import said about the log. When <see cref="SdCardImportResult.SessionPersisted"/> is
@@ -67,7 +67,8 @@ internal sealed class SdCardCsvExporter
         string fileName,
         string csvPath,
         IProgress<ImportProgress>? progress,
-        CancellationToken ct)
+        CancellationToken ct,
+        IReadOnlyList<string>? laterParts = null)
     {
         var folder = Path.Combine(_workRoot, WorkFolderPrefix + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -82,7 +83,7 @@ internal sealed class SdCardCsvExporter
             }
 
             var result = await new SdCardSessionImporter(contexts, _downloadStallTimeout, _logger, _channelStore)
-                .ImportFromDeviceAsync(device, fileName, progress, ct);
+                .ImportFromDeviceAsync(device, fileName, progress, ct, laterParts);
             if (!result.SessionPersisted)
             {
                 return result;
