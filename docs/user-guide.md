@@ -133,7 +133,9 @@ An alarm can also switch a digital output, for example to start a fan while a mo
 
 ![An alarm that sets DIO3 to HIGH](images/user-guide/alarm-output.png)
 
-Tick **Start a recording** to record each time the alarm goes off. An alarm works only while the app streams. If the connection breaks or the app crashes, the device keeps the last level. When a device stops answering while an alarm controls its output, the app can't switch the output back. It then shows **UNKNOWN** for the output, and a notice says which level it possibly still has. Do not use an alarm where a failure can hurt somebody.
+Tick **Start a recording** to record each time the alarm goes off. An alarm works only while the app streams. If the connection breaks or the app crashes, the device keeps the last level. When a device stops answering while an alarm controls its output, the app can't switch the output back. It then shows **UNKNOWN** for the output, and a notice says which level it possibly still has, for example "DIO4 is possibly still HIGH". Check what is connected to that output. Do not use an alarm where a failure can hurt somebody.
+
+Keep at least one input of a device on when an alarm switches its output. Without one, the app notices a power cut only after **STOP**, when it asks the device for the level. If no answer comes, the output shows **UNKNOWN**, and the notice follows after some seconds.
 
 ### Math channels
 
