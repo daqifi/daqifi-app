@@ -375,6 +375,13 @@ public interface IStreamingDevice : IDevice
     bool IsStreamSilent => false;
 
     /// <summary>
+    /// Asks the board which level it drives on <paramref name="pin"/>. Null when it gives no clear answer. A board that
+    /// streams or logs takes no question, so the caller waits for the end of that.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    Task<bool?> AskForLevelAsync(DigitalChannel pin) => Task.FromResult<bool?>(pin.IsDigitalOn);
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     /// <param name="fileName">
