@@ -36,7 +36,7 @@
         <StackPanel Grid.Row="1" Grid.Column="1" Margin="10,14,0,0">
             <RadioButton x:Name="KeepExistingRadio" Content="{Binding KeepExistingText}"
                          IsChecked="True" Margin="0,6" FontSize="13" Foreground="{StaticResource TextPrimary}"/>
-            <RadioButton x:Name="SwitchToNewRadio" Content="{Binding SwitchToNewText}"
+            <RadioButton x:Name="SwitchToNewRadio" Content="{Binding SwitchToNewText}" IsEnabled="{Binding CanSwitch}"
                          Margin="0,6" FontSize="13" Foreground="{StaticResource TextPrimary}"/>
         </StackPanel>
 

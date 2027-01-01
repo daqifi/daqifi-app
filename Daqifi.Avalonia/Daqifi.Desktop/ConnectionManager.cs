@@ -432,6 +432,7 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     private async Task<DAQiFiConnectionStatus> RunConnectAttempt(IStreamingDevice device)
     {
+        IDisposable? startsHeld = null;
         try
         {
             // Never let a user-initiated USB connect (or a discovery-driven one) open the COM port
@@ -481,13 +482,20 @@ public partial class ConnectionManager : ObservableObject
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
-                        // A board takes USB and WiFi at the same time, so the old connection goes only when the new
-                        // one is there (INV-CON-4). Not during a stream or a log: the new connect would take it for
-                        // the work of another program. And a link of the same kind takes one connection.
-                        if (duplicate.ExistingDevice is AbstractStreamingDevice { IsStreaming: false, IsLoggingToSdCard: false } existing
-                            && existing.ConnectionType != device.ConnectionType)
+                        // A switch would end the stream or the recording. The question does not offer it then, but a
+                        // stream can start while the question is open. From here on none can start: the new connection
+                        // stops any stream of the board while it initializes.
+                        if (duplicate.ExistingDevice is AbstractStreamingDevice existing)
                         {
-                            replaced = existing;
+                            startsHeld = existing.TryHoldStarts();
+                            if (startsHeld is null) { return DAQiFiConnectionStatus.AlreadyConnected; }
+                        }
+
+                        // A board takes USB and WiFi at the same time, so the old connection goes only when the new
+                        // one is there (INV-CON-4). A link of the same kind takes one connection.
+                        if (duplicate.ExistingDevice.ConnectionType != device.ConnectionType)
+                        {
+                            replaced = duplicate.ExistingDevice;
                         }
                         else
                         {
@@ -509,7 +517,7 @@ public partial class ConnectionManager : ObservableObject
 
             // The old connection goes only when the new one holds and reports its loss (INV-CON-4). Another board
             // replaces nothing.
-            if (replaced is not null && CheckForDuplicateDevice(device)?.ExistingDevice == replaced)
+            if (replaced is not null && ConnectedTwinOf(device) == replaced)
             {
                 SubscribeDeviceEvents(device);
                 if (!device.IsConnected)
@@ -521,8 +529,9 @@ public partial class ConnectionManager : ObservableObject
                     return DAQiFiConnectionStatus.Error;
                 }
 
-                // A firmware update that began meanwhile keeps the old one, and the check below then ends the new one.
-                Disconnect(replaced);
+                // A firmware update that began meanwhile keeps the old one, as a run does, and the check below then
+                // ends the new one.
+                if (!IsInUse(replaced)) { Disconnect(replaced); }
             }
 
             // Check again after connection (in case serial number wasn't available before connect)
@@ -624,6 +633,10 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Error(ex, "Failed to Connect in Connection");
             return DAQiFiConnectionStatus.Error;
+        }
+        finally
+        {
+            startsHeld?.Dispose();
         }
     }
 
@@ -1585,8 +1598,7 @@ public partial class ConnectionManager : ObservableObject
             return null;
         }
 
-        var existingDevice = ConnectedDevices.FirstOrDefault(d =>
-            DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(candidateIdentity));
+        var existingDevice = ConnectedTwinOf(newDevice);
 
         if (existingDevice == null)
         {
@@ -1603,6 +1615,19 @@ public partial class ConnectionManager : ObservableObject
         return new DuplicateDeviceCheckResult(
             existingDevice, existingDeviceInterface, newDevice, newDeviceInterface);
     }
+
+    /// <summary>The connected device that is the same board as <paramref name="device"/>, over this or another link.</summary>
+    internal IStreamingDevice? ConnectedTwinOf(IStreamingDevice device)
+    {
+        var identity = DeviceIdentity.Create(device.DeviceSerialNo, device.MacAddress);
+        return identity.IsEmpty
+            ? null
+            : ConnectedDevices.FirstOrDefault(d => DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(identity));
+    }
+
+    /// <summary>Whether the board streams to this app, or records to its SD card for it.</summary>
+    internal static bool IsInUse(IStreamingDevice device) =>
+        device is AbstractStreamingDevice { IsStreaming: true } or AbstractStreamingDevice { IsLoggingToSdCard: true };
 }
 
 /// <summary>

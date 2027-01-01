@@ -215,6 +215,27 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
             viewModel.Value.WiFiConnectError);
     }
 
+    /// <summary>A failed switch to WiFi kept the USB link, so the advice to connect over USB is wrong then.</summary>
+    [Fact]
+    public async Task A_switch_that_fails_says_that_the_board_is_still_connected()
+    {
+        using var viewModel = CreateViewModel();
+        var manager = (ConnectionManager)typeof(ConnectionDialogViewModel)
+            .GetField("_connectionManager", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(viewModel.Value)!;
+        var usb = new DroppableTestDevice("SN-TEST-1", ConnectionType.Usb) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(usb)).IsConnected);
+        ReplaceConnect(viewModel.Value, DAQiFiConnectionStatus.Error);
+        var wifi = WiFiDevice("Bench board");
+        wifi.DeviceSerialNo = "SN-TEST-1";
+
+        await viewModel.Value.ConnectCommand.ExecuteAsync(new[] { wifi });
+
+        Assert.Equal(
+            "Could not connect to 'Bench board' over WiFi. It is still connected over USB. " +
+            "To try again, wait 1 minute and click Connect.",
+            viewModel.Value.WiFiConnectError);
+    }
+
     [Fact]
     public async Task A_connect_that_works_closes_the_dialog_and_clears_the_last_error()
     {

@@ -167,15 +167,13 @@ public class ConnectionManagerConnectResultTests
 
     /// <summary>INV-CON-4: a switch from USB to WiFi that fails leaves the user with the USB connection.</summary>
     [Theory]
-    [InlineData(ConnectionType.Usb, false, true)]
-    [InlineData(ConnectionType.Usb, true, false)] // its stream would be another program's to the new connect
-    [InlineData(ConnectionType.Wifi, false, false)] // the board takes one WiFi connection
-    public async Task A_switch_that_fails_keeps_the_old_connection(ConnectionType old, bool streams, bool keeps)
+    [InlineData(ConnectionType.Usb, true)]
+    [InlineData(ConnectionType.Wifi, false)] // the board takes one WiFi connection
+    public async Task A_switch_that_fails_keeps_the_old_connection(ConnectionType old, bool keeps)
     {
         var manager = NewManager();
         var existing = new DroppableTestDevice("SN-DUP", old) { PretendConnectSucceeds = true };
         Assert.True((await manager.Connect(existing)).IsConnected);
-        existing.IsStreaming = streams;
         manager.DuplicateDeviceHandler = _ => Task.FromResult(DuplicateDeviceAction.SwitchToNew);
 
         var result = await manager.Connect(new DroppableTestDevice("SN-DUP"));
@@ -183,6 +181,74 @@ public class ConnectionManagerConnectResultTests
         Assert.Equal(DAQiFiConnectionStatus.Error, result.Status);
         Assert.Equal(keeps, existing.IsConnected);
         Assert.Equal(keeps ? [existing] : [], manager.ConnectedDevices);
+    }
+
+    /// <summary>INV-CON-4: a switch never ends a stream or a recording, whichever link the new connection uses.</summary>
+    [Theory]
+    [InlineData(ConnectionType.Usb)]
+    [InlineData(ConnectionType.Wifi)]
+    public async Task A_switch_does_not_end_a_stream(ConnectionType old)
+    {
+        var manager = NewManager();
+        var existing = new DroppableTestDevice("SN-DUP", old) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(existing)).IsConnected);
+        manager.DuplicateDeviceHandler = _ =>
+        {
+            existing.IsStreaming = true; // while the question is open
+            return Task.FromResult(DuplicateDeviceAction.SwitchToNew);
+        };
+        var other = new DroppableTestDevice("SN-DUP") { PretendConnectSucceeds = true };
+
+        var result = await manager.Connect(other);
+
+        Assert.Equal(DAQiFiConnectionStatus.AlreadyConnected, result.Status);
+        Assert.True(existing.IsStreaming);
+        Assert.False(other.IsConnected);
+        Assert.Equal([existing], manager.ConnectedDevices);
+    }
+
+    /// <summary>The new connection stops any stream of the board while it opens, so none can start then.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_stream_cannot_start_during_a_switch(bool works)
+    {
+        var manager = NewManager();
+        var existing = new DroppableTestDevice("SN-DUP", ConnectionType.Usb) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(existing)).IsConnected);
+        manager.DuplicateDeviceHandler = _ => Task.FromResult(DuplicateDeviceAction.SwitchToNew);
+        var other = new DroppableTestDevice("SN-DUP") { PretendConnectSucceeds = works, ConnectGate = new() };
+
+        var switching = manager.Connect(other);
+        await other.ConnectEntered.Task;
+        var refusal = Assert.Throws<CaptureStartBlockedException>(existing.InitializeStreaming);
+        other.ConnectGate.SetResult();
+        await switching;
+
+        Assert.Equal("The connection of the device is being changed. Try again in a moment.", refusal.Message);
+        Assert.Equal([works ? other : existing], manager.ConnectedDevices);
+        existing.TryHoldStarts()!.Dispose(); // free again
+    }
+
+    /// <summary>INV-CON-4, should a run be there all the same when the new connection is ready.</summary>
+    [Fact]
+    public async Task A_stream_that_starts_during_a_switch_goes_on()
+    {
+        var manager = NewManager();
+        var existing = new DroppableTestDevice("SN-DUP", ConnectionType.Usb) { PretendConnectSucceeds = true };
+        Assert.True((await manager.Connect(existing)).IsConnected);
+        manager.DuplicateDeviceHandler = _ => Task.FromResult(DuplicateDeviceAction.SwitchToNew);
+        var other = new DroppableTestDevice("SN-DUP") { PretendConnectSucceeds = true, ConnectGate = new() };
+
+        var switching = manager.Connect(other);
+        await other.ConnectEntered.Task;
+        existing.IsStreaming = true;
+        other.ConnectGate.SetResult();
+
+        Assert.Equal(DAQiFiConnectionStatus.AlreadyConnected, (await switching).Status);
+        Assert.True(existing.IsConnected);
+        Assert.False(other.IsConnected);
+        Assert.Equal([existing], manager.ConnectedDevices);
     }
 
     /// <summary>INV-CON-4: a new connection that is lost as soon as it is there replaces nothing.</summary>
