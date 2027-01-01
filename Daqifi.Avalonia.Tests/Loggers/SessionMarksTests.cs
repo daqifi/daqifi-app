@@ -67,6 +67,28 @@ public sealed class SessionMarksTests : IDisposable
         Assert.InRange(second.Ticks - first.Ticks, 1, session.Duration!.Value.Ticks);
     }
 
+    /// <summary>INV-AI-9: a part of a test is no pass after a restart of the app either.</summary>
+    [Fact]
+    public async Task The_early_end_of_a_test_is_there_after_a_restart()
+    {
+        _manager.IsPreview = false;
+        _manager.Active = true;
+        Feed(0, 1, 2);
+        var session = _manager.Session;
+        await _manager.PersistTestEndAsync(session, "The app closed before the end of the test.");
+        await Stop();
+        Assert.Equal("The app closed before the end of the test.", Stored().Facts.TestEndedEarly);
+
+        await _manager.PersistTestEndAsync(session, null);
+        Assert.True(Stored().Facts.IsWhole);
+
+        Daqifi.SignalLab.DatabaseRecording Stored()
+        {
+            using var context = _contexts.CreateDbContext();
+            return new(context.Sessions.Single(s => s.ID == session.ID), _contexts);
+        }
+    }
+
     [Fact]
     public async Task The_user_names_adds_and_deletes_a_marker_of_a_session()
     {
@@ -331,7 +353,7 @@ public sealed class SessionMarksTests : IDisposable
         DatabaseMigrator.ApplyMigrations(contexts, old);
         using var after = contexts.CreateDbContext();
         after.Database.ExecuteSqlRaw("INSERT INTO Sessions (ID, SessionStart, Name, Status) VALUES (2, '2026-01-01 00:00:00', 'Older build', 0);");
-        Assert.All(after.Sessions.ToList(), session => Assert.Equal((null, null), (session.Marks, session.PartialSourceLogPath)));
+        Assert.All(after.Sessions.ToList(), session => Assert.Equal((null, null, null), (session.Marks, session.PartialSourceLogPath, session.TestEndedEarly)));
     }
 
     private void Feed(params uint[] periodsFromStart)

@@ -1674,6 +1674,18 @@ public partial class LoggingManager : ObservableObject
             .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Name, stored), cancellationToken);
     }
 
+    /// <summary>Keeps why the test of a recording ended early, or null for one that ran to its end (<see cref="LoggingSession.TestEndedEarly"/>).</summary>
+    // Downstream-only: no upstream counterpart.
+    internal async Task PersistTestEndAsync(LoggingSession session, string? why)
+    {
+        await using var context = await _loggingContext.CreateDbContextAsync();
+        await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource);
+        await context.Sessions
+            .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
+            .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.TestEndedEarly, why));
+        session.TestEndedEarly = why;
+    }
+
     /// <summary>
     /// Persists <see cref="LoggingSession.SampleCount"/> for the given session
     /// by running a single COUNT against the Samples table. Called when a

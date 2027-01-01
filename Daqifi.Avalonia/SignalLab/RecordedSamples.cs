@@ -38,7 +38,8 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
 
     public RecordingFacts Facts => new(
         session.Name, session.SessionStart, session.Status == SessionStatus.Complete,
-        session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds) : string.Empty);
+        session.HasGaps ? LoggingSession.DescribeGaps(session.GapCount!.Value, session.MissingSeconds) : string.Empty,
+        session.TestEndedEarly ?? string.Empty);
 
     /// <inheritdoc />
     public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)

@@ -50,6 +50,20 @@ public sealed class AssistantOutputsTests : IDisposable
     }
 
     [Fact]
+    public void An_output_that_fails_does_not_keep_the_next_one_on()
+    {
+        var next = _device.AddDigitalChannel(1, "DIO1");
+        next.IsOutput = true;
+        _outputs.Set(_pin, isHigh: true, after: false, "DIO0 of Bench");
+        _outputs.Set(next, isHigh: true, after: false);
+        _pin.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(DigitalChannel.IsDigitalOn)) { throw new InvalidOperationException(); } };
+
+        Assert.Equal(["DIO0 of Bench (HIGH)"], _outputs.Release());
+
+        Assert.False(next.IsDigitalOn);
+    }
+
+    [Fact]
     public void A_pin_that_is_an_input_now_stays_one()
     {
         _outputs.Set(_pin, isHigh: true, after: false);

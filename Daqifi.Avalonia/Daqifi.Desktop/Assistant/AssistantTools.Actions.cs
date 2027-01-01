@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Common.Loggers;
 using System.Diagnostics;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
@@ -343,43 +344,61 @@ internal sealed partial class AssistantTools
     // Outputs
 
     /// <summary>The output, if the app may switch it. An input is never made an output here.</summary>
-    private DigitalChannel FindOutput(string id, IReadOnlyList<LiveChannel> all)
+    private PlannedOutput FindOutput(string id, IReadOnlyList<LiveChannel> all)
     {
         var found = FindLive(id, all);
         if (found.Channel is not DigitalChannel pin) { throw new AssistantRefusal($"{found.Id} is not digital."); }
         if (!pin.IsOutput) { throw new AssistantRefusal($"{found.Id} is an input. Only the person can make it an output, on the Channels tab. Ask them, because something can drive this pin."); }
         if (pin.IsPwmEnabled) { throw new AssistantRefusal($"{found.Id} gives PWM. Ask the person to turn that off first."); }
         if (Alarms.Alarms.FirstOrDefault(a => a.IsOn && a.Definition.Output is { } output && output.Pin == AlarmOutputs.KeyOf(pin)) is { } alarm) { throw new AssistantRefusal($"The alarm of {alarm.Name} switches {found.Id}. Two must not switch one output."); }
-        return pin;
+        return new PlannedOutput(found.Id, pin, found.Device);
+    }
+
+    /// <summary>An output of one board. Another board in its place is another output, also with the same name and pin.</summary>
+    private sealed record PlannedOutput(string Id, DigitalChannel Pin, IStreamingDevice Device)
+    {
+        /// <summary>For a question: two boards have pins with the same names.</summary>
+        public string Name { get; } = $"{(Pin.Name == Pin.PhysicalName ? Pin.Name : $"{Pin.Name} ({Pin.PhysicalName})")} of {DeviceLabels.For(Device)}";
+
+        public bool IsSameAs(PlannedOutput other) => ReferenceEquals(Pin, other.Pin) && ReferenceEquals(Device, other.Device);
+
+        public bool CanSwitch => Pin.IsOutput && !Pin.IsPwmEnabled;
     }
 
     public Task<object> SetOutputAsync(SetOutputArgs args, CancellationToken cancellationToken) => Work("Switch an output", async work =>
     {
-        var pin = FindOutput(args.Output, LiveChannels());
+        var output = FindOutput(args.Output, LiveChannels());
         await access.AskAsync(work, new AssistantQuestion("Switch an output?",
-            [$"{NameOf(pin)} goes to {Written(args.Level)} now.", $"It goes to {Written(args.LevelAfter)} when you press STOP or the assistant disconnects."], $"SET {Written(args.Level)}", false));
-        // The person can have changed it during the question.
-        if (!pin.IsOutput || pin.IsPwmEnabled || !access.Outputs.Set(pin, args.Level == OutputLevel.High, args.LevelAfter == OutputLevel.High)) { throw new AssistantRefusal($"{NameOf(pin)} did not switch: it is no output any more, or the board is gone."); }
-        return ($"{NameOf(pin)} is {Written(args.Level)}.", null);
+            [$"{output.Name} goes to {Written(args.Level)} now.", $"It goes to {Written(args.LevelAfter)} when you press STOP or the assistant disconnects."], $"SET {Written(args.Level)}", false));
+        // The yes is for this board. The person can have changed the pin or the board during the question.
+        if (!FindOutput(args.Output, LiveChannels()).IsSameAs(output)) { throw new AssistantRefusal(BoardsChanged); }
+        if (!access.Outputs.Set(output.Pin, args.Level == OutputLevel.High, args.LevelAfter == OutputLevel.High, output.Name)) { throw new AssistantRefusal($"{output.Name} did not switch: the board is gone."); }
+        return ($"{output.Name} is {Written(args.Level)}.", null);
     }, cancellationToken);
 
-    private static string NameOf(IChannel channel) => channel.Name == channel.PhysicalName ? channel.Name : $"{channel.Name} ({channel.PhysicalName})";
+    private const string BoardsChanged = "The boards changed during the question, so nothing was done. Look at the channels again.";
 
     // A test
 
-    private sealed record PlannedStep(double At, DigitalChannel Output, OutputLevel Level);
+    private sealed record PlannedStep(double At, PlannedOutput Output, OutputLevel Level);
 
     private sealed record Plan(
-        string Name, IReadOnlyList<LiveChannel> Inputs, double Seconds, IReadOnlyList<PlannedStep> Steps, IReadOnlyDictionary<DigitalChannel, OutputLevel> After, IReadOnlyList<LimitArg> Limits)
+        string Name, IReadOnlyList<LiveChannel> Inputs, double Seconds, IReadOnlyList<PlannedStep> Steps, IReadOnlyDictionary<PlannedOutput, OutputLevel> After, IReadOnlyList<LimitArg> Limits)
     {
         /// <summary>Each thing that the test does, for the question.</summary>
         public IReadOnlyList<string> Lines =>
         [
             $"Record {string.Join(", ", Inputs.Select(c => c.Id))} for {Seconds:0.###} s",
-            .. Steps.Select(s => $"At {s.At:0.###} s: {NameOf(s.Output)} goes to {Written(s.Level)}"),
-            .. After.Select(a => $"After the test: {NameOf(a.Key)} goes to {Written(a.Value)}"),
+            .. Steps.Select(s => $"At {s.At:0.###} s: {s.Output.Name} goes to {Written(s.Level)}"),
+            .. After.Select(a => $"After the test: {a.Key.Name} goes to {Written(a.Value)}"),
             .. Limits.Select(l => $"Passes when {l.Channel} is {RangeOf(l)} {Inputs.First(c => c.Id == l.Channel).Unit}".TrimEnd()),
         ];
+
+        /// <summary>The same plan on the same boards. The text alone does not show a board that another one replaced.</summary>
+        public bool IsSameAs(Plan other) =>
+            Lines.SequenceEqual(other.Lines)
+            && Steps.Zip(other.Steps).All(s => s.First.Output.IsSameAs(s.Second.Output))
+            && Inputs.Zip(other.Inputs).All(c => ReferenceEquals(c.First.Channel, c.Second.Channel) && ReferenceEquals(c.First.Device, c.Second.Device));
     }
 
     private static string RangeOf(LimitArg limit) => (limit.Low, limit.High) switch
@@ -431,7 +450,7 @@ internal sealed partial class AssistantTools
             await access.AskAsync(work, new AssistantQuestion($"Run the test \"{plan.Name}\"?", plan.Lines, "RUN TEST", false));
             // Anything can have changed during the question, so each thing is looked up again.
             var now = MakePlan(args);
-            if (!now.Lines.SequenceEqual(plan.Lines)) { throw new AssistantRefusal("The boards changed during the question, so the test did not start. Look at the channels again."); }
+            if (!now.IsSameAs(plan)) { throw new AssistantRefusal(BoardsChanged); }
             plan = now;
         }
 
@@ -453,6 +472,8 @@ internal sealed partial class AssistantTools
         IReadOnlyList<string> left = [];
         try
         {
+            // What the recording says when the app closes in the middle.
+            await LoggingManager.Instance.PersistTestEndAsync(session, "The app closed before the end of the test.");
             foreach (var step in plan.Steps.Append(null))
             {
                 var until = step?.At ?? plan.Seconds;
@@ -464,25 +485,40 @@ internal sealed partial class AssistantTools
 
                 stop.ThrowIfCancellationRequested();
                 if (why.Length > 0 || step is null) { break; }
-                if (!step.Output.IsOutput || step.Output.IsPwmEnabled) { why = $"{NameOf(step.Output)} is no output any more."; break; }
+                if (!step.Output.CanSwitch) { why = $"{step.Output.Name} is no output any more."; break; }
                 var at = clock.Elapsed.TotalSeconds;
-                if (!access.Outputs.Set(step.Output, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High)) { why = $"The board of {NameOf(step.Output)} is gone."; break; }
-                switched.Add(new SwitchedOutput(NameOf(step.Output), step.Level, Math.Round(at, 3)));
-                Mark($"{NameOf(step.Output)} {Written(step.Level)}");
-                access.Note($"{NameOf(step.Output)} goes to {Written(step.Level)}");
+                if (!access.Outputs.Set(step.Output.Pin, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High, step.Output.Name)) { why = $"{step.Output.Name} did not switch: the board is gone."; break; }
+                switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3)));
+                Mark($"{step.Output.Id} {Written(step.Level)}");
+                access.Note($"{step.Output.Id} goes to {Written(step.Level)}");
             }
         }
         catch (OperationCanceledException)
         {
             why = "The person pressed STOP.";
         }
+        catch (Exception ex)
+        {
+            // The outputs and the recording must end as after each other test, so this goes on.
+            AppLogger.Instance.Error(ex, "A test of the AI assistant failed.");
+            why = "The app had an error. Its log has the details.";
+        }
 
         // Before the stream ends. After a STOP this finds nothing: the STOP has done it.
-        left = access.Outputs.Release(plan.After.Keys);
-        access.TellLeftOn(left);
-        var saved = await SaveRecordingAsync(session);
+        left = access.Outputs.Release(plan.After.Keys.Select(o => o.Pin));
+        LoggingSession? saved;
+        try
+        {
+            access.TellLeftOn(left);
+        }
+        finally
+        {
+            saved = await SaveRecordingAsync(session);
+        }
+
         var run = new TestRun { EndedEarly = why.Length > 0, WhyEarly = why.Length > 0 ? why : null, Outputs = switched, PossiblyStillOn = left };
         if (saved is null) { return ("The test ended and no sample was saved.", run with { EndedEarly = true, WhyEarly = why.Length > 0 ? why : "No sample was saved." }); }
+        await LoggingManager.Instance.PersistTestEndAsync(saved, why.Length > 0 ? why : null);
         run = run with { Recording = Describe(saved) };
         var (measured, test, set) = await Task.Run(() =>
         {
@@ -498,8 +534,6 @@ internal sealed partial class AssistantTools
             return (Measure(opened, opened.Signals, 0, DateTime.MaxValue.Ticks, CancellationToken.None), result, set);
         });
         if (set is not null) { KeepTest(saved, set); }
-        // What was not recorded was not checked. A limit that was passed is a fail, however short it was.
-        if (why.Length > 0 && test is { Verdict: "pass" }) { test = test with { Verdict = "incomplete", Warning = $"The test ended early. {why}" }; }
         run = run with { Measured = measured, Test = test };
         if (stop.IsCancellationRequested) { return ("The person stopped the test. What was recorded is saved.", run); }
         await shell.OpenImportedSessionAsync(saved);

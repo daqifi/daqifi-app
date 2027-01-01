@@ -1,0 +1,97 @@
+using Daqifi.Avalonia.Tests.Channels;
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.ViewModels;
+using Daqifi.Avalonia.Tests.Views;
+using Daqifi.Desktop.Assistant;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.ViewModels;
+using Daqifi.SignalLab;
+using Xunit;
+
+namespace Daqifi.Avalonia.Tests.Assistant;
+
+/// <summary>INV-AI-5 and INV-AI-7: a yes is for the output of the board in the question.</summary>
+[Collection(AppHostCollection.Name)]
+public sealed class AssistantToolsTests : IDisposable
+{
+    private readonly string _directory = Directory.CreateTempSubdirectory("dq-ai-").FullName;
+    private readonly DaqifiViewModel _shell;
+    private readonly AssistantViewModel _assistant;
+    private readonly AssistantTools _tools;
+    private readonly SignalLabEngine _engine = new();
+    private readonly List<CoreBackedBenchDevice> _boards = [];
+
+    public AssistantToolsTests()
+    {
+        Daqifi.Desktop.App.InitializeMobile();
+        _shell = new DaqifiViewModel(new NullDialogService()) { SignalLab = new SignalLabViewModel(_engine) };
+        _assistant = new AssistantViewModel(_shell, _directory, new RecordingAppLogger()) { UiThread = new TestUiThread { PostTo = run => run() } };
+        _tools = new AssistantTools(_shell, _assistant);
+    }
+
+    public void Dispose()
+    {
+        _shell.ConnectedDevices.Clear();
+        _assistant.Dispose();
+        _shell.Dispose();
+        _engine.Dispose();
+        foreach (var board in _boards) { board.Dispose(); }
+        try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
+    }
+
+    private DigitalChannel AddBoard(string name, string serial, int at = 0)
+    {
+        var board = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1) { DeviceSerialNo = serial, FriendlyName = name };
+        _boards.Add(board);
+        board.AddAnalogInput(0, "AI0");
+        var pin = board.AddDigitalChannel(0, "DIO0");
+        pin.IsOutput = true;
+        _shell.ConnectedDevices.Insert(at, board);
+        return pin;
+    }
+
+    private Task<object> SwitchAsync(string output) =>
+        _tools.SetOutputAsync(new SetOutputArgs { Output = output, Level = OutputLevel.High }, default);
+
+    private Task<object> TestAsync(string output) => _tools.RunTestAsync(new RunTestArgs
+    {
+        Name = "Pump", Channels = ["Oven: AI0"], DurationSeconds = 1, OutputSteps = [new OutputStep { AtSeconds = 0, Output = output, Level = OutputLevel.High }],
+    }, default);
+
+    [Fact]
+    public async Task The_question_names_the_board_of_the_pin()
+    {
+        var oven = AddBoard("Oven", "SN-1");
+        var pump = AddBoard("Pump rig", "SN-2", at: 1);
+
+        var asked = (ActionStatus)await SwitchAsync("Pump rig: DIO0");
+
+        Assert.Equal("DIO0 of Pump rig goes to HIGH now.", _assistant.Question!.Lines[0]);
+        _assistant.AnswerYesCommand.Execute(null);
+        Assert.Equal(ActionState.Done, ((ActionStatus)await _assistant.CheckWorkAsync(asked.ActionId, default)).State);
+        Assert.Equal((false, true), (oven.IsDigitalOn, pump.IsDigitalOn));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_yes_is_not_for_a_board_that_came_during_the_question(bool isTest)
+    {
+        var first = AddBoard("Oven", "SN-1");
+        AddBoard("Pump rig", "SN-3", at: 1);
+        var asked = (ActionStatus)await (isTest ? TestAsync("Oven: DIO0") : SwitchAsync("Oven: DIO0"));
+        Assert.Equal("DAQiFi shows a question. Tell the person to look at the app. Then call check_action.", asked.Message);
+        Assert.Contains(_assistant.Question!.Lines, line => line.Contains("DIO0 of Oven goes to HIGH", StringComparison.Ordinal));
+
+        // Another board with the same name and the same pins: the question would read the same.
+        _shell.ConnectedDevices.RemoveAt(0);
+        var second = AddBoard("Oven", "SN-2");
+        _assistant.AnswerYesCommand.Execute(null);
+
+        var end = (ActionStatus)await _assistant.CheckWorkAsync(asked.ActionId, default);
+        Assert.Equal(ActionState.Failed, end.State);
+        Assert.StartsWith("The boards changed during the question", end.Message, StringComparison.Ordinal);
+        Assert.Equal((false, false), (first.IsDigitalOn, second.IsDigitalOn));
+        Assert.False(_shell.IsRecording);
+    }
+}

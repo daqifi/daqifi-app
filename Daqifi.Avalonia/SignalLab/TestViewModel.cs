@@ -162,6 +162,7 @@ internal static class TestText
     {
         var parts = new List<string>();
         if (facts is { IsComplete: false }) { parts.Add("The recording is not complete, because its import stopped before the end."); }
+        if (facts is { TestEndedEarly.Length: > 0 }) { parts.Add($"The test ended early. {facts.TestEndedEarly}"); }
         if (facts is { Missing.Length: > 0 }) { parts.Add($"Samples are missing from the recording: {facts.Missing}."); }
         return string.Join(' ', parts);
     }

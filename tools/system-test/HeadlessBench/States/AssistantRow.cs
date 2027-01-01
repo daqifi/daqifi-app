@@ -15,6 +15,7 @@ internal static partial class HeadlessBench
     private static void RunAssistantRow(Window main, DaqifiViewModel shell)
     {
         const string row = "ASSISTANT";
+        var sawError = false;
         var link = AssistantLink.ToThisApp(() => "Claude");
         try
         {
@@ -92,7 +93,7 @@ internal static partial class HeadlessBench
             shell.Assistant.IsAllowed = true;
             PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
             var before = LoggingManager.Instance.LoggingSessions.Count;
-            waits = Ask("run_test", """{"name":"Long","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}]}""");
+            waits = Ask("run_test", """{"name":"Long","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
             Click(main, card.FindControl<Button>("Yes")!);
             sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
@@ -103,9 +104,31 @@ internal static partial class HeadlessBench
             Step(1, row, "stop-in-a-test", sawHigh && isLow && !shell.IsRecording && saved && after.Error is not null,
                 "the output was LOW at once, the recording is saved, and the assistant cannot connect", null);
 
-            // The board goes away in the middle of a test.
+            // INV-AI-9: each value was good, and a part of a test is no pass. Also when the person opens it again.
             shell.Assistant.IsAllowed = true;
             PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
+            var stopped = LoggingManager.Instance.LoggingSessions.Single(s => s.Name == "Long");
+            PumpUntil(() => stopped.TestEndedEarly?.Contains("STOP", StringComparison.Ordinal) == true, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Ask("show_recording", $$"""{"recordingId":{{stopped.ID}}}""");
+            shell.DbLogger.Lab.IsOpen = true;
+            PumpUntil(() => shell.DbLogger.Lab.Test is { Verdict: not null, Name: "Long" }, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            Step(1, row, "stopped-is-no-pass", shell.DbLogger.Lab.Test is { IsIncomplete: true, Name: "Long" },
+                $"Logged Data shows {shell.DbLogger.Lab.Test.VerdictText}: {shell.DbLogger.Lab.Test.Summary}", Capture(main, "assistant-5-incomplete"));
+
+            // An error of the app after a step: the output and the recording end.
+            before = LoggingManager.Instance.LoggingSessions.Count;
+            shell.Assistant.Lines.CollectionChanged += FailAtHigh;
+            waits = Ask("run_test", """{"name":"Error","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            var error = Finish(waits);
+            shell.Assistant.Lines.CollectionChanged -= FailAtHigh;
+            Step(1, row, "error-in-a-test", sawError && State(error) == "failed" && !pin.IsDigitalOn && !shell.IsRecording && shell.Assistant.IsConnected
+                && LoggingManager.Instance.LoggingSessions.Count == before + 1, $"{Message(error)} The output is LOW.", null);
+
+            // The board goes away in the middle of a test.
             waits = Ask("run_test", """{"name":"Lost","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
             Click(main, card.FindControl<Button>("Yes")!);
@@ -127,6 +150,13 @@ internal static partial class HeadlessBench
             shell.Assistant.IsAllowed = false;
             StopAndDisconnect(shell);
             link.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        }
+
+        void FailAtHigh(object? sender, System.Collections.Specialized.NotifyCollectionChangedEventArgs e)
+        {
+            if (sawError || e.NewItems?[0] is not string line || !line.Contains("goes to HIGH", StringComparison.Ordinal)) { return; }
+            sawError = true;
+            throw new InvalidOperationException("Made by HeadlessBench.");
         }
 
         (JsonElement? Value, string? Error) Ask(string tool, string arguments = "{}")

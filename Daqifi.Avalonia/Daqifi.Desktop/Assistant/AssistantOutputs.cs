@@ -1,5 +1,5 @@
 using Daqifi.Desktop.Channel;
-using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Common.Loggers;
 
 namespace Daqifi.Desktop.Assistant;
 
@@ -9,16 +9,17 @@ namespace Daqifi.Desktop.Assistant;
 /// </summary>
 internal sealed class AssistantOutputs
 {
-    private sealed record Held(bool Level, bool After);
+    private sealed record Held(bool Level, bool After, string Name);
 
     private readonly Dictionary<DigitalChannel, Held> _held = new(ReferenceEqualityComparer.Instance);
 
     public bool HasAny => _held.Count > 0;
 
     /// <summary>Gives the output a level. False when the board is not connected.</summary>
-    public bool Set(DigitalChannel output, bool isHigh, bool after)
+    /// <param name="name">What the person knows it by, with its board.</param>
+    public bool Set(DigitalChannel output, bool isHigh, bool after, string? name = null)
     {
-        _held[output] = new Held(isHigh, after);
+        _held[output] = new Held(isHigh, after, name ?? output.Name);
         return output.Drive(isHigh);
     }
 
@@ -32,9 +33,23 @@ internal sealed class AssistantOutputs
         foreach (var output in (only ?? _held.Keys).ToList())
         {
             if (!_held.Remove(output, out var held) || !output.IsOutput || output.IsPwmEnabled || output.IsDigitalOn != held.Level) { continue; }
-            if (!output.Drive(held.After) && held.After != held.Level) { left.Add($"{output.Name} ({(held.Level ? "HIGH" : "LOW")})"); }
+            if (!TryDrive(output, held.After) && held.After != held.Level) { left.Add($"{held.Name} ({(held.Level ? "HIGH" : "LOW")})"); }
         }
 
         return left;
+    }
+
+    /// <summary>One output that cannot be switched must not keep the next ones on.</summary>
+    private static bool TryDrive(DigitalChannel output, bool isHigh)
+    {
+        try
+        {
+            return output.Drive(isHigh);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Error(ex, "An output that the AI assistant switched could not get its level for the end.");
+            return false;
+        }
     }
 }

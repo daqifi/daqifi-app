@@ -342,6 +342,18 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal((string.Empty, "Saved in Reports: Pump.pdf"), (tests.Problem, tests.Saved));
     }
 
+    /// <summary>INV-AI-9: the values are good, and the rest of the test was not recorded.</summary>
+    [Fact]
+    public void TestThatEndedEarly_IsNoPass()
+    {
+        var whole = new RecordingFacts("Pump", new DateTime(2026, 1, 1), IsComplete: true, Missing: string.Empty);
+        var part = whole with { TestEndedEarly = "The person pressed STOP." };
+        Assert.Equal(TestVerdict.Pass, Run(new ArrayRecording([1, 2]) { Facts = whole }, Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Incomplete, Run(new ArrayRecording([1, 2]) { Facts = part }, Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal(TestVerdict.Fail, Run(new ArrayRecording([1, 9]) { Facts = part }, Limit("AI0", 0, 5)).Verdict);
+        Assert.Equal("The test ended early. The person pressed STOP.", TestText.Recording(part));
+    }
+
     /// <summary>A test that an AI assistant made: the user sees it when they open the recording.</summary>
     [Fact]
     public void KeptTest_IsTheOneOfItsRecording_AndIsThereOnce()
