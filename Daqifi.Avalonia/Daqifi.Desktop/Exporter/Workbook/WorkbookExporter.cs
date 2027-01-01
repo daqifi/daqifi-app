@@ -2,7 +2,6 @@ using System.Globalization;
 using System.IO;
 using Daqifi.Core.Export;
 using Daqifi.Desktop.Common;
-using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
 
@@ -67,37 +66,8 @@ public sealed class WorkbookExporter(IDbContextFactory<LoggingContext> contexts)
         var source = session.DataSamples?.Count > 0
             ? new LoggingSessionSampleSource(session, session.DataSamples)
             : new LoggingSessionSampleSource(session, contexts);
-        if (source.LoadChannels(cancellationToken, fromChannelLists: true).Count == 0) { return false; }
-
-        // Beside the destination: the last step is then a rename, not a second copy.
-        var staging = Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, "daqifi-exporting-" + Path.GetRandomFileName());
-        try
-        {
-            await using (var output = new FileStream(staging, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read, 1 << 20))
-            {
-                try
-                {
-                    await WriteAsync(source, session, output, averageWindow ?? 1, progress, cancellationToken).ConfigureAwait(false);
-                }
-                catch (UnlistedChannelException)
-                {
-                    // As in the CSV export: a row has a channel that the session does not list.
-                    source.ScanChannelsAgain(cancellationToken);
-                    output.SetLength(0);
-                    await WriteAsync(source, session, output, averageWindow ?? 1, progress, cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            if (replaceExisting) { File.Move(staging, path, overwrite: true); }
-            else { OptimizedLoggingSessionExporter.PublishWithoutReplacing(staging, path); }
-
-            return true;
-        }
-        finally
-        {
-            try { File.Delete(staging); }
-            catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Could not remove the partial export file '{staging}'."); }
-        }
+        return await StagedExport.WriteAsync(source, path, replaceExisting,
+            output => WriteAsync(source, session, output, averageWindow ?? 1, progress, cancellationToken), cancellationToken).ConfigureAwait(false);
     }
 
     private async Task WriteAsync(

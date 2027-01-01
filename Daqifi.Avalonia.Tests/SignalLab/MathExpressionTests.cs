@@ -1,3 +1,4 @@
+using Daqifi.SignalLab.Analysis;
 using Daqifi.SignalLab;
 using Xunit;
 
@@ -46,11 +47,25 @@ public class MathExpressionTests
     [InlineData("AI0 ^ 2 ^ 3", "USE PARENTHESES FOR A POWER OF A POWER: (x^2)^3")]
     [InlineData("", "INVALID EXPRESSION")]
     [InlineData("Foo(AI0)", "UNKNOWN FUNCTION Foo")]
+    [InlineData("freq(AI0)", "WRITE freq(AI0, 1, 2)")]
+    [InlineData("freq(AI0 * 2, 1, 2)", "WRITE freq(AI0, 1, 2)")]
+    [InlineData("freq(AI9, 1, 2)", "UNKNOWN NAME AI9, USE AI0")]
+    [InlineData("freq(AI0, 2, 1)", "GIVE freq THE LOW LEVEL FIRST")]
     public void BadFormula_SaysWhy(string text, string expected)
     {
         Assert.False(MathExpression.TryRead(text, Channels, out var expression, out var error));
         Assert.Null(expression);
         Assert.StartsWith(expected, error);
+    }
+
+    [Fact]
+    public void Frequency_IsAnInputOfItsOwn()
+    {
+        const string text = "FREQ( [Motor temp] , -1, 2.5) / 7.5 + [Motor temp] + freq([Motor temp], -1, 2.5)";
+        Assert.True(MathExpression.TryRead(text, Channels, out var expression, out var error), error);
+        Assert.Equal(["Motor temp", "Motor temp"], expression!.Inputs);
+        Assert.Equal([new PulseLevels(-1, 2.5), null], expression.Pulses);
+        Assert.Equal(2 + 100 + 15, expression.Evaluate([15, 100]), 1e-9);
     }
 
     [Theory]

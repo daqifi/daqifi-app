@@ -40,6 +40,8 @@
          xUnit trio: the test SDK provides the `dotnet test` entry point, xunit the
          framework, and the visualstudio runner the adapter that discovers the tests. -->
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
+    <!-- Reads the HDF5 files of the export. It shares no code with our writer. MIT. -->
+    <PackageReference Include="PureHDF" Version="2.2.0" />
     <!-- The app gets this library through Avalonia.Desktop, which the tests do not have. The report of a test is a PDF
          that Skia writes. -->
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="3.119.4" />
@@ -69,6 +71,8 @@
          file on disk. Copied rather than embedded so the parser's file-path overload — the one
          the importer uses — is what gets exercised. -->
     <None Update="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <!-- Compares a data file of the export with the CSV file, with the libraries of Python. -->
+    <None Update="Exporter\Research\check_export.py" CopyToOutputDirectory="PreserveNewest" />
     <!-- What numpy computed for the numbers of the signal lab. -->
     <None Update="SignalLab\Reference\reference.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

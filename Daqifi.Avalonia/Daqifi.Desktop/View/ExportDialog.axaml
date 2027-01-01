@@ -58,12 +58,8 @@
 
             <!-- File Type. The web page is only for one session. It has all samples and its own clock, so the two groups below are for a CSV file. -->
             <HeaderedContentControl Grid.Row="1" Header="File type" Theme="{StaticResource DarkGroupBox}">
-                <StackPanel Orientation="Horizontal">
-                    <RadioButton Content="Excel workbook" IsChecked="{Binding ExportAsWorkbook}"/>
-                    <RadioButton Content="CSV file" IsChecked="{Binding ExportAsCsv, Mode=OneWay}" Margin="24,0,0,0"/>
-                    <RadioButton Content="Web page, to send to somebody" IsChecked="{Binding ExportAsPage}" Margin="24,0,0,0"
-                                 IsVisible="{Binding CanExportAsPage}"/>
-                </StackPanel>
+                <ComboBox ItemsSource="{Binding FileTypes}" SelectedItem="{Binding FileType, Mode=TwoWay}" HorizontalAlignment="Stretch"
+                          Theme="{StaticResource DarkComboBox}" AutomationProperties.Name="File type"/>
             </HeaderedContentControl>
 
             <!-- What the web page tells the person who gets it. All of it is text of the recording or of this app. -->
@@ -120,6 +116,16 @@
             <HeaderedContentControl Grid.Row="3" Header="What the file contains" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding ExportAsWorkbook}">
                 <TextBlock Text="One row for each sample time, with the date and time and the seconds since the start. It opens in Excel, Google Sheets, LibreOffice and Numbers."
                            TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{StaticResource TextPrimary}"/>
+            </HeaderedContentControl>
+
+            <!-- A data file for analysis programs has the seconds since the start, and the date of the start in its description. -->
+            <HeaderedContentControl Grid.Row="3" Header="What the file contains" Theme="{StaticResource DarkGroupBox}"
+                                    IsVisible="{Binding DataFileContents, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                <StackPanel Spacing="6">
+                    <TextBlock Text="{Binding DataFileContents}" TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{StaticResource TextPrimary}"/>
+                    <TextBlock Text="Also in the file: the units, the start time, and the name and serial number of each device."
+                               TextWrapping="Wrap" FontSize="12" Foreground="{StaticResource TextSecondary}"/>
+                </StackPanel>
             </HeaderedContentControl>
 
             <!-- Timestamp Format -->

@@ -43,7 +43,7 @@ LIBRARY = "Daqifi.Avalonia/"
 UNSEEN = (
     "docs/", "model/", "store/", "installer/",
     "Daqifi.Avalonia.Tests/", "Daqifi.Avalonia.Android/",
-    ".github/images/", ".github/merge-queue/", ".github/dependency-updates/",
+    ".github/images/", ".github/merge-queue/",
     "tools/system-test/", "tools/signal-lab/", "tools/ci-metrics/", "tools/update-test/",
     "tools/android-startup-profile/", "tools/microsoft-store/", "tools/play/",
 )

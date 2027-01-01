@@ -257,6 +257,8 @@ it does not know for a damaged file. For the bands it is the spectrum, with a ma
   between them would look correct and be wrong.
 - A math channel stays on its device while that one has a channel on. The editor has a box for the device
   when there are two or more.
+- `freq(channel, low, high)` is the one function that looks back: `PulseFrequency` changes the samples of that input to a
+  frequency before the formula gets them, so the formula itself stays a function of one frame.
 - **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
   math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
 

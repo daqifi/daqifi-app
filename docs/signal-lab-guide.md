@@ -116,6 +116,10 @@ Press **+** beside **MATH** and write a formula with the names of the channels, 
   `AI0 - AI4`: at 1,000 Hz, 50 Hz leaves up to 31 % of the signal, 5 Hz leaves 3 %, and a slow temperature leaves nothing that
   you can see. Two of the other inputs are at most 0.14 ms apart. The editor says it when a formula mixes the two groups. See
   [how exact the numbers are](signal-lab-accuracy.md#the-moment-of-a-sample).
+- `freq(AI0, 1, 2)` gives the frequency in Hz of the pulses on AI0. A pulse counts when the signal comes from below 1 and
+  goes above 2. Use it for a flow meter, a fan or a speed sensor: a water meter with 7.5 Hz for each liter a minute is
+  `freq(AI0, 1, 2.3) / 7.5`. The value is the mean of the last second, and 0 after ten seconds with no pulse. Sample at
+  least four times as fast as the pulses come. With fewer than three samples for a pulse there is no result.
 - A recording has the channels, and not the result.
 - When you delete a math channel, its alarms go too. The app asks first.
 
