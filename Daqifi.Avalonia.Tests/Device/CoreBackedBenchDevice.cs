@@ -42,6 +42,7 @@ internal class CoreBackedBenchDevice : AbstractStreamingDevice, IDisposable
             AnalogInRes = 65535,
             DigitalPortNum = (uint)digitalChannels,
         });
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.10.0" };
         CoreDevice = _core;
     }
 

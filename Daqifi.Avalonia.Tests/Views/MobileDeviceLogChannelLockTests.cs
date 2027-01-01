@@ -47,7 +47,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     /// <summary>What the board could not write to the card, of 1,000 bytes.</summary>
     private long _lostBytes;
 
-    private readonly CoreStreamingDevice _core;
+    private readonly TestCoreDevice _core;
     private readonly ShellTestDevice _device;
     private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
     private ChannelsPaneViewModel? _channelsTab;
@@ -68,6 +68,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         };
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.10.0" };
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
             AnalogInPortNum = AnalogPorts,
