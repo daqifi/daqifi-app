@@ -33,6 +33,28 @@ public sealed class Hdf5ExportTests : IDisposable
         }
     }
 
+    /// <summary>A node of the index has 64 chunks, so 65 need two levels and 5,000 need three. A recording of an hour has 55.</summary>
+    [Theory]
+    [InlineData(64)]
+    [InlineData(65)]
+    [InlineData(5_000)]
+    public void A_column_can_have_more_chunks_than_a_node_of_the_index(int chunks)
+    {
+        var path = Path.Combine(_recordings.Root, "a.h5");
+        var values = Enumerable.Range(0, chunks * 2 - 1).Select(i => i * 0.5).ToArray();
+        using (var output = File.Create(path))
+        {
+            var writer = new Hdf5File(output);
+            var (root, column) = (new Hdf5File.Group(), new Hdf5File.Column(chunkRows: 2));
+            root.Add("a", column);
+            foreach (var chunk in values.Chunk(2)) { writer.Add([column], [chunk]); }
+            writer.Finish(root);
+        }
+
+        using var file = H5File.OpenRead(path);
+        Assert.Equal(values, Column(file, "a"));
+    }
+
     [Fact]
     public async Task The_file_says_what_was_recorded()
     {
