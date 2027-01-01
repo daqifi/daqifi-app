@@ -34,7 +34,7 @@ fix changes this file only, and never the text that a person approved.
 | INV-REC-15 | Yes | `RecordingPlanTests.After_the_user_switched_rec_off_no_alarm_switches_it_on_until_the_next_stream`. Phone: `MobileShellRecordTests.After_the_user_switched_rec_off_no_alarm_switches_it_on_until_the_next_stream`. |
 | INV-OUT-1 | Yes | `AlarmOutputTests.Input_IsNeverMadeAnOutput_AndTheRowSaysWhy`, `AlarmOutputTests.Editor_HasTheOutputsOnly_AndKeepsAPinThatIsNotConnected`. No test for a pin with PWM. |
 | INV-OUT-2 | Yes | `AlarmOutputTests.WithoutAStream_NothingIsSent`, `AlarmOutputTests.TwoAlarmsOnOneOutput_SeeTheSamplesInTheOrderOfTime` |
-| INV-OUT-3 | Yes | `AlarmOutputTests.StreamStops_TheOutputGetsItsLevelForThat_AndNothingComesAfterIt`, `AlarmOutputTests.AlarmThatStopsLooking_LetsTheOutputGo`. Phone: a test with the simulated board, `OnThePhone_TheBoardGetsTheLastLevel_BeforeTheConnectionEnds`. |
+| INV-OUT-3 | Yes | `AlarmOutputTests.StreamStops_TheOutputGetsItsLevelForThat_AndNothingComesAfterIt`, `AlarmOutputTests.AlarmThatStopsLooking_LetsTheOutputGo`. Phone: a test with the simulated board, `OnThePhone_TheBoardGetsTheLastLevel_BeforeTheConnectionEnds`. Several boards on the phone: `MobileShellSeveralDevicesTests.An_alarm_switches_the_output_of_each_device_and_lets_it_go_at_the_end`. |
 | INV-OUT-4 | Yes | `AlarmOutputTests.SilentStream_SwitchesTheOutputOff_AndTheNextSampleStartsAgain` |
 | INV-OUT-5 | Yes | `AlarmOutputTests.LostConnection_TellsThatTheOutputCanBeOn`, `AlarmOutputTests.SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample` |
 | INV-OUT-6 | Yes | `AlarmOutputTests.Alarm_SwitchesTheOutput_AndBack`, `AlarmOutputTests.Input_IsNeverMadeAnOutput_AndTheRowSaysWhy` |
