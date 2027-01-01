@@ -218,6 +218,38 @@ storyline "Record a session" after "Connect a board" {
   }
 }
 
+storyline "Switch an output at an alarm" after "Record a session" {
+  slice "Switch Output" {
+    translation Alarm Watch
+    command Switch Output note "slices/switch-output.md" {
+      output
+      level
+      cause
+    }
+    oneof {
+      event Output Switched @Board {
+        output
+        level
+        cause
+      }
+      event Output Not Switched @Board {
+        output
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Alarm Output" {
+    view Alarm Output State from "Output Switched", "Output Not Switched" note "slices/switch-output.md" {
+      output
+      level
+      cause
+      reason
+    }
+    ui Alarm List @Experimenter
+  }
+}
+
 storyline "Import a log from the SD card" after "Record a session" {
   slice "Import Log" {
     ui Log List @Experimenter

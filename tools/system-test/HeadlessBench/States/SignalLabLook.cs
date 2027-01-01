@@ -372,7 +372,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             Capture(form, "lab-phone-alarm-editor");
             var rows = RowsOfTheLists(form);
-            Step(1, "LAB-LOOK", "phone-alarm-lists", rows.Count == 2 && rows.All(h => h >= 44),
+            Step(1, "LAB-LOOK", "phone-alarm-lists", rows.Count == 3 && rows.All(h => h >= 44),
                 $"the rows of the {rows.Count} lists are {string.Join(", ", rows)} high", null, 0);
             alarms.SaveCommand.Execute(null);
             PumpFor(TimeSpan.FromMilliseconds(300));
