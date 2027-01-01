@@ -390,6 +390,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _readRecordingMode = readRecordingMode ?? (static () => null);
         _sessionStore = sessionStore ?? new SessionStoreGate();
         Comparison = new RecordingComparison(this);
+        Comparison.Placed += () => Lab.SetCompared(_factory is null ? null : Comparison.ForLab(_factory));
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.

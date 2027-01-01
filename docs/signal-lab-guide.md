@@ -30,6 +30,7 @@ device, the button is there when you have kept captures. The button with the bel
 | How pure is this sine? | Spectrum: THD and SNR |
 | When did this frequency come, and does it move? | Spectrum: TIME |
 | How strong is the vibration or the sound from 10 to 100 Hz? | Bands, in Logged Data |
+| Does this peak move or grow, and was it there last month? | Peaks, in Logged Data |
 | How much noise is there? What is the mean and the RMS value? | Histogram |
 | What did the signal do when it went through a level? | Capture |
 | How long is it from here to there? What is the difference? | Cursors |
@@ -195,6 +196,31 @@ easier to follow than each peak.
   than it was.
 - This is not a certified sound level meter, and no standard was tested. There is no A weighting. The numbers are as good as
   your sensor and its setup in the app.
+
+### Peaks
+
+A peak that grows or moves can be the first sign of a worn bearing or a loose part. This tool follows each peak through the recording, and
+compares it with an earlier recording.
+
+1. Select **PEAKS**. Each line in the upper graph is the frequency of one peak. The table has the strongest peak first.
+   Its frequency there is the mean one. **LEVEL** is its RMS value while it is there, and **THERE** is the part of the time that it is there.
+2. Click on a line or a row. The lower graph shows how the level of that peak changes, and the text above it says between which
+   frequencies it moved.
+3. To compare, press the compare button of an earlier recording in the list, as you do for the plot. On a phone, choose it in the session
+   viewer, and then open the lab again. The peaks of the earlier recording are dashed.
+4. **CHANGE** says how much the level of the same peak changed: +6 dB is two times as high. **new** is a peak that the earlier
+   recording does not have. **gone** is a peak that only the earlier one has.
+
+**EXPORT CSV** in the settings writes the table to a file, with the numbers of both recordings.
+
+- The lab compares the same part of the time of both recordings, as the plot shows them. Move the earlier one in the plot when its machine
+  started at another time.
+- Two peaks are the same one when they are less than three bins or 3 % apart. So when a machine runs at another speed, its peaks can be
+  **new** and **gone**. Compare recordings at the same speed and load, with the sensor at the same place.
+- At each time the app follows the eight strongest peaks that are 13 dB or more above the noise. **gone** can also mean that the peak is now below that.
+- In a long recording each point is the mean of some seconds, and the lab says how many. Zoom in to follow a fast change.
+- Something faster than half of the sample rate shows as a false peak. See [false peaks](#spectrum).
+- The app shows what changed. It doesn't know if that is good or bad for your machine.
 
 ## How exact is it?
 

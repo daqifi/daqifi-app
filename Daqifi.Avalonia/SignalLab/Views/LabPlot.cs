@@ -162,6 +162,43 @@ public abstract class LabPlot : Control
         }
     }
 
+    /// <summary>The line of another recording that the user compares with.</summary>
+    protected Pen EarlierPen => new(AxisBrush, 1.2, new DashStyle([3, 2], 0));
+
+    /// <summary>A line through the points. It begins again at each start, and a point alone is a dot.</summary>
+    protected static void DrawLine(DrawingContext context, Pen pen, IEnumerable<(Point At, bool IsStart)> points)
+    {
+        var line = new StreamGeometry();
+        using (var path = line.Open())
+        {
+            var (isOpen, length, last) = (false, 0, default(Point));
+            foreach (var (at, isStart) in points)
+            {
+                if (isOpen && !isStart) { path.LineTo(at); }
+                else
+                {
+                    End();
+                    path.BeginFigure(at, isFilled: false);
+                    (isOpen, length) = (true, 0);
+                }
+
+                length++;
+                last = at;
+            }
+
+            End();
+
+            void End()
+            {
+                if (!isOpen) { return; }
+                if (length == 1) { path.LineTo(last + new Vector(2, 0)); }
+                path.EndFigure(isClosed: false);
+            }
+        }
+
+        context.DrawGeometry(null, pen, line);
+    }
+
     /// <summary>The colour of the channel, from <paramref name="top"/> to almost nothing at the bottom.</summary>
     protected IBrush FadingFill(Rect area, byte top, byte bottom)
     {

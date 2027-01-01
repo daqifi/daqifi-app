@@ -134,6 +134,7 @@ internal static partial class HeadlessBench
         Step(1, "LAB-LOOK", "spectrum-settings", settings.RangeHint.Length > 0 && flyout.Bounds.Height < 620, $"{flyout.Bounds.Height:F0} px high", Capture(flyout, "lab-18-spectrum-settings"), 0);
         flyout.Close();
         CaptureBands([.. values], [.. ticks]);
+        CapturePeaks([.. values], [.. ticks]);
     }
 
     /// <summary>The levels of the same machine in bands: on the desktop, and on a phone upright and on its side.</summary>
@@ -169,6 +170,38 @@ internal static partial class HeadlessBench
         flyout.Show();
         PumpFor(TimeSpan.FromMilliseconds(300));
         Step(1, "LAB-LOOK", "band-settings", bands.OwnHint.Length > 0 && flyout.Bounds.Height < 560, $"{flyout.Bounds.Height:F0} px high", Capture(flyout, "lab-19-band-settings"), 0);
+        flyout.Close();
+    }
+
+    /// <summary>The peaks of the same machine, which goes through 60 Hz of the mains, against a quieter one that has a tone at 200 Hz.</summary>
+    private static void CapturePeaks(double[] values, long[] ticks)
+    {
+        var settings = new SpectrumSettings(1024);
+        var clock = Stopwatch.StartNew();
+        var now = PeakTracks.Of(values, ticks, settings)!;
+        var elapsed = clock.ElapsedMilliseconds;
+        var before = PeakTracks.Of([.. values.Select((v, n) => 0.5 * v + 0.05 * Math.Sin(2 * Math.PI * 200 * n / 1000))], ticks, settings)!;
+        var peaks = new PeaksViewModel(new SpectrumViewModel(null, new SignalLabSettings(), static () => 0));
+        peaks.Show(new LabSignal(new SignalKey(ScriptedSerial, "AI0"), Avalonia.Media.Brushes.DeepSkyBlue, "V"));
+        foreach (var (name, width, height, isComparing) in new[] { ("wide", 1100, 340, false), ("compared", 1100, 340, true), ("low", 900, 180, true), ("phone", 344, 480, true), ("phone-side", 700, 250, false) })
+        {
+            peaks.Show(new FoundPeaks(now, isComparing ? before : null, isComparing ? "Session 12" : null, ticks[0], (ticks[0], ticks[^1])));
+            var view = new PeaksView { DataContext = peaks };
+            view.Classes.Set("touch", name.StartsWith("phone", StringComparison.Ordinal));
+            var host = new Window { Width = width, Height = height, Content = view };
+            host.Show();
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            if (name == "wide") { host.MouseMove(new Point(400, 100)); PumpFor(TimeSpan.FromMilliseconds(100)); }
+            var plots = view.GetVisualDescendants().OfType<LabPlot>().Where(p => p.IsEffectivelyVisible).ToList();
+            Step(1, "LAB-LOOK", $"peaks-{name}", plots.Count == (name == "low" ? 1 : 2) && plots.All(p => p.Bounds.Height > 75) && peaks.Rows.Any(r => r.IsGone) == isComparing,
+                $"{now.Tracks.Count} peaks in {elapsed} ms, {plots.Max(p => p.LastRenderMs):F1} ms to draw", Capture(host, $"lab-20-peaks-{name}"), 0);
+            host.Close();
+        }
+
+        var flyout = new Window { Width = 260, SizeToContent = SizeToContent.Height, Padding = new Thickness(15), Content = new PeakSettingsView { DataContext = peaks } };
+        flyout.Show();
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        Step(1, "LAB-LOOK", "peak-settings", flyout.Bounds.Height < 560, $"{flyout.Bounds.Height:F0} px high", Capture(flyout, "lab-20-peak-settings"), 0);
         flyout.Close();
     }
 
@@ -932,6 +965,12 @@ internal static partial class HeadlessBench
         // The pump turns at 29.5 Hz.
         Step(1, "LAB-LOOK", $"recorded-bands-{id}", isDone && lab.Bands.Selected?.Name.StartsWith("31", StringComparison.Ordinal) == true,
             $"{lab.Bands.Rows.Count} bands; the most is in {lab.Bands.Selected}", shot, 0);
+        lab.IsPeaks = true;
+        isDone = PumpUntil(() => lab.Peaks.HasRows && !lab.IsBusy, TimeSpan.FromSeconds(30));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        shot = Capture(main, $"lab-20-recorded-peaks-{id}");
+        Step(1, "LAB-LOOK", $"recorded-peaks-{id}", isDone && lab.Peaks.Rows[0].Frequency.StartsWith("29.5", StringComparison.Ordinal),
+            $"{lab.Peaks.Rows.Count} peaks; the strongest is {lab.Peaks.Rows[0]}", shot, 0);
         lab.IsHistogram = true;
         isDone = PumpUntil(() => lab.Histogram.HasResult && !lab.IsBusy, TimeSpan.FromSeconds(30));
         PumpFor(TimeSpan.FromMilliseconds(300));
@@ -974,9 +1013,9 @@ internal static partial class HeadlessBench
         CheckHeaderWidths<RecordedLabPanel>(main, "recorded-header", "RecordedLabSignal", tool =>
             {
                 // Not the buttons: the smallest panel has a list in their place.
-                (lab.IsCapture, lab.IsLimits, lab.IsTest, lab.IsHistogram, lab.IsBands, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Test", tool == "Histogram", tool == "Bands", tool == "Spectrum");
+                (lab.IsCapture, lab.IsLimits, lab.IsTest, lab.IsHistogram, lab.IsBands, lab.IsPeaks, lab.IsSpectrum) = (tool == "Capture", tool == "Limits", tool == "Test", tool == "Histogram", tool == "Bands", tool == "Peaks", tool == "Spectrum");
                 PumpUntil(() => !lab.IsBusy, TimeSpan.FromSeconds(30));
-            }, ["Capture", "Limits", "Test", "Histogram", "Bands", "Spectrum"],
+            }, ["Capture", "Limits", "Test", "Histogram", "Bands", "Peaks", "Spectrum"],
             [RecordedLabPanel.WidthForNames, RecordedLabPanel.WidthForBeta, RecordedLabPanel.WidthForReadouts, RecordedLabPanel.WidthForLevels, RecordedLabPanel.WidthForBin]);
         main.Width = 1440;
         main.Height = 900;

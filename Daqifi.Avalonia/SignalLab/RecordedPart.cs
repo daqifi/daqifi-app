@@ -64,6 +64,16 @@ public sealed class RecordedPart
         return bands;
     }
 
+    /// <summary>The peaks of all the samples and how they change. Null when no frame fits between the gaps.</summary>
+    /// <param name="isGone">The recording is not there any more.</param>
+    public PeakTracks? Peaks(SpectrumSettings settings, out bool isGone, CancellationToken cancellationToken)
+    {
+        var source = new Reader(this, cancellationToken);
+        var peaks = PeakTracks.Of(Parts, source.Read, settings, PeakTracks.UsualMoments, cancellationToken);
+        isGone = source.IsGone;
+        return peaks;
+    }
+
     /// <summary>Gives the samples from the memory, or reads them again.</summary>
     private sealed class Reader(RecordedPart part, CancellationToken cancellationToken)
     {

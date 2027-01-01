@@ -165,6 +165,17 @@ groups, the spectrum works better than this at the same percentage.
 - These are not the filters of IEC 61260. The ends of a band are sharp, and the response was not tested against that standard. There is no
   weighting (A or C), and the sensor and the amplifier are in the numbers. So the app says that it is not a certified sound level meter.
 - A band that does not fit is not there. For the bands of the user, a line says which ones and why.
+- **The peaks over time** (`PeakTracks`) are those of the spectrum, with the same window and length of a frame. The part is cut into at most
+  400 moments of the same time. Each one has the mean spectrum of its frames, and the peaks of that by the rules above. Then each peak
+  is joined to the peak of the moment before it that is nearest, with the nearest pairs first. It can move by three bins or by 3 % of
+  its frequency. A peak that moved is expected to go on as it did, for up to eight moments, so two lines that cross
+  are not taken for each other. A peak that was away for longer goes on at the place where it was. A peak that is in fewer than three moments or in less than 2 % of
+  them is noise, and is left out.
+- A recording to compare with is the one of the plot (`ComparedPart`, from `RecordingComparison`): the same channels by the same rules, and
+  the same part of the time with the shift that the user gave. Its peaks are joined to those here by their mean frequency, with the same
+  limit. The table has 12 peaks of each recording, but the search uses all of them, so that a weak one is not called new. The levels are
+  RMS values of sines, which do not depend on the length of a frame, so two sample rates can be compared. A line says when the widths of
+  the bins differ.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
 - The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The

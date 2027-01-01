@@ -72,7 +72,7 @@
                 <TextBlock x:Name="TrendTitle" Grid.Row="1" Text="{Binding SelectedText}" Margin="16,4,16,0" TextTrimming="CharacterEllipsis"
                            AutomationProperties.AutomationId="BandSelected"
                            FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}"/>
-                <labviews:BandTrendPlot x:Name="Trend" Grid.Row="2" Level="{Binding Selected.Level, FallbackValue={x:Null}}" Scale="{Binding Scale}" Origin="{Binding Origin}"
+                <labviews:LevelTrendPlot x:Name="Trend" Grid.Row="2" Trend="{Binding Selected.Level.Trend, FallbackValue={x:Null}}" Scale="{Binding Scale}" Origin="{Binding Origin}"
                                         Trace="{Binding Signal.Color, FallbackValue={x:Null}}" Unit="{Binding Unit}"
                                         AutomationProperties.Name="The level of the selected band over time"
                                         Text="{DynamicResource TextPrimary}" AxisText="{DynamicResource TextSecondary}"
