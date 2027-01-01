@@ -453,6 +453,7 @@ public partial class ConnectionManager : ObservableObject
             ConnectionStatus = DAQiFiConnectionStatus.Connecting;
 
             // Check for duplicate device before connecting
+            IStreamingDevice? replaced = null;
             var duplicate = CheckForDuplicateDevice(device);
             if (duplicate != null)
             {
@@ -480,8 +481,19 @@ public partial class ConnectionManager : ObservableObject
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
-                        // Disconnect the existing device and continue with connection
-                        Disconnect(duplicate.ExistingDevice);
+                        // A board takes USB and WiFi at the same time, so the old connection goes only when the new
+                        // one is there (INV-CON-4). Not during a stream or a log: the new connect would take it for
+                        // the work of another program. And a link of the same kind takes one connection.
+                        if (duplicate.ExistingDevice is AbstractStreamingDevice { IsStreaming: false, IsLoggingToSdCard: false } existing
+                            && existing.ConnectionType != device.ConnectionType)
+                        {
+                            replaced = existing;
+                        }
+                        else
+                        {
+                            Disconnect(duplicate.ExistingDevice);
+                        }
+
                         break;
                 }
             }
@@ -495,10 +507,29 @@ public partial class ConnectionManager : ObservableObject
                     : DAQiFiConnectionStatus.Error;
             }
 
+            // The old connection goes only when the new one holds and reports its loss (INV-CON-4). Another board
+            // replaces nothing.
+            if (replaced is not null && CheckForDuplicateDevice(device)?.ExistingDevice == replaced)
+            {
+                SubscribeDeviceEvents(device);
+                if (!device.IsConnected)
+                {
+                    AppLogger.Instance.Warning(
+                        $"The new connection to {device.DeviceDisplayName} was lost at once; keeping the one it was to replace.");
+                    UnsubscribeDeviceEvents(device);
+                    device.Disconnect();
+                    return DAQiFiConnectionStatus.Error;
+                }
+
+                // A firmware update that began meanwhile keeps the old one, and the check below then ends the new one.
+                Disconnect(replaced);
+            }
+
             // Check again after connection (in case serial number wasn't available before connect)
             if (CheckForDuplicateDevice(device) != null)
             {
                 // Disconnect the device we just connected since it's a duplicate
+                UnsubscribeDeviceEvents(device);
                 device.Disconnect();
                 return DAQiFiConnectionStatus.AlreadyConnected;
             }
