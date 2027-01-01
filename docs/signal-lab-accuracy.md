@@ -56,6 +56,10 @@ converter, the amplifier and the clock of the board comes on top of it. So does 
 | Level in 29 third-octaves | noise of 1 V and a tone, 524 s | | numpy.fft of the whole signal | 1.8 % | 4 standard errors |
 | Level in 13 third-octaves above 20 Hz | the same | | scipy.signal.butter, order 8 | 0.5 % | 2 % and 4 standard errors |
 | Level in 4 bands of a user | the same | | scipy.signal.welch | < 1e-14 V | 1e-6 V |
+| Frequency of 3 peaks that move over 5 minutes | 50.3 Hz, 120 to 150 Hz and 260.7 to 245.7 Hz, with noise | | the tones | 0.033 Hz | 0.049 Hz, 0.05 bin |
+| Level of these peaks | the same, 0.07 to 0.7 V RMS | | the tones | 0.9 % | 2 % |
+| Frequency of a peak in one frame | the same | | scipy.signal.zoom_fft | 0.022 Hz | 0.049 Hz, 0.05 bin |
+| Level of a peak in one frame | the same | | scipy.signal.zoom_fft | 0.16 % | 1 % |
 | Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
 | Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
 | Sample rate | 1 kHz, times with 30 % jitter | 999.984 Hz | 1000 Hz | 0.016 Hz | 0.073 Hz |
@@ -113,6 +117,8 @@ The standard deviation divides by n − 1. For one sample the app shows 0.
 - **A band is not a filter of an instrument.** Its ends are sharp, and those of a filter of IEC 61260 are not. For noise the two gave
   nearly the same levels here. A tone that is near the end of a band is in one band here, and in two with a filter.
 - **A tone at the end of a band is in two bands**, when it is nearer to the end than two bins. The power of the two together is right.
+- **A peak over time is a mean.** In a long recording each point is of some seconds. A peak that moves more than a bin in that time is
+  lower and wider there than it was, and a very fast one can get lost. Zoom in, or use fewer samples in a frame.
 - **Two parts of a recording with rates that differ by less than 0.5 %** are put together with one rate.
 
 **Statistics**

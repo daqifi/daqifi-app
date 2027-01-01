@@ -1273,8 +1273,9 @@ internal static partial class AvaloniaCapture
         vm.StallWarning = stallWarning;
         vm.Status = stallWarning;
         // A long sample count: a notice drawn beside it would cover it.
-        var totalSamples = typeof(MobileShellViewModel).GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        totalSamples.SetValue(vm, 9_625_280L);
+        var counter = typeof(MobileShellViewModel).GetField("_samples", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        var totalSamples = counter.GetType().GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        totalSamples.SetValue(counter, 9_625_280L);
         for (var channel = 0; channel < 16; channel++)
         {
             var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
@@ -1517,7 +1518,7 @@ internal static partial class AvaloniaCapture
             vm.RateNotice = "";
             vm.StallWarning = "";
             vm.Status = savedStatus;
-            totalSamples.SetValue(vm, 0L);
+            totalSamples.SetValue(counter, 0L);
             showRateOnPicker.Invoke(vm, [pickedRate]);
             vm.IsRecording = false;
             vm.IsStreaming = false;
@@ -1558,12 +1559,12 @@ internal static partial class AvaloniaCapture
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
         // A save that is not confirmed while the stream runs gets the short text, which must hold
         // in the portrait banner's two lines (review of PR #1191).
-        new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
-        new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new("unconfirmed", Recording: false, Saving: false, Saved: false, RecordingResultNotice.UnconfirmedSaveWhileStreaming),
+        new(StorageStop, Recording: false, Saving: false, Saved: false, RecordingResultNotice.StoppedForStorageWhileStreaming),
         new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+            RecordingResultNotice.StorageStopNotConfirmedWhileStreaming),
         new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
+            RecordingResultNotice.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 

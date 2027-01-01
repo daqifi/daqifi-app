@@ -129,7 +129,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>
     /// Follows the app-wide run state. Every start and end of a recording changes it, also a start
     /// that fails, which raises neither <see cref="MobileShellViewModel.StreamingStopped"/> nor
-    /// <see cref="MobileShellViewModel.RecordingCommitted"/> (review of PR #1275).
+    /// <see cref="RecordingResultNotice.RecordingCommitted"/> (review of PR #1275).
     /// </summary>
     internal void OnRunStateChanged(object? sender, PropertyChangedEventArgs e)
     {
@@ -390,6 +390,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _readRecordingMode = readRecordingMode ?? (static () => null);
         _sessionStore = sessionStore ?? new SessionStoreGate();
         Comparison = new RecordingComparison(this);
+        Comparison.Placed += () => Lab.SetCompared(_factory is null ? null : Comparison.ForLab(_factory));
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -412,7 +413,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>
     /// Re-reads the list in place because a phone recording has just been committed to SQLite
     /// (review of PR #609). <see cref="StorageMobileView"/> calls it when the shell raises
-    /// <see cref="MobileShellViewModel.RecordingCommitted"/>.
+    /// <see cref="RecordingResultNotice.RecordingCommitted"/>.
     /// </summary>
     /// <remarks>
     /// <para>

@@ -64,6 +64,17 @@ fix changes this file only, and never the text that a person approved.
 | INV-UPD-6 | Yes | `FirmwareUpdateOutcomeTests.The_success_dialog_names_the_version_from_the_post_restart_reply`, `FirmwareUpdateOutcomeTests.The_success_dialog_says_unknown_when_the_reply_has_no_version` |
 | INV-UPD-7 | Yes | `FirmwareUpdateOutcomeTests.Erased_settings_are_named_in_the_dialog_and_the_notification`, `FirmwareUpdateOutcomeTests.On_factory_wifi_an_erased_calibration_or_name_is_said`, `FirmwareUpdateOutcomeTests.Unknown_settings_give_the_cautious_text` |
 | INV-UPD-8 | Yes | `QuitDuringRunTests.Cancel_keeps_a_firmware_update_running`, `QuitDuringRunTests.Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device`, `QuitDuringRunTests.An_update_that_does_not_end_cannot_block_the_quit` |
+| INV-AI-1 | No | Not built yet. The document is a proposal. |
+| INV-AI-2 | No | Not built yet. The document is a proposal. |
+| INV-AI-3 | No | Not built yet. The document is a proposal. |
+| INV-AI-4 | No | Not built yet. The document is a proposal. |
+| INV-AI-5 | No | Not built yet. The document is a proposal. |
+| INV-AI-6 | No | Not built yet. The document is a proposal. |
+| INV-AI-7 | No | Not built yet. The document is a proposal. |
+| INV-AI-8 | No | Not built yet. The document is a proposal. |
+| INV-AI-9 | No | Not built yet. The document is a proposal. |
+| INV-AI-10 | No | Not built yet. The document is a proposal. |
+| INV-AI-11 | No | Not built yet. The document is a proposal. |
 
 ## Findings
 

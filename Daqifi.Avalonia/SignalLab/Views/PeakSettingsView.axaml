@@ -1,0 +1,36 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:PeaksViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.PeakSettingsView">
+
+    <!-- The content of a flyout on the desktop and on the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="SAMPLES IN A FRAME" Classes="readoutLabel"/>
+        <ComboBox ItemsSource="{x:Static lab:SpectrumViewModel.LengthChoices}" SelectedItem="{Binding Spectrum.Length, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="PeakFrame" AutomationProperties.Name="Samples in a frame"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <TextBlock Classes="hint" Text="More samples tell near peaks apart. Fewer follow a fast change. The spectrum has the same setting."/>
+        <TextBlock Classes="hint" Margin="0,6,0,0"
+                   Text="To compare with an earlier recording, compare the two in the plot first."/>
+        <TextBlock Classes="hint" Margin="0,6,0,0"
+                   Text="A signal above half of the sample rate shows as a false peak. A true peak stays where it is at another rate."/>
+        <Button Theme="{StaticResource PillButton}" Command="{Binding ExportCommand}" Margin="0,8,0,0" MinHeight="32"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="EXPORT CSV"
+                AutomationProperties.AutomationId="ExportPeaks" AutomationProperties.Name="Export the peaks as CSV"/>
+        <TextBlock Text="{Binding ExportProblem}" Classes="hint" Foreground="{DynamicResource StatusAmber}"
+                   IsVisible="{Binding ExportProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+    </StackPanel>
+</UserControl>

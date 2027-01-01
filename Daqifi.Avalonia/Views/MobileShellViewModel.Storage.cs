@@ -32,24 +32,14 @@ public partial class MobileShellViewModel
     /// </summary>
     private (string Short, string Alone, string Details)? _saving;
 
-    /// <summary>The notice that a recording started with, or that came during it, and all it has to say.</summary>
-    private (string Summary, string Details) _recordingNotice = ("", "");
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeDetails"/>
+    public string RecordingOutcomeDetails => _result.RecordingOutcomeDetails;
 
-    /// <summary>
-    /// The full text of the notice on screen, or an empty text for another result. A stream leaves two
-    /// lines for it, and one in landscape, so a tap on the notice shows this.
-    /// </summary>
-    public string RecordingOutcomeDetails =>
-        HasRecordingOutcome && RecordingOutcome == _recordingNotice.Summary ? _recordingNotice.Details : "";
+    /// <inheritdoc cref="RecordingResultNotice.CanTapRecordingOutcome"/>
+    public bool CanTapRecordingOutcome => _result.CanTapRecordingOutcome;
 
-    /// <summary>Whether a tap on the text of the banner does something: it opens Logged Data or the full text.</summary>
-    public bool CanTapRecordingOutcome => RecordingSaved || RecordingOutcomeDetails.Length > 0;
-
-    /// <summary>What the tap does, for a screen reader.</summary>
-    public string RecordingOutcomeTapHelp =>
-        RecordingSaved ? "Tap to open Logged Data"
-        : RecordingOutcomeDetails.Length > 0 ? "Tap to read the full message"
-        : "Tap to close the message";
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeTapHelp"/>
+    public string RecordingOutcomeTapHelp => _result.RecordingOutcomeTapHelp;
 
     /// <summary>
     /// Opens the recording, unless the storage is almost full. Returns why it did not start, or null.
@@ -105,7 +95,7 @@ public partial class MobileShellViewModel
             {
                 AppLogger.Instance.AddBreadcrumb(
                     "logging", $"Mobile recording stopped: {e.AvailableMegabytes} MB of storage free", BreadcrumbLevel.Warning);
-                StopRecordingKeepStreaming(StorageAlmostFull);
+                StopRecordingKeepStreaming(RecordingResultNotice.StorageAlmostFull);
             }
         });
         return null;
@@ -140,9 +130,6 @@ public partial class MobileShellViewModel
         return true;
     }
 
-    /// <summary>Why the check ended a recording. The stream goes on.</summary>
-    private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
-
     /// <summary>
     /// Starts the checks. Called when <see cref="IsRecording"/> is set, because the first check comes at once.
     /// </summary>
@@ -176,13 +163,13 @@ public partial class MobileShellViewModel
             all.Add(($"Not scaled: {_rawChannels}.", raw, raw));
         }
 
-        _recordingNotice = all.Count switch
+        return all.Count switch
         {
-            0 => ("", ""),
-            1 => (all[0].Alone, all[0].Details),
-            _ => (string.Join(" ", all.Select(n => n.Short)), string.Join("\n\n", all.Select(n => n.Details))),
+            0 => _result.SetNotice("", ""),
+            1 => _result.SetNotice(all[0].Alone, all[0].Details),
+            _ => _result.SetNotice(
+                string.Join(" ", all.Select(n => n.Short)), string.Join("\n\n", all.Select(n => n.Details))),
         };
-        return _recordingNotice.Summary;
     }
 
     /// <summary>A message about a board must not hide that the recording is not being saved.</summary>
