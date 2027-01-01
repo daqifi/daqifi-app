@@ -122,6 +122,13 @@ internal sealed class StreamStallWatch
     public static string DescribeNoFirstFrame(string deviceLabel, ConnectionType connectionType) =>
         $"Waiting for the first data from {deviceLabel}. {NextStep(connectionType)}";
 
+    /// <summary>
+    /// The warning for a board that was lost in this run and is connected again. The app does not start its stream by
+    /// itself, and the run goes on with the other devices, so its curves would stay empty without a word.
+    /// </summary>
+    public static string DescribeBack(string deviceLabel) =>
+        $"{deviceLabel} is connected again, but it sends no data in this run. To get its data, press STOP and then START.";
+
     /// <summary>First there: a STOP here ends the stream of the other program too.</summary>
     private const string TakenNextStep =
         "Another program took the stream of the device. Stop it in that program, then press STOP and START here.";

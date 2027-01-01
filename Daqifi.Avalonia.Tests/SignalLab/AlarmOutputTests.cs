@@ -28,6 +28,9 @@ public sealed class AlarmOutputTests : IDisposable
     private long _tick = 1_000_000;
     private bool _isConnected = true;
 
+    /// <summary>The same board after its cable came back, which is a new device for the app.</summary>
+    private LinkedDevice? _again;
+
     /// <summary>A device whose link the test can cut: it then still takes each command, as a dead link does.</summary>
     private sealed class LinkedDevice() : CoreBackedBenchDevice(analogInputs: 2, digitalChannels: 4), IStreamingDevice
     {
@@ -59,7 +62,7 @@ public sealed class AlarmOutputTests : IDisposable
         _pin = _device.AddDigitalChannel(3, "DIO3");
         _pin.IsOutput = true;
         _alarms = new AlarmsViewModel(_engine, _signals, post: post ?? (_ => { }), silence: silence);
-        _alarms.Outputs.Pins = () => _isConnected ? _device.DataChannels : [];
+        _alarms.Outputs.Pins = () => _isConnected ? (_again ?? _device).DataChannels : [];
         _alarms.Outputs.LeftOn += _leftOn.Add;
         _sentBefore = _device.Sent.Count;
     }
@@ -67,6 +70,7 @@ public sealed class AlarmOutputTests : IDisposable
     public void Dispose()
     {
         _engine.Dispose();
+        _again?.Dispose();
         _device.Dispose();
     }
 
@@ -528,6 +532,107 @@ public sealed class AlarmOutputTests : IDisposable
         test._alarms.EndRun();
         Assert.Single(test._leftOn, text => text.StartsWith("DIO3 is possibly still HIGH", StringComparison.Ordinal));
         Assert.Equal(test._leftOn.Distinct(), test._leftOn);
+    }
+
+    /// <summary>
+    /// Two boards: the input is on one that goes on, and the other one with the output loses its power and comes back.
+    /// The app starts no stream on it then, so nothing confirms a level (seen on two boards). A second cut is told too.
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BoardThatIsConnectedAgain_IsUnknownUntilItSends_AndEachCutIsToldOneTime(bool switchesWhileItIsGone)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
+        test.Add();
+        test.Start();
+        test.Send(0, 1);
+        test.Eventually("0");
+        test._device.SendFrame();
+        test._device.Cut();
+        test.Send(0, 4);
+        test.Eventually("0", "1");
+        test.Send(0, 1);
+        test.Eventually("0", "1", "0");
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            test.Send(0, 1);
+            test._alarms.CheckTasks();
+            return test._leftOn.Count > 0;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.True(test._pin.IsLevelUnknown);
+
+        // The app gives the board up, and the alarm goes on switching.
+        test._isConnected = false;
+        if (switchesWhileItIsGone)
+        {
+            test.Send(0, 4);
+            Assert.True(SpinWait.SpinUntil(() =>
+            {
+                test._alarms.Outputs.Refresh();
+                return test._alarms.Outputs.ProblemOf(AlarmOutputs.KeyOf(test._pin)).Length > 0;
+            }, TimeSpan.FromSeconds(10)));
+        }
+
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(test._leftOn));
+
+        test._again = new LinkedDevice { DeviceSerialNo = "SN-RULE" };
+        var pin = test._again.AddDigitalChannel(3, "DIO3");
+        pin.IsOutput = true;
+        test._isConnected = true;
+        test._alarms.CheckTasks();
+        Assert.True(pin.IsLevelUnknown);
+        // A frame alone does not say that this board got the level from before the cut: it can have restarted.
+        test._again.SendFrame();
+        test._alarms.CheckTasks();
+        Assert.True(pin.IsLevelUnknown);
+        foreach (var isHigh in new[] { false, true })
+        {
+            test.Send(0, isHigh ? 4 : 1);
+            var sent = isHigh ? "1" : "0";
+            SpinWait.SpinUntil(() =>
+            {
+                test._alarms.Outputs.Refresh();
+                return LevelsIn(test._again.Sent, 3).LastOrDefault() == sent;
+            }, TimeSpan.FromSeconds(3));
+            test._alarms.CheckTasks();
+            Assert.True(pin.IsLevelUnknown);
+        }
+
+        Assert.Single(test._leftOn);
+        if (switchesWhileItIsGone)
+        {
+            test._isConnected = false;
+            test._alarms.EndRun();
+            Assert.Equal(2, test._leftOn.Count);
+            Assert.StartsWith("DIO3 is possibly still HIGH", test._leftOn[1]);
+            return;
+        }
+
+        // A REC during a preview starts its stream.
+        test._again.SendFrame();
+        test._alarms.CheckTasks();
+        Assert.True(pin.IsLevelHigh);
+        test._alarms.EndRun();
+        Assert.True(pin.IsLevelLow);
+        Assert.Single(test._leftOn);
+
+        // Between two runs the board comes back again: the new run knows nothing of that.
+        test._again.Dispose();
+        test._again = new LinkedDevice { DeviceSerialNo = "SN-RULE" };
+        pin = test._again.AddDigitalChannel(3, "DIO3");
+        pin.IsOutput = true;
+        test._alarms.CheckTasks();
+        Assert.False(pin.IsLevelUnknown);
+        test.Start();
+        test.Send(0, 4);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            test._alarms.Outputs.Refresh();
+            return pin.IsLevelHigh;
+        }, TimeSpan.FromSeconds(5)));
+        test._alarms.CheckTasks();
+        Assert.False(pin.IsLevelUnknown);
     }
 
     /// <summary>The board confirmed LOW, and no frame came after the HIGH. The HIGH possibly went through, and the last LOW cannot.</summary>
