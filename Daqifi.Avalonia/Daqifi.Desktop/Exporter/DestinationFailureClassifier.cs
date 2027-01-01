@@ -80,7 +80,8 @@ internal static class DestinationFailureClassifier
     /// </summary>
     /// <remarks>
     /// On macOS and Linux .NET raises an <see cref="ArgumentOutOfRangeException"/> for this. Windows calls it a full disk, also
-    /// when much space is free. Measured on a FAT32 drive on each of the three, which call the format msdos, vfat and FAT32. So the exception alone says nothing. The unfinished file does: a write failed when it was as long as the drive allows.
+    /// when much space is free. Measured on a FAT32 drive on each of the three, which call the format msdos, vfat and FAT32.
+    /// So the exception alone says nothing. The unfinished file does: a write failed when it was as long as the drive allows.
     /// </remarks>
     /// <param name="staging">The unfinished file, closed and not yet deleted.</param>
     /// <param name="filepath">The file that the user chose.</param>
