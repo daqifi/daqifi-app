@@ -1,0 +1,47 @@
+name: FAT32 check (scratch)
+on:
+  push:
+    branches: [scratch/fat32-check]
+permissions:
+  contents: read
+jobs:
+  fat32:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Linux drive
+        if: runner.os == 'Linux'
+        run: |
+          truncate -s 9G "$RUNNER_TEMP/stick.img"
+          mkfs.vfat -F 32 "$RUNNER_TEMP/stick.img"
+          sudo mkdir -p /mnt/stick
+          sudo mount -o loop,uid=$(id -u) "$RUNNER_TEMP/stick.img" /mnt/stick
+          echo "FAT_DIR=/mnt/stick" >> "$GITHUB_ENV"
+      - name: Mac drive
+        if: runner.os == 'macOS'
+        run: |
+          hdiutil create -size 9g -type SPARSE -fs "MS-DOS FAT32" -volname STICK "$RUNNER_TEMP/stick"
+          hdiutil attach "$RUNNER_TEMP/stick.sparseimage"
+          echo "FAT_DIR=/Volumes/STICK" >> "$GITHUB_ENV"
+      - name: Windows drive
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          @"
+          create vdisk file="$env:RUNNER_TEMP\stick.vhdx" maximum=9000 type=expandable
+          attach vdisk
+          create partition primary
+          format fs=fat32 quick label=STICK
+          assign letter=S
+          "@ | Set-Content "$env:RUNNER_TEMP\dp.txt"
+          diskpart /s "$env:RUNNER_TEMP\dp.txt"
+          "FAT_DIR=S:\" >> $env:GITHUB_ENV
+      - run: dotnet test Daqifi.Avalonia.Tests/Daqifi.Avalonia.Tests.csproj -c Release --filter "FullyQualifiedName~ZzFat32" --logger "console;verbosity=detailed"
