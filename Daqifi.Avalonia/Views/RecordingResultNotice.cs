@@ -131,7 +131,8 @@ public sealed partial class RecordingResultNotice(
     /// </summary>
     /// <param name="recorder">The recorder of the recording that ends.</param>
     /// <param name="earlyEnd">Why the recording ended when the user did not stop it, or null.</param>
-    internal void Save(IMobileStreamRecorder recorder, string? earlyEnd)
+    /// <param name="missing">The devices that are not in the whole recording, such as "Nyquist 1 E898 did not start.", or an empty text.</param>
+    internal void Save(IMobileStreamRecorder recorder, string? earlyEnd, string missing = "")
     {
         RecordingSaved = false;
         RecordingEndedEarly = earlyEnd is not null;
@@ -144,11 +145,11 @@ public sealed partial class RecordingResultNotice(
         }
         var stop = recorder.StopAsync();
         var generation = ++_generation;
-        SaveTask = FinishRecordingAsync(stop, generation, earlyEnd, run);
+        SaveTask = FinishRecordingAsync(stop, generation, earlyEnd, missing, run);
     }
 
     private async Task FinishRecordingAsync(
-        Task<RecordingResult> stop, int generation, string? earlyEnd, long run)
+        Task<RecordingResult> stop, int generation, string? earlyEnd, string missing, long run)
     {
         RecordingResult result;
         try { result = await stop.ConfigureAwait(false); }
@@ -175,7 +176,7 @@ public sealed partial class RecordingResultNotice(
                 }
                 // A newer stream has started (or ended) since: its banner wins.
                 if (generation != _generation) { return; }
-                ShowRecordingResult(result, earlyEnd);
+                ShowRecordingResult(result, earlyEnd, missing);
             }
             finally { done.TrySetResult(); }
         });
@@ -214,7 +215,7 @@ public sealed partial class RecordingResultNotice(
         ? $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP."
         : "No samples arrived, so no session was saved.";
 
-    private void ShowRecordingResult(RecordingResult result, string? earlyEnd)
+    private void ShowRecordingResult(RecordingResult result, string? earlyEnd, string missing)
     {
         IsSavingRecording = false;
         RecordingSaved = result.IsSaved;
@@ -242,6 +243,9 @@ public sealed partial class RecordingResultNotice(
             // 320 dp phone at 1.3x text; with the sample count it was not. A tap opens Logged Data.
             { IsSaved: true } when isStreaming() =>
                 $"{result.SessionName} saved. Open Logged Data.",
+            // The notice during the recording said it too, and this one takes its place.
+            { IsSaved: true } when missing.Length > 0 =>
+                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. {missing} To see the recording, open Logged Data, IN THIS APP.",
             { IsSaved: true } =>
                 $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
             // Short while the stream runs: the banner has two lines then, and the next step was cut

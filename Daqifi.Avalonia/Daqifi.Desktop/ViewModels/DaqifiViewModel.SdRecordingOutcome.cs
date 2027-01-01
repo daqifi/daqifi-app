@@ -76,7 +76,7 @@ public partial class DaqifiViewModel
 
             SetRecordingOutcome(
                 !confirmed ? SdCardNotConfirmedNotice
-                : shortLog is { } log ? ShortSdCardLogNotice(log.Log, closed.Devices.Count > 1 ? log.Device.DeviceDisplayName : null)
+                : shortLog is { } log ? ShortSdCardLogNotice(log.Log, closed.Devices.Count > 1 ? DeviceLabels.For(log.Device) : null)
                 : SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration),
                 warning: !confirmed || shortLog is not null,
                 session: null);

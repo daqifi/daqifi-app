@@ -2321,7 +2321,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopStorageMonitor();
         _recordingStartedDuringStream = false;
         IsRecording = false;
-        _result.Save(Recorder, earlyEnd);
+        _result.Save(Recorder, earlyEnd, string.Join(" ", _missingBoards.Select(board => board.Short)));
     }
 
     /// <inheritdoc cref="RecordingResultNotice.SaveTask"/>
