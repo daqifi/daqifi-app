@@ -85,6 +85,11 @@ public sealed partial class BandsViewModel : ObservableObject
     [ObservableProperty]
     private string _exportProblem = string.Empty;
 
+    /// <summary>The lab measures another part or other bands. The last result stays on the screen, but a file with it would be of the wrong part.</summary>
+    [ObservableProperty]
+    [NotifyCanExecuteChangedFor(nameof(ExportCommand))]
+    private bool _isStale;
+
     private RecordedBands? _result;
 
     public bool HasRows => Rows.Count > 0;
@@ -144,7 +149,7 @@ public sealed partial class BandsViewModel : ObservableObject
             return;
         }
 
-        _result = result;
+        (_result, IsStale) = (result, false);
         (Origin, Message) = (origin, string.Empty);
         All = Scale.Text(result.AcRms);
         Rows = [.. result.Levels.Select(l => new BandRow(l, l.Band.Name, Scale.Text(l.Rms), Scale.Text(l.Highest)))];
@@ -156,7 +161,7 @@ public sealed partial class BandsViewModel : ObservableObject
 
     internal void ShowNothing(string message)
     {
-        _result = null;
+        (_result, IsStale) = (null, false);
         (Message, All, ExportProblem) = (message, string.Empty, string.Empty);
         (Rows, Selected) = ([], null);
     }
@@ -212,7 +217,9 @@ public sealed partial class BandsViewModel : ObservableObject
     [RelayCommand]
     private void NextView() => IsDecibels = !IsDecibels;
 
-    [RelayCommand(CanExecute = nameof(HasRows))]
+    private bool CanExport => HasRows && !IsStale;
+
+    [RelayCommand(CanExecute = nameof(CanExport))]
     private async Task Export()
     {
         if (_result is not { } result || Signal is not { } signal) { return; }

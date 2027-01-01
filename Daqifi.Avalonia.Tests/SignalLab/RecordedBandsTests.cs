@@ -119,6 +119,29 @@ public sealed class RecordedBandsTests : IDisposable
         Assert.Equal("0.001", lab.Bands.ReferenceText);
     }
 
+    /// <summary>The file must not have the levels of the part before, which are on the screen until the new ones come.</summary>
+    [Fact]
+    public async Task Export_WaitsForTheNewLevels()
+    {
+        var lab = Lab();
+        await Open(lab, new ArrayRecording([.. Signals.Sine(30_000, Rate, 50, 1), .. Signals.Sine(30_000, Rate, 200, 1)], Times(60_000)));
+        Assert.True(lab.Bands.ExportCommand.CanExecute(null));
+
+        lab.SetRange(T0 + 30 * TimeSpan.TicksPerSecond, T0 + 60 * TimeSpan.TicksPerSecond);
+        Assert.Equal((true, false), (lab.Bands.HasRows, lab.Bands.ExportCommand.CanExecute(null)));
+        await lab.Work;
+        Assert.Equal(("200 Hz", true), (lab.Bands.Selected!.Name, lab.Bands.ExportCommand.CanExecute(null)));
+
+        lab.Bands.Kind = BandsViewModel.KindChoices[0];
+        Assert.False(lab.Bands.ExportCommand.CanExecute(null));
+        await lab.Work;
+        Assert.True(lab.Bands.ExportCommand.CanExecute(null));
+
+        // To show them in volts measures nothing.
+        lab.Bands.IsLinear = true;
+        Assert.True(lab.Bands.ExportCommand.CanExecute(null));
+    }
+
     [Fact]
     public async Task Lab_SaysWhichBandsOfTheUserAreNotThere()
     {
