@@ -77,6 +77,19 @@ public sealed class AssistantOutputsTests : IDisposable
     }
 
     [Fact]
+    public async Task INV_AI_12_An_output_that_stays_HIGH_at_the_end_is_confirmed_again()
+    {
+        _outputs.Set(_pin, isHigh: true, after: true, "DIO0 of Bench");
+        Assert.True(await EndOf(_outputs.HasLevelAsync(_pin, isHigh: true, TimeSpan.FromSeconds(5))));
+        _device.IsDead = true;
+
+        Assert.Equal(["DIO0 of Bench (HIGH not confirmed)"], await EndOf(_outputs.ReleaseAsync()));
+
+        Assert.Equal(["DIO0 of Bench (HIGH not confirmed)"], _told);
+        Assert.True(_pin.IsLevelUnknown);
+    }
+
+    [Fact]
     public async Task INV_AI_12_The_app_shows_unknown_at_once_when_the_board_is_silent_and_the_level_when_it_answers()
     {
         _outputs.Set(_pin, isHigh: true, after: false);

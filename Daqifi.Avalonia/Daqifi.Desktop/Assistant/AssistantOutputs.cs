@@ -81,10 +81,8 @@ internal sealed class AssistantOutputs(Func<TimeProvider> time, Action<IReadOnly
         if (!output.IsOutput || output.IsPwmEnabled || output.IsDigitalOn != held.Level) { return null; }
         var wasSent = TryDrive(output, held.After);
         ShowIfSilent(output);
-        // The person wants it HIGH after the work, and it was HIGH before.
-        if (held is { Level: true, After: true }) { return null; }
-        // LOW after LOW is asked too: the LOW of a step can be lost as well as this one.
-        return wasSent && await HasLevelAsync(output, held.After, AnswerTime) != false ? null : $"{held.Name} ({(held.After ? "LOW" : "HIGH")})";
+        // Asked also when the level stays the same: an answer from before says nothing about the end.
+        return wasSent && await HasLevelAsync(output, held.After, AnswerTime) != false ? null : $"{held.Name} ({(held.After ? "HIGH not confirmed" : "HIGH")})";
     }
 
     /// <summary>One output that cannot be switched must not keep the next ones on.</summary>

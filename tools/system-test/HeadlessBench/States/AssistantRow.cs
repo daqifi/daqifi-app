@@ -220,6 +220,21 @@ internal static partial class HeadlessBench
             var held = high is [var up, { IsHigh: false } down] ? (down.At - up.At).TotalSeconds : double.NaN;
             Step(1, row, "end-in-time", State(hidden) == "failed" && held is > 1.3 and < 1.9, $"DIO0 was HIGH for {held:0.000} s of the 1.5 s. {Message(hidden)}", null);
 
+            // HIGH before and after the end. The board confirmed the step, and then it says no levels any more.
+            ConnectAgain();
+            waits = Ask("run_test", """{"name":"Stays","channels":["AI0"],"durationSeconds":4,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}],"levelsAfter":[{"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            hidesLevels = true;
+            var stays = Finish(waits);
+            hidesLevels = false;
+            var ofStays = stays.Value is { } y && y.TryGetProperty("result", out var staysResult) ? staysResult : default;
+            Step(1, row, "stays-high", State(stays) == "failed" && ofStays.ValueKind == JsonValueKind.Object && ofStays.GetProperty("possiblyStillOn").GetArrayLength() == 1
+                && ofStays.GetProperty("outputs")[0].GetProperty("isConfirmed").GetBoolean() && ofStays.GetProperty("test").GetProperty("verdict").GetString() == "incomplete"
+                && !ofStays.GetProperty("recording").GetProperty("isComplete").GetBoolean() && pin.IsLevelUnknown && levels.Last().IsHigh, Message(stays), null);
+
             // Another program ends the stream. The live view was on before the test, and the board still answers: it is LOW.
             ConnectAgain();
             Work("start_live_view");
