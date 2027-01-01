@@ -1,12 +1,13 @@
 """Compares an exported data file with the CSV export of the same recording, with the libraries that labs use.
 
-    python3 -m pip install h5py scipy
+    python3 -m pip install h5py scipy pyarrow duckdb npTDMS
     python3 check_export.py recording.csv recording.h5
 
 The CSV file must have relative times, commas and all samples. ResearchExporterTests runs this with the Python of
 DAQIFI_PYTHON, also for a recording of two devices.
 """
 import csv
+import json
 import sys
 
 import numpy as np
@@ -46,7 +47,40 @@ def read_matlab(path):
     return channels, {name: getattr(data["recording"], name) for name in data["recording"]._fieldnames}
 
 
-READERS = {"h5": read_hdf5, "mat": read_matlab}
+def read_parquet(path):
+    import duckdb
+    import pyarrow.parquet as pq
+
+    table = pq.read_table(path)
+    about = {key.decode(): value.decode() for key, value in table.schema.metadata.items()}
+    time = table["time"].to_numpy().astype("datetime64[us]").astype("int64")
+    seconds = table["seconds"].to_numpy()
+    assert np.all(np.abs((time - time[0]) / 1e6 - (seconds - seconds[0])) < 2e-6)
+    channels = []
+    for c in json.loads(about.pop("channels")):
+        values = table[c["column"]].to_numpy()
+        # A second reader, which shares no code with the first.
+        other = duckdb.sql(f"""select "{c['column']}" from '{path}'""").fetchnumpy()[c["column"]]
+        assert np.array_equal(np.ma.filled(other, np.nan), values, equal_nan=True)
+        channels.append((seconds, values, c.get("unit")))
+    return channels, about
+
+
+def read_tdms(path):
+    from nptdms import TdmsFile
+
+    data = TdmsFile.read(path)
+    channels = []
+    for group in data.groups():
+        time = group["time"][:]
+        for channel in group.channels()[1:]:
+            if "wf_increment" in channel.properties:
+                assert np.allclose(channel.time_track(), time - time[0], rtol=0, atol=channel.properties["wf_increment"] / 5)
+            channels.append((time, channel[:], channel.properties.get("unit_string")))
+    return channels, data.properties
+
+
+READERS = {"h5": read_hdf5, "mat": read_matlab, "parquet": read_parquet, "tdms": read_tdms}
 
 
 def main(csv_path, path):

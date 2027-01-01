@@ -270,7 +270,7 @@ missing part is there:
 | SD card import and texts | `SdCardSessionImporter`, `SdCardLogPart`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardLogFileImport`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
 | The Excel workbook, and the button that opens a session in a spreadsheet | `WorkbookExporter` (what is in it), `WorkbookFile` (the file format), `ExportDialogViewModel.Workbook.cs`, `LoggedSessionsMobileViewModel` (phone) |
-| A data file for analysis programs (HDF5, MATLAB) | `ExportFileType` (the list of types), `ResearchExporter` (the rows), `ResearchRecording` (what the file says about the recording), `Hdf5RecordingFile` and `MatRecordingFile` (where a program finds what), `Hdf5File` and `MatFile` (the file formats) |
+| A data file for analysis programs (HDF5, MATLAB, Parquet, TDMS) | `ExportFileType` (the list of types), `ResearchExporter` (the rows), `ResearchRecording` (what the file says about the recording), `Hdf5RecordingFile`, `MatRecordingFile`, `ParquetRecordingFile` and `TdmsRecordingFile` (where a program finds what), `Hdf5File`, `MatFile`, `ParquetFile` and `TdmsFile` (the file formats) |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |
 | Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |

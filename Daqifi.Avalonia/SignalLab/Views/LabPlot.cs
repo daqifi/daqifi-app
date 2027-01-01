@@ -59,7 +59,7 @@ public abstract class LabPlot : Control
     public long RenderCount { get; private set; }
 
     /// <summary>Where the pointer or the finger is, or null.</summary>
-    protected Point? Pointer { get; private set; }
+    protected internal Point? Pointer { get; private set; }
 
     protected Color TraceColor => (Trace as ISolidColorBrush)?.Color ?? Colors.DeepSkyBlue;
 
@@ -84,6 +84,8 @@ public abstract class LabPlot : Control
     protected override void OnPointerMoved(PointerEventArgs e)
     {
         base.OnPointerMoved(e);
+        // A finger that began elsewhere, for example in a list over the plot, asks for nothing here.
+        if (e.Pointer.Type == PointerType.Touch && e.Pointer.Captured != this) { return; }
         MovePointer(e.GetPosition(this));
     }
 
@@ -99,6 +101,9 @@ public abstract class LabPlot : Control
         base.OnPointerExited(e);
         MovePointer(null);
     }
+
+    /// <summary>Removes the readout. After a touch it stays, but it says nothing true once the picture is another one.</summary>
+    internal void ForgetPointer() => MovePointer(null);
 
     private void MovePointer(Point? to)
     {
@@ -160,6 +165,43 @@ public abstract class LabPlot : Control
             context.DrawText(label, new Point(left, area.Bottom + 6));
             free = left + label.Width + 10;
         }
+    }
+
+    /// <summary>The line of another recording that the user compares with.</summary>
+    protected Pen EarlierPen => new(AxisBrush, 1.2, new DashStyle([3, 2], 0));
+
+    /// <summary>A line through the points. It begins again at each start, and a point alone is a dot.</summary>
+    protected static void DrawLine(DrawingContext context, Pen pen, IEnumerable<(Point At, bool IsStart)> points)
+    {
+        var line = new StreamGeometry();
+        using (var path = line.Open())
+        {
+            var (isOpen, length, last) = (false, 0, default(Point));
+            foreach (var (at, isStart) in points)
+            {
+                if (isOpen && !isStart) { path.LineTo(at); }
+                else
+                {
+                    End();
+                    path.BeginFigure(at, isFilled: false);
+                    (isOpen, length) = (true, 0);
+                }
+
+                length++;
+                last = at;
+            }
+
+            End();
+
+            void End()
+            {
+                if (!isOpen) { return; }
+                if (length == 1) { path.LineTo(last + new Vector(2, 0)); }
+                path.EndFigure(isClosed: false);
+            }
+        }
+
+        context.DrawGeometry(null, pen, line);
     }
 
     /// <summary>The colour of the channel, from <paramref name="top"/> to almost nothing at the bottom.</summary>

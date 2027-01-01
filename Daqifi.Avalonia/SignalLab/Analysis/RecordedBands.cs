@@ -12,7 +12,15 @@ public readonly record struct BandMoment(long Ticks, double Rms, bool IsStart);
 /// <param name="HighestTicks">The time in the middle of that frame.</param>
 /// <param name="FrameSeconds">How long a frame is. A narrow band at a low frequency needs a long one.</param>
 /// <param name="OverTime">How the level changes, in the order of the time.</param>
-public sealed record BandLevel(FrequencyBand Band, double Rms, double Highest, long HighestTicks, double FrameSeconds, IReadOnlyList<BandMoment> OverTime);
+public sealed record BandLevel(FrequencyBand Band, double Rms, double Highest, long HighestTicks, double FrameSeconds, IReadOnlyList<BandMoment> OverTime)
+{
+    public LevelTrend Trend { get; } = new(OverTime, FrameSeconds);
+}
+
+/// <summary>A level over time, for a graph.</summary>
+/// <param name="FrameSeconds">The time that one moment is made from. The time of the moment is the middle of it.</param>
+/// <param name="Span">The time that the graph must show. Null is that of the moments.</param>
+public sealed record LevelTrend(IReadOnlyList<BandMoment> Moments, double FrameSeconds, (long From, long To)? Span = null);
 
 /// <summary>The levels of a part of a recording in bands of frequencies.</summary>
 /// <param name="Levels">The bands that the samples can show.</param>
