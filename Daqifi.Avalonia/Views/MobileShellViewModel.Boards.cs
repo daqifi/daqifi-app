@@ -305,12 +305,20 @@ public partial class MobileShellViewModel
         }
 
         var goesOn = IsRecording ? "The recording" : "The stream";
-        var details = $"{what}. {goesOn} goes on without it. To use it again, stop, " +
+        var details = "To use it again, stop, " +
             (drop ? "connect it with Add device, and start again." : "and start again.");
-        Status = $"{what}. {goesOn} goes on without it.";
-        // Over the plot too: in landscape the status is hidden during a stream.
+        ReportMissing($"{what}.", $"{goesOn} goes on without it.", details);
+    }
+
+    /// <summary>
+    /// Tells that the run goes on without a device, in the status line and over the plot: in landscape the status is
+    /// hidden during a stream. What the notice already tells about the recording stays in it.
+    /// </summary>
+    private void ReportMissing(string what, string goesOn, string details)
+    {
+        Status = $"{what} {goesOn}";
+        _missingBoards.Add((what, Status, $"{Status} {details}"));
         RecordingSaved = false;
-        var (summary, all) = WithSavingNotice(Status, details);
-        RecordingOutcome = _result.SetNotice(summary, all);
+        RecordingOutcome = ComposeNotice(IsRecording);
     }
 }

@@ -66,4 +66,4 @@ Check a change against each entry.
 
 - [x] What is the title for a log with no readings, and for an IMPORT ALL that imported nothing? Built in [#1726](https://github.com/daqifi/daqifi-app/pull/1726) and before: "Nothing to Import" and "No Files Imported". "Import Complete" means that the app has all of each file.
 - [ ] Must a session with left-out rows keep a mark (INV-IMP-4)? Recommended: yes. Today the person reads it one time, and the log on the card does not get the mark "IMPORTED".
-- [ ] Must a quit ask while an import runs (INV-IMP-7)? Recommended: yes, as for a recording.
+- [x] Must a quit ask while an import runs (INV-IMP-7)? Built as recommended, in [#1823](https://github.com/daqifi/daqifi-app/pull/1823): yes, as for a recording.
