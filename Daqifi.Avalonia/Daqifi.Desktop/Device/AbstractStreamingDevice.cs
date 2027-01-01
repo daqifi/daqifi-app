@@ -992,7 +992,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// another question would show each output as LOW. So two answers in a row must agree. Only the outputs count: an
     /// input can change in between.
     /// </remarks>
-    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs, Action<Exception>? failed = null)
+    /// <param name="answered">Gets the error of each question, or null for one that the board answered with levels.</param>
+    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs, Action<Exception?>? answered = null)
     {
         HashSet<int>? last = null;
         var failures = 0;
@@ -1001,6 +1002,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             try
             {
                 var high = coreDevice.GetHighDigitalChannelsAsync().GetAwaiter().GetResult();
+                answered?.Invoke(null);
                 var now = outputs.Select(pin => pin.Index).Where(high.Contains).ToHashSet();
                 if (last is not null && last.SetEquals(now)) { return now; }
                 last = now;
@@ -1009,7 +1011,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             {
                 last = null;
                 failures++;
-                failed?.Invoke(ex);
+                answered?.Invoke(ex);
                 AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}.");
             }
         }
@@ -1025,9 +1027,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is not { IsConnected: true } coreDevice) { return null; }
         try
         {
-            var failures = new List<Exception>();
-            var high = AskForHighPins(coreDevice, [pin], failures.Add);
-            var isRefused = failures.Count > 0 && failures.TrueForAll(IsUnknownCommand);
+            var answers = new List<Exception?>();
+            var high = AskForHighPins(coreDevice, [pin], answers.Add);
+            // One answer with levels shows that the board knows the question.
+            var isRefused = answers.Count > 0 && answers.TrueForAll(a => a is not null && IsUnknownCommand(a));
             // A board that does not know the question is there, and it took the commands before the question in their order.
             return high?.Contains(pin.Index) ?? (isRefused ? pin.IsDigitalOn : null);
         }
