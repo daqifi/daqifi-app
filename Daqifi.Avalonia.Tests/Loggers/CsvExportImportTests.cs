@@ -411,6 +411,29 @@ public sealed class CsvExportImportTests : IDisposable
         });
     }
 
+    /// <summary>The system can end the app in the middle of an import. What is stored by then must not read as volts.</summary>
+    [Fact]
+    public async Task Raw_counts_are_marked_with_the_first_samples()
+    {
+        var path = Path.Combine(_root, "raw.csv");
+        File.WriteAllLines(path,
+            ["Time,AI0 (raw counts)", .. Enumerable.Range(0, SdCardSessionImporter.BatchSize * 2).Select(i => $"{Start.AddMilliseconds(i * 10):O}+00:00,{i}")]);
+        var marks = new List<bool>();
+
+        await Importer().ImportFromFileAsync(path, new AfterEachBatch(() =>
+        {
+            using var context = Contexts().CreateDbContext();
+            marks.Add(context.Sessions.Single().AnalogValuesAreRawCounts);
+        }));
+
+        Assert.Equal([true, true], marks);
+    }
+
+    private sealed class AfterEachBatch(Action look) : IProgress<ImportProgress>
+    {
+        public void Report(ImportProgress value) => look();
+    }
+
     /// <summary>One device whose channels have " · " in their names is still one device.</summary>
     [Theory]
     [InlineData("Tank A · Temp", "Tank B · Temp")]
