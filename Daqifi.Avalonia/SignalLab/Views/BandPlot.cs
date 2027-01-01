@@ -78,6 +78,12 @@ public sealed class BandPlot : LabPlot
 
     private int IndexAt(double x, int count) => Math.Clamp((int)((x - _area.Left) / _area.Width * count), 0, count - 1);
 
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == RowsProperty || change.Property == BoundsProperty) { ForgetPointer(); }
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
