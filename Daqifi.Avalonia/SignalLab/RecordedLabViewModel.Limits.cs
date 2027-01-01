@@ -5,25 +5,22 @@ namespace Daqifi.SignalLab;
 /// <summary>The times that the recorded signal was past a limit.</summary>
 public sealed partial class RecordedLabViewModel
 {
-    private (Part Part, RecordedLimits Limits)? _foundLimits;
-
     private void FindLimits(Part part)
     {
         if (Limits.Settings is not { } settings)
         {
-            _foundLimits = null;
             Range = Warning = string.Empty;
             Limits.ShowNothing("Give a level to find each time that the signal was past it.");
             return;
         }
 
-        var known = _foundLimits is { } found && found.Part == part && found.Limits.Settings == settings ? found.Limits : null;
+        _last.Limits.TryGet((part, settings), out var known);
         Run(isFast: known is not null, token =>
         {
             if ((known ?? RecordedLimits.Find(part.Recording, part.Signal, part.From, part.To, settings, token)) is not { } limits) { return ShowGone; }
             return () =>
             {
-                _foundLimits = (part, limits);
+                _last.Limits.Keep((part, settings), limits);
                 Range = limits.Samples.Count == 0 ? string.Empty : RangeOf(limits.Samples.Count, limits.Samples.FirstTicks, limits.Samples.LastTicks);
                 Warning = limits.Search.Count > limits.Search.Events.Count
                     ? $"The table has only the first {limits.Search.Events.Count.ToString("N0", CultureInfo.CurrentCulture)} times. The sums are of all."
