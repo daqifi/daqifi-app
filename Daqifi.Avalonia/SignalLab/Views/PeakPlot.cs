@@ -104,6 +104,12 @@ public sealed class PeakPlot : LabPlot
         double Distance(Point place) => Math.Abs(place.X - at.X) / 4 + Math.Abs(place.Y - at.Y);
     }
 
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+    {
+        base.OnPropertyChanged(change);
+        if (change.Property == RowsProperty || change.Property == BoundsProperty) { ForgetPointer(); }
+    }
+
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
