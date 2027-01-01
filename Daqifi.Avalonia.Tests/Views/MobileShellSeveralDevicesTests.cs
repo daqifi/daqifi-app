@@ -420,20 +420,24 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
     /// <summary>Raw values must not pass for scaled ones because another device is missing.</summary>
     [Theory]
-    [InlineData(false, "Pump did not start.")]
-    [InlineData(true, "Lost connection to Pump.")]
-    public void A_missing_device_does_not_hide_what_is_wrong_with_the_recording(bool lostLater, string missing)
+    [InlineData(false, false, "Pump did not start.", "recording")]
+    [InlineData(true, false, "Lost connection to Pump.", "recording")]
+    [InlineData(false, true, "Pump did not start.", "stream")]
+    [InlineData(true, true, "Lost connection to Pump.", "stream")]
+    public void A_missing_device_does_not_hide_what_is_wrong_with_the_recording(
+        bool lostLater, bool recordDuringStream, string missing, string run)
     {
         const long megabyte = 1024 * 1024;
         var storage = new FakeDiskSpaceMonitor { PreLoggingResult = new(300 * megabyte, DiskSpaceLevel.Warning) };
         _shell.CreateStorageMonitor = () => storage;
-        _shell.RecordStream = true;
+        _shell.RecordStream = !recordDuringStream;
         _kiln.Input(0).ScaleExpression = "x**2**3";
         _kiln.Input(0).IsScalingActive = true;
         if (!lostLater) { _pump.Device.DetachCore(); }
 
         Start();
         if (lostLater) { _pump.DropLink(); }
+        if (recordDuringStream) { _shell.ToggleRecordingCommand.Execute(null); }
 
         AssertTellsAll(300);
         storage.RaiseLow(80 * megabyte);
@@ -452,7 +456,7 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
             Assert.True(_shell.IsRecording);
             Assert.StartsWith($"{missing} {free} MB free. Not scaled: ", _shell.RecordingOutcome, StringComparison.Ordinal);
             var details = _shell.RecordingOutcomeDetails;
-            Assert.Contains($"{missing} The recording ", details, StringComparison.Ordinal);
+            Assert.Contains($"{missing} The {run} ", details, StringComparison.Ordinal);
             Assert.Contains($"Only {free} MB of storage is free.", details, StringComparison.Ordinal);
             Assert.Contains("raw values, not scaled", details, StringComparison.Ordinal);
         }

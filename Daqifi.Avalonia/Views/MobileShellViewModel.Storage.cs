@@ -32,7 +32,7 @@ public partial class MobileShellViewModel
     /// </summary>
     private (string Short, string Alone, string Details)? _saving;
 
-    /// <summary>The devices that this run goes on without, in the same three forms as <see cref="_saving"/>.</summary>
+    /// <summary>The devices that this run goes on without, in the same three forms as <see cref="_saving"/>. A recording that starts during the run lacks them too.</summary>
     private readonly List<(string Short, string Alone, string Details)> _missingBoards = [];
 
     /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeDetails"/>
@@ -74,7 +74,6 @@ public partial class MobileShellViewModel
         Recorder.SavingFaultChanged -= OnSavingFaultChanged;
         Recorder.SavingFaultChanged += OnSavingFaultChanged;
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
-        _missingBoards.Clear();
         // The fault of the recording before this one can go on.
         _saving = null;
         TakeSavingFault(Recorder.SavingFault);
