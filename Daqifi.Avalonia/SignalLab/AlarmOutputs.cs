@@ -50,12 +50,15 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         /// <summary>The frames that came from <see cref="Board"/> when <see cref="Sent"/> went out.</summary>
         public long Frames { get; set; }
 
+        /// <summary>A level went out on this connection. One from before it says nothing: the board can have restarted.</summary>
+        private bool HasBoardLevel { get; set; }
+
         /// <summary>A frame that came since then shows that the link is good, and it takes the commands in their order.</summary>
-        public bool IsHeard => Board is { } board && board.ReceivedStreamFrameCount != Frames;
+        public bool IsHeard => HasBoardLevel && Board is { } board && board.ReceivedStreamFrameCount != Frames;
 
         public void Send(bool level)
         {
-            Sent = level;
+            (Sent, HasBoardLevel) = (level, true);
             Possible.Add(level);
             if (Possible.Count > 1) { UnsureSince ??= Stopwatch.GetTimestamp(); }
             Frames = Board?.ReceivedStreamFrameCount ?? 0;
@@ -84,7 +87,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         {
             Board = board;
             Frames = board?.ReceivedStreamFrameCount ?? 0;
-            (IsCut, IsDoubted, UnsureSince) = (false, true, null);
+            (IsCut, IsDoubted, HasBoardLevel, UnsureSince) = (false, true, false, null);
             Told.Clear();
         }
 
