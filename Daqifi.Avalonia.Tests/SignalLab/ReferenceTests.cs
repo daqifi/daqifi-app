@@ -28,6 +28,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public static TheoryData<int, string> Sweeps => Rows(Reference.Sweeps, r => $"{r.Window} {r.Name}");
     public static TheoryData<int, string> Recorded => Rows(Reference.Recorded, r => r.Name);
     public static TheoryData<int, string> OverTime => Rows(Reference.OverTime, r => r.Name);
+    public static TheoryData<int, string> Bands => Rows(Reference.Bands, r => r.Name);
     public static TheoryData<int, string> Timings => Rows(Reference.Timings, r => r.Name);
     public static TheoryData<int, string> Statistics => Rows(Reference.Statistics, r => r.Name);
     public static TheoryData<int, string> Histograms => Rows(Reference.Histograms, r => r.Name);
@@ -158,6 +159,25 @@ public sealed class ReferenceTests(ITestOutputHelper output)
         });
 
         Span<float> Column(int column) => cells.AsSpan(column * Spectrogram.Rows, Spectrogram.Rows);
+    }
+
+    [Theory]
+    [MemberData(nameof(Bands))]
+    public void LevelsInBands(int index, string name)
+    {
+        var run = Reference.Bands[index];
+        var (values, ticks) = Make(run.Signal);
+        var bands = RecordedBands.Of(values, ticks, new BandChoice(run.Kind, [.. run.Own.Select(b => new FrequencyBand(b[0], b[1], ""))]))!;
+        Compare("Bands", name, run.Checks, check => check.What switch
+        {
+            "count" => bands.Levels.Count,
+            "from" => bands.Levels[check.At].Band.FromHz,
+            "to" => bands.Levels[check.At].Band.ToHz,
+            "rms" => bands.Levels[check.At].Rms,
+            "highest" => bands.Levels[check.At].Highest,
+            "acRms" => bands.AcRms,
+            _ => throw new ArgumentException(check.What),
+        });
     }
 
     [Theory]
@@ -617,7 +637,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     private sealed record Fixture(
-        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, SimpleRun[] Timings, SimpleRun[] Statistics,
+        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, BandRun[] Bands, SimpleRun[] Timings, SimpleRun[] Statistics,
         HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
@@ -636,6 +656,8 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     private sealed record RecordedRun(string Name, string Signal, WindowKind Window, int Length, bool Hold, Check[] Checks);
 
     private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks, double? FromHz = null, double? ToHz = null, bool IsLog = false);
+
+    private sealed record BandRun(string Name, string Signal, BandKind Kind, double[][] Own, Check[] Checks);
 
     private sealed record SimpleRun(string Name, string Signal, Check[] Checks);
 

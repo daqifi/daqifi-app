@@ -6,13 +6,13 @@ namespace Daqifi.SignalLab.Views;
 public partial class RecordedLabPanel : DockedPanel
 {
     /// <summary>A new tool needs more room in all of them. The state signal-lab-look of the HeadlessBench checks the header at each of these widths.</summary>
-    public const double WidthForNames = 855;
-    public const double WidthForBeta = 965;
-    public const double WidthForReadouts = 1135;
+    public const double WidthForNames = 937;
+    public const double WidthForBeta = 1047;
+    public const double WidthForReadouts = 1217;
 
     /// <summary>The spectrum has more numbers, and the number of samples stays the longest.</summary>
-    public const double WidthForLevels = 1280;
-    public const double WidthForBin = 1425;
+    public const double WidthForLevels = 1362;
+    public const double WidthForBin = 1507;
 
     public RecordedLabPanel()
     {
