@@ -8,7 +8,7 @@ You don't need a device to follow most of it. Click **TRY THE DEMO** on Live Gra
 
 ### Install the app
 
-On Windows, you can get the app from the [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB) or with `winget install DAQiFi.DAQiFi`. On a Mac with Homebrew, run `brew install --cask daqifi/tap/daqifi`. Or download the file for your computer from the [newest release](https://github.com/daqifi/daqifi-app/releases/latest). [Install DAQiFi](installing.md) has more details.
+On Windows, you can get the app from the [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB) or with `winget install DAQiFi.DAQiFi`. On a Mac with Homebrew, run `brew install --cask daqifi/tap/daqifi`. Or download the file for your computer from the [newest release](https://github.com/daqifi/daqifi-app/releases/latest). The Microsoft Store can install an older version, and the app then offers the update by itself. [Install DAQiFi](installing.md) has more details.
 
 | Your computer | File | How to install |
 | --- | --- | --- |
@@ -20,7 +20,7 @@ On Windows, you can get the app from the [Microsoft Store](https://apps.microsof
 
 On Linux, your user also needs access to USB serial ports. Run `sudo usermod -aG dialout $USER` once (on Arch, the group is `uucp`), and restart the computer.
 
-The app tells you when there is a new version. The phone app is in the [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) and on [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app), sometimes a version or two behind the computer.
+The app tells you when there is a new version. The phone app is in the [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) and on [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app). Both stores still have version 4.0.2, so your phone doesn't have everything that this guide shows.
 
 ### Know the connectors
 
@@ -131,7 +131,7 @@ An alarm can also switch a digital output, for example to start a fan while a mo
 
 ![An alarm that sets DIO3 to HIGH](images/user-guide/alarm-output.png)
 
-Tick **Start a recording** to record each time the alarm goes off. An alarm works only while the app streams. If the connection breaks or the app crashes, the device keeps the last level, so do not use an alarm where a failure can hurt somebody.
+Tick **Start a recording** to record each time the alarm goes off. An alarm works only while the app streams. If the connection breaks or the app crashes, the device keeps the last level. When a device stops answering while an alarm controls its output, the app can't switch the output back. It then shows **UNKNOWN** for the output, and a notice says which level it possibly still has. Do not use an alarm where a failure can hurt somebody.
 
 ### Math channels
 
@@ -290,6 +290,8 @@ Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT 
 ## The phone app
 
 The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
+
+This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, streams, records and exports to CSV. It doesn't have the demo, the sensor setup, alarms, the signal lab, a length for recordings, Excel workbooks, the comparison or several devices at once. The app shows its version at the top of the start page.
 
 1. Switch the Nyquist on.
 2. In the WiFi settings of the phone, join the network that starts with `DAQiFi`. If the device is on your own WiFi already, join that one.
