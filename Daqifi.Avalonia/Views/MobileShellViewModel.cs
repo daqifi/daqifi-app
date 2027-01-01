@@ -50,7 +50,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private AbstractStreamingDevice? _connected;
 
     // Decides when a running stream has gone silent for too long — see StreamSilenceWatchdog.
-    private StreamSilenceWatchdog _watchdog = new(TimeProvider.System);
 
     // What a lost connection tells the user to tap: the route the device was connected by (#981).
     // A scan finds only a device that answers discovery: one connected by IP may not (a bridge, or
@@ -81,12 +80,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal TimeProvider WatchdogClock
     {
-        get => _watchdog.Clock;
-        set
-        {
-            _watchdog.Dispose();
-            _watchdog = new StreamSilenceWatchdog(value);
-        }
+        get => _samples.WatchdogClock;
+        set => _samples.WatchdogClock = value;
     }
 
     public ObservableCollection<MobileDeviceItem> Devices => Discovery.Devices;
@@ -115,6 +110,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             () => WatchdogClock,
             action => PostToUiThread(action),
             RunQueuedStart);
+        _samples = new StreamSampleCounter(
+            Boards, sample => SignalLab.Engine.Log(sample), () => PostToUiThread(OnWatchdogBackstop));
         Discovery = new DiscoverySweep(
             action => PostToUiThread(action),
             (reply, key) => new MobileDeviceItem(this, reply, key),
@@ -404,8 +401,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal TimeProvider RecordingClock { get; set; } = TimeProvider.System;
 
-    private Func<bool>? _hasPublishedSample;
-
     private const string StartsWhenChannelsAreOn = "Turning on the channels. Streaming starts when they are on.";
     private const string NoChannelSelected = "Select at least one input below or on the Channels tab.";
     public bool ShowChannelSelectionHint => ShowsDevice && Status == NoChannelSelected;
@@ -613,46 +608,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     private const int MaximumPlotPoints = 15_000;
 
-    // Channels whose samples are being counted. REFERENCE identity, not AbstractChannel.Equals
-    // — that compares the input, so a replacement instance for the same channel would look like
-    // one already subscribed and its samples would never be counted. Guarded by its own lock:
-    // the teardown paths can be reached from a device property-change raised off the UI thread,
-    // while the render poll re-arms from the UI thread.
-    private readonly Dictionary<IChannel, BoardRun> _countedChannels = new(ReferenceEqualityComparer.Instance);
-    // The value is the part of its device in the run, which has the handlers.
-    // One generation per stream, and one handler delegate per device closed over it. Unsubscribing cannot
-    // stop a SampleReceived invocation that has already read the channel's delegate field, so
-    // a callback from the previous stream can still be in flight while the next stream resets the
-    // total to zero — and would then credit its sample to the new stream. Checking the generation
-    // is how such a callback recognises that it is stale. Both fields are guarded by
-    // _countedChannels; the generation is also read unlocked from the receive thread.
-    private int _countingGeneration;
-    private long _totalSamples;
+    /// <summary>The samples of the stream: their number, their traces and the watchdog for silence.</summary>
+    private readonly StreamSampleCounter _samples;
 
-    /// <summary>
-    /// Samples acquired since streaming started, summed over every streamed channel.
-    /// </summary>
-    /// <remarks>
-    /// Counted at the source — <see cref="IChannel.SampleReceived"/>, which fires once per
-    /// channel per parsed streaming frame on the Core receive thread — so this is the number of
-    /// samples the device actually delivered.
-    /// <para>
-    /// That includes the samples a scale expression drops, which the logging path's
-    /// <see cref="IChannel.OnChannelUpdated"/> never sees. This count is also the watchdog's proof
-    /// that the connection is alive, and an expression with no valid result (<c>x / 0</c>) must
-    /// not make a device that is still sending data look dead (#540).
-    /// </para>
-    /// <para>
-    /// It used to be incremented inside <see cref="PollActiveSamples"/>, which can only ever
-    /// observe the LATEST value per channel per render tick. That capped it at 20 samples per
-    /// channel per second whatever the device was streaming at: at 16 channels / 100 Hz it
-    /// reported about a fifth of the samples acquired, on a screen that calls them samples
-    /// (#120). The plot is still fed from the poll — that decimation is a rendering concern,
-    /// tracked with the rest of the render-path work in #122 — but the count no longer inherits
-    /// the render rate.
-    /// </para>
-    /// </remarks>
-    public long TotalSamples => Interlocked.Read(ref _totalSamples);
+    /// <inheritdoc cref="StreamSampleCounter.TotalSamples"/>
+    public long TotalSamples => _samples.TotalSamples;
 
     /// <summary>
     /// The colour <paramref name="channel"/> is already drawn in everywhere else, as the 0xAARRGGBB
@@ -1686,18 +1646,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         // One series per selected input, keyed by its type and INDEX, not by instance: enabling
         // channels makes the device re-sync DataChannels with fresh instances, and the render tick
-        // re-subscribes the CURRENT ones (see CountSamplesFrom). Not by name either: the user can
+        // re-subscribes the CURRENT ones (see StreamSampleCounter.CountFrom). Not by name either: the user can
         // rename a channel in the Channels pane at any time, and give two channels one name (#668,
         // #670). The map is built before counting is armed, so the receive thread only ever reads a
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         StopCountingSamples();
-        Interlocked.Exchange(ref _totalSamples, 0);
         // The device name is in the legend only when it says something.
         var severalRun = starts.Count > 1;
         string SuffixOf(MobileConnectedBoard board) => severalRun ? $" {LegendName(board.Device)}" : string.Empty;
         var colors = new HashSet<uint>();
-        BeginCountingSamples(starts.ConvertAll(start =>
+        _stallWarningShown = false;
+        _samples.Begin(starts.ConvertAll(start =>
         {
             // The connect, the last pick or the last profile, whichever came last. Not the picker:
             // after a profile the picker changes later.
@@ -1729,7 +1689,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // 50 ms, before any sample can be lost, because the device is not streaming yet.
             foreach (var (board, boardInputs) in starts)
             {
-                foreach (var channel in boardInputs) { CountSamplesFrom(channel, board.Run!); }
+                foreach (var channel in boardInputs) { _samples.CountFrom(channel, board.Run!); }
                 board.Device.StreamingFrequency = board.RequestedRate;
             }
 
@@ -1848,7 +1808,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         SignalLab.RefreshAlways();
         // A stream that has delivered nothing yet makes the recording wait for its first sample,
         // as a recording that starts with the stream does (#1069).
-        IsWaitingForFirstSample = _hasPublishedSample?.Invoke() != true;
+        IsWaitingForFirstSample = !_samples.HasPublishedSample;
         IsRecording = true;
         RecordingOutcome = notice;
         AppLogger.Instance.AddBreadcrumb("logging", "Mobile recording started during the stream");
@@ -2353,7 +2313,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </remarks>
     partial void OnIsStreamingChanged(bool value)
     {
-        IsWaitingForFirstSample = value && IsRecording && _hasPublishedSample?.Invoke() != true;
+        IsWaitingForFirstSample = value && IsRecording && !_samples.HasPublishedSample;
         if (!value)
         {
             SignalLab.EndRun();
@@ -2549,12 +2509,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// 50 ms tick, timed by the tick. WiFi delivers frames in bursts, so a pause of more than five
     /// ticks between bursts left no new point and the plot drew a false gap, and a UI stall drew a
     /// diagonal. Each sample now goes into its series as it arrives, at its device time (see
-    /// <see cref="BeginCountingSamples"/>).
+    /// <see cref="StreamSampleCounter.Begin"/>).
     /// </remarks>
     public void PollActiveSamples()
     {
         if (_connected == null || !IsStreaming) { return; }
-        if (IsWaitingForFirstSample && _hasPublishedSample?.Invoke() == true)
+        if (IsWaitingForFirstSample && _samples.HasPublishedSample)
         {
             IsWaitingForFirstSample = false;
             Status = RunStatus();
@@ -2585,7 +2545,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // writes to any more, and the count and the trace would silently stop. Idempotent, so
             // this is a set lookup per channel per tick in the steady state. Every active channel
             // is counted, whether or not it is plotted.
-            CountSamplesFrom(channel, run);
+            _samples.CountFrom(channel, run);
             FollowChannel(channel, run);
         }
 
@@ -2601,82 +2561,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // piece of the old gate that is kept, a fresh window when a channel comes back, is the
         // watchdog's: see StreamSilenceWatchdog.
         if (CheckForSilentStream(board, run, monitored) is { Length: > 0 } silent && warning.Length == 0) { warning = silent; }
-    }
-
-    /// <summary>
-    /// Arms sample counting for a stream that is about to start, on a fresh generation.
-    /// </summary>
-    /// <remarks>
-    /// The handler is built here, once per stream, rather than being a method group, so that it
-    /// carries the generation it belongs to. Detaching a handler cannot cancel an invocation that
-    /// has already read the channel's delegate field, so a callback from the previous stream can
-    /// still run after <see cref="StopCountingSamples"/> — and, if the user restarts quickly
-    /// enough, after the total has been reset for the next one. Comparing generations is what
-    /// lets that callback tell it is stale and drop its sample instead of crediting it to a
-    /// stream it did not belong to.
-    /// </remarks>
-    /// <param name="boards">The devices of the stream, each with a series for each of its inputs.</param>
-    private void BeginCountingSamples(
-        List<(MobileConnectedBoard Board, Dictionary<(ChannelType, int), ChannelSeries> SeriesByInput, string LegendSuffix)> boards)
-    {
-        lock (_countedChannels)
-        {
-            var generation = Interlocked.Increment(ref _countingGeneration);
-            _stallWarningShown = false;
-            StallWarning = "";
-            // Every published sample goes into its channel's series, at its DEVICE time since the
-            // first sample of this stream (#799). Device time, not arrival time: WiFi delivers in
-            // bursts, and a UI stall delays nothing here, so the plot's gap rule sees the real
-            // spacing of the samples. Published samples only (OnChannelUpdated): a sample the scale
-            // expression drops is not drawn, as it is not logged (#540). The map and the origin
-            // belong to this stream, so a stale callback cannot draw into the next one.
-            var origin = long.MinValue;
-            // This flag belongs to this run. A late callback cannot confirm a later recording.
-            // Count digital inputs too, but exclude raw samples rejected by scaling (#540).
-            var published = false;
-            _hasPublishedSample = () => Volatile.Read(ref published);
-            // The first device has the watchdog that lives as long as the shell.
-            var watchdog = _watchdog;
-            foreach (var (board, seriesByInput, legendSuffix) in boards)
-            {
-                var watch = watchdog;
-                board.Run = new BoardRun(
-                    watch, (_, _) => CountSample(watch), PlotInto(seriesByInput), seriesByInput, legendSuffix);
-                // The watchdog's backstop lives exactly as long as the count it judges: every path
-                // that ends a stream already stops the count.
-                watch.Start(() => PostToUiThread(OnWatchdogBackstop));
-                watchdog = new StreamSilenceWatchdog(_watchdog.Clock);
-            }
-
-            OnChannelUpdatedHandler PlotInto(Dictionary<(ChannelType, int), ChannelSeries> seriesByInput) => (sender, sample) =>
-            {
-                if (Volatile.Read(ref _countingGeneration) != generation) { return; }
-                if (!Volatile.Read(ref published)) { Volatile.Write(ref published, true); }
-                if (sender is not IChannel { IsOutput: false } channel
-                    || !seriesByInput.TryGetValue((channel.Type, channel.Index), out var series)) { return; }
-                if (sample.IsScaled)
-                {
-                    series.ScaledDecimals = sample.ScaledDecimals;
-                    if (!ReferenceEquals(series.ScaledUnit, sample.ScaledUnit)) { series.ScaledUnit = sample.ScaledUnit; }
-                }
-                var ticks = sample.TimestampTicks;
-                var start = Interlocked.CompareExchange(ref origin, ticks, long.MinValue);
-                if (start == long.MinValue) { start = ticks; }
-                series.Append(sample.Value, TimeSpan.FromTicks(ticks - start).TotalSeconds, sample.IsScaled);
-                SignalLab.Engine.Log(sample);
-            };
-
-            void CountSample(StreamSilenceWatchdog watch)
-            {
-                // Raised on the Core receive thread, once per channel per streaming frame —
-                // 1,600 times a second at 16 channels / 100 Hz — so this must stay a compare, a
-                // timestamp and two interlocked writes. Anything touching bound state belongs on
-                // the render tick.
-                if (Volatile.Read(ref _countingGeneration) != generation) { return; }
-                watch.SampleArrived();
-                Interlocked.Increment(ref _totalSamples);
-            }
-        }
     }
 
     /// <summary>
@@ -2697,61 +2581,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         PollActiveSamples();
     }
 
-    /// <summary>
-    /// Starts counting <paramref name="channel"/>'s samples toward <see cref="TotalSamples"/>.
-    /// Idempotent per channel INSTANCE, so it is safe to call every render tick.
-    /// </summary>
-    /// <remarks>
-    /// The null-handler gate is what makes the render tick's re-arm safe against a teardown
-    /// running at the same time. <see cref="HandleStreamLost"/> and
-    /// <see cref="HandleConnectionLost"/> can be reached from a device property-change raised on
-    /// the Core thread; without the gate, a poll already inside its channel loop could re-attach
-    /// a subscription immediately after <see cref="StopCountingSamples"/> had detached it, and
-    /// that one would keep counting — and keep this view-model reachable from the channel — for
-    /// a stream that is over.
-    /// </remarks>
-    private void CountSamplesFrom(IChannel channel, BoardRun run)
-    {
-        lock (_countedChannels)
-        {
-            if (!RunningBoards.Any(board => ReferenceEquals(board.Run, run))) { return; }
-            if (_countedChannels.TryAdd(channel, run))
-            {
-                channel.SampleReceived += run.SampleHandler;
-                channel.OnChannelUpdated += run.PlotHandler;
-            }
-        }
-    }
-
-    private static void Uncount(IChannel channel, BoardRun run)
-    {
-        channel.SampleReceived -= run.SampleHandler;
-        channel.OnChannelUpdated -= run.PlotHandler;
-    }
-
-    /// <summary>
-    /// Disarms counting, detaches every sample subscription and stops the watchdog's backstop.
-    /// Called on every path that ends a stream, so a stopped or lost stream cannot keep advancing
-    /// the count.
-    /// </summary>
+    /// <summary>Called on every path that ends a stream, so a stopped or lost stream does not count on.</summary>
     private void StopCountingSamples()
     {
-        lock (_countedChannels)
-        {
-            // Advance first: this is what makes any callback still in flight a no-op, including
-            // the ones the detach below cannot reach.
-            Interlocked.Increment(ref _countingGeneration);
-            _watchdog.Stop();
-            StallWarning = "";
-            _hasPublishedSample = null;
-            foreach (var board in Boards)
-            {
-                board.Run?.Watchdog.Stop();
-                board.Run = null;
-            }
-            foreach (var (channel, run) in _countedChannels) { Uncount(channel, run); }
-            _countedChannels.Clear();
-        }
+        _samples.Stop();
+        StallWarning = "";
     }
 
     /// <summary>
