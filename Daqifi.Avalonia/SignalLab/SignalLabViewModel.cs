@@ -367,11 +367,16 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         if (Signals.Count(signal => signal.TakeLookChange()) > 0) { Alarms.TakeNames(); }
     }
 
+    /// <summary>The serial numbers of the devices that have a channel in <see cref="Signals"/>.</summary>
+    private HashSet<string> _devices = [];
+
     /// <summary>Gives each channel its device while there is more than one. The user can change the name of a device too.</summary>
     private void NameDevices()
     {
-        var hasMany = Signals.Select(s => s.Source).OfType<IChannel>().Select(c => c.DeviceSerialNo).Distinct().Skip(1).Any();
-        var isChanged = false;
+        var serials = Signals.Select(s => s.Source).OfType<IChannel>().Select(c => c.DeviceSerialNo).ToHashSet();
+        var hasMany = serials.Count > 1;
+        var isChanged = !serials.SetEquals(_devices);
+        _devices = serials;
         foreach (var signal in Signals)
         {
             var device = hasMany && signal.Source is IChannel channel ? LabelOf(channel) : default;
@@ -380,7 +385,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
             isChanged = true;
         }
 
-        if (isChanged) { Alarms.TakeDevices(); }
+        if (isChanged) { Alarms.TakeDevices(serials); }
     }
 
     /// <summary>The name that the device of a channel has on the other pages.</summary>

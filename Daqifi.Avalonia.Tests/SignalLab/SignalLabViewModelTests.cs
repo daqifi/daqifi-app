@@ -297,6 +297,29 @@ public sealed class SignalLabViewModelTests : IDisposable
     }
 
     [Fact]
+    public void TheNotice_OfADeviceThatWasAlone_SaysItsDevice_WhenAnotherOneComes()
+    {
+        var kiln = new AnalogChannel(new RecordingStreamingDevice("SN-TWO") { FriendlyName = "Kiln" }, new CoreAnalogChannel(0)) { Name = "AI0" };
+        _lab.SetChannels([kiln]);
+        _lab.Alarms.Load([new AlarmDefinition(_lab.Signals[0].Identity, "AI0", AlarmKind.Above, 3)]);
+        var alarm = _lab.Alarms.Alarms[0];
+        var told = new List<string?>();
+        alarm.PropertyChanged += (_, e) => told.Add(e.PropertyName);
+
+        _lab.SetChannels([]);
+        Assert.StartsWith("AI0 was above 3", alarm.Title);
+
+        told.Clear();
+        _lab.SetChannels(_channels);
+        Assert.StartsWith("AI0 on Kiln was above 3", alarm.Title);
+        Assert.Contains("Title", told);
+
+        // The same device alone again needs no name.
+        _lab.SetChannels([kiln]);
+        Assert.StartsWith("AI0 was above 3", alarm.Title);
+    }
+
+    [Fact]
     public void Selection_AndItsLevel_StayOnAMathChannel_ThatGetsAnotherFormulaAndName()
     {
         _lab.SetChannels(_channels);

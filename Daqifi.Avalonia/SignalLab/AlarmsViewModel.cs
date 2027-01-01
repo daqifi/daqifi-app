@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
@@ -30,8 +31,14 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
     private string _lastUnit = string.Empty;
 
-    /// <summary>The name with the device that the signal had last, if it had one. The notice of a board that is gone must not look like one of the other board.</summary>
-    private string? _lastFullName;
+    /// <summary>The device of the signal that was there last. The notice of a board that is gone must not look like one of another board.</summary>
+    private (string Serial, string Text)? _lastDevice;
+
+    /// <summary>That signal had its device in its name.</summary>
+    private bool _wasDeviceNamed;
+
+    /// <summary>The serial numbers of the devices that are there.</summary>
+    private IReadOnlyCollection<string> _devices = [];
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsOn), nameof(FullName), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
@@ -88,7 +95,8 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string Name => Signal?.Name ?? Definition.Name;
 
     /// <summary>The name with the device, while more than one is there: "AI0 on Nyquist 1 E898".</summary>
-    public string FullName => Signal?.FullName ?? _lastFullName ?? Definition.Name;
+    public string FullName => Signal?.FullName
+        ?? (_lastDevice is { } last && (_wasDeviceNamed || _devices.Any(d => d != last.Serial)) ? $"{Definition.Name} on {last.Text}" : Definition.Name);
 
     public IBrush Color => Signal?.Color ?? Brushes.Transparent;
 
@@ -197,16 +205,18 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         State = AlarmState.Quiet;
     }
 
-    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) 
+    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue)
     {
         if (oldValue is null) { return; }
         _lastUnit = oldValue.Unit;
-        _lastFullName = oldValue.NamesDevice ? oldValue.FullName : null;
+        _wasDeviceNamed = oldValue.NamesDevice;
+        _lastDevice = oldValue.Source is IChannel channel ? (channel.DeviceSerialNo, SignalLabViewModel.LabelOf(channel).Text) : null;
     }
 
-    /// <summary>The signal has its device in its name now, or no longer.</summary>
-    internal void TakeDevice()
+    /// <summary>Other devices are there now, so the signal can have its device in its name, or no longer.</summary>
+    internal void TakeDevices(IReadOnlyCollection<string> serials)
     {
+        _devices = serials;
         foreach (var name in (string[])[nameof(FullName), nameof(Title), nameof(RowName), nameof(ToolTipText)]) { OnPropertyChanged(name); }
     }
 
@@ -380,9 +390,9 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         if (Alarms.Count(a => a.TakeName()) > 0) { Changed?.Invoke(); }
     }
 
-    internal void TakeDevices()
+    internal void TakeDevices(IReadOnlyCollection<string> serials)
     {
-        foreach (var alarm in Alarms) { alarm.TakeDevice(); }
+        foreach (var alarm in Alarms) { alarm.TakeDevices(serials); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>
