@@ -1,0 +1,49 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:BandsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.BandSettingsView">
+
+    <!-- The content of a flyout on the desktop and on the phone. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.hint">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeFootnote}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextSecondary}"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style Selector="TextBox">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="labviews:EnterKey.Applies" Value="True"/>
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <TextBlock Text="BANDS" Classes="readoutLabel"/>
+        <ComboBox ItemsSource="{x:Static lab:BandsViewModel.KindChoices}" SelectedItem="{Binding Kind, Mode=TwoWay}"
+                  AutomationProperties.AutomationId="BandKind" AutomationProperties.Name="Kind of bands"
+                  FontSize="{DynamicResource FontSizeSmall}" HorizontalAlignment="Stretch"/>
+        <StackPanel Spacing="6" IsVisible="{Binding IsOwn}">
+            <TextBox Text="{Binding OwnText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.IsText="True"
+                     labviews:EnterKey.Used="{Binding OwnText, Mode=OneWay}" PlaceholderText="10-100; 100-400"
+                     AutomationProperties.AutomationId="OwnBands" AutomationProperties.Name="Your bands in hertz, for example 10-100; 100-400"/>
+            <TextBlock Text="{Binding OwnHint}" Classes="hint" Foreground="{DynamicResource StatusAmber}"
+                       IsVisible="{Binding OwnHint, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+        </StackPanel>
+        <TextBlock Text="0 dB IS" Classes="readoutLabel" Margin="0,8,0,0"/>
+        <TextBox Text="{Binding ReferenceText, UpdateSourceTrigger=LostFocus}" labviews:EnterKey.Used="{Binding ReferenceText, Mode=OneWay}" PlaceholderText="1"
+                 AutomationProperties.AutomationId="BandReference" AutomationProperties.Name="The RMS value that is 0 decibels"/>
+        <TextBlock Classes="hint" Text="The RMS value that is 0 dB, in the unit of the channel. For a sound in Pa it is usually 0.00002."/>
+        <TextBlock Classes="hint" Margin="0,6,0,0"
+                   Text="A signal above half of the sample rate shows in a wrong, lower band. The bands are not those of a certified sound level meter."/>
+        <Button Theme="{StaticResource PillButton}" Command="{Binding ExportCommand}" Margin="0,8,0,0" MinHeight="32"
+                HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Content="EXPORT CSV"
+                AutomationProperties.AutomationId="ExportBands" AutomationProperties.Name="Export the bands as CSV"/>
+        <TextBlock Text="{Binding ExportProblem}" Classes="hint" Foreground="{DynamicResource StatusAmber}"
+                   IsVisible="{Binding ExportProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+    </StackPanel>
+</UserControl>

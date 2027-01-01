@@ -29,6 +29,15 @@ public sealed record RecordedLabState
     public double? LimitLevel { get; init; }
     public double LimitHysteresis { get; init; }
 
+    /// <summary>The tool was the bands, and <see cref="Tool"/> is the spectrum: see <see cref="IsTest"/>.</summary>
+    public bool IsBands { get; init; }
+    public BandKind BandKind { get; init; } = BandKind.ThirdOctave;
+    public string OwnBands { get; init; } = string.Empty;
+    public bool IsBandsDecibels { get; init; } = true;
+
+    /// <summary>The value that is 0 dB in the bands, or null for 1.</summary>
+    public double? BandReference { get; init; }
+
     /// <summary>
     /// The tool was the test, and <see cref="Tool"/> is the limits. An older app would not know the name of the test, and
     /// would take the file for a damaged one.

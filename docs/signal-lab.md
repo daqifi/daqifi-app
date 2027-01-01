@@ -141,7 +141,7 @@ groups, the spectrum works better than this at the same percentage.
 
 ### A recording
 
-- The lab below the plot of a recording has the spectrum, the histogram, the triggers, the limits and a test. It
+- The lab below the plot of a recording has the spectrum, the bands, the histogram, the triggers, the limits and a test. It
   looks at the part that the plot shows, or at the part between the cursors.
 - It reads each sample of that part from the database. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
@@ -155,6 +155,16 @@ groups, the spectrum works better than this at the same percentage.
   its last sample.
 - With the highest values and not the mean, AC RMS is still that of the signal. The highest values of the bins are of
   many times, and no signal has them all.
+- **The bands** (`RecordedBands`) have the level in octaves, in third-octaves, or in the bands that the user wrote, for each part of a
+  recording. The places of the octaves are those of IEC 61260-1 with its base-10 system: the middles are 1000 Hz × 10^(n/10). The
+  level is the sum of the bins of the band, with a Hann window and frames that overlap by a half. A bin at the end of a band gives the
+  share that is inside, so bands that touch have all of the power between them, one time.
+- Each band has 8 bins or more, and its slowest tone has three cycles in a frame. So a slow band needs a long frame, and in a long frame
+  a fast band would lose its time. There are at most five lengths of a frame, each four times the one before it, and a band
+  has the shortest one that is enough. All the bands are of the same samples. One pass over the samples makes all of them.
+- These are not the filters of IEC 61260. The ends of a band are sharp, and the response was not tested against that standard. There is no
+  weighting (A or C), and the sensor and the amplifier are in the numbers. So the app says that it is not a certified sound level meter.
+- A band that does not fit is not there. For the bands of the user, a line says which ones and why.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
 - The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The
@@ -207,7 +217,7 @@ always in the picture. It has no serial number unless the user checks the box fo
 The box is off again after each saved report. A name in Chinese or Japanese makes the file about 10 MB, because the whole font of the system goes into it.
 
 In `SignalLabRecordings.json` the tool is the limits, with a mark that it was the test: an older app would take a name that
-it does not know for a damaged file.
+it does not know for a damaged file. For the bands it is the spectrum, with a mark of its own.
 
 ### What stays, and what the app says
 
