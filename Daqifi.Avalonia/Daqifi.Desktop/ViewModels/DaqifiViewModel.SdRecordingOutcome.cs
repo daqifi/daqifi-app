@@ -97,12 +97,19 @@ public partial class DaqifiViewModel
     /// What the desktop's notice and the phone's status line say when the log on the card is, or can
     /// be, shorter than the recording. The time is at most what the log holds: the device waits 60 s
     /// for a card that it can write to, and counts that time too. It has an "if", because the device
-    /// does not say whose log it counted. See <see cref="SdLogRun"/>.
+    /// does not say whose log it counted. A log with gaps gets its own sentence. See <see cref="SdLogRun"/>.
     /// </summary>
     /// <param name="device">Its name, when more than one device logged.</param>
     internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null)
     {
         const string where = "open Logged Data, DAQiFi SD CARD.";
+        if (log.LostShare is { } lost)
+        {
+            var share = lost < 0.01 ? "less than 1 %" : $"about {Math.Min(99, Math.Round(lost * 100))} %";
+            return $"A part of the log on the SD card{(device is null ? "" : $" of {device}")} is missing: the device could not write " +
+                   $"{share} of it. If this happens again, record with Stream to App. To get the rest, {where}";
+        }
+
         return log.AtMost is { } atMost
             ? $"The log on the SD card of {device ?? "the device"} ended before the stop. If no other program used the device, " +
               $"the log holds at most the first {LoggingSession.FormatDuration(atMost)}: check that the card is in the device and has " +
@@ -133,7 +140,9 @@ public partial class DaqifiViewModel
                 shortest = devices.Zip(logs)
                     .Where(pair => pair.Second is not null)
                     .Select(pair => ((IStreamingDevice Device, ShortSdLog Log)?)(pair.First, pair.Second!.Value))
-                    .MinBy(pair => pair!.Value.Log.AtMost ?? TimeSpan.Zero);
+                    .OrderBy(pair => pair!.Value.Log.AtMost ?? (pair.Value.Log.LostShare is null ? TimeSpan.Zero : TimeSpan.MaxValue))
+                    .ThenByDescending(pair => pair!.Value.Log.LostShare)
+                    .FirstOrDefault();
             }
         }
         catch (Exception)

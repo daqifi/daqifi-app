@@ -2198,12 +2198,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             limit.CancelAfter(SdStopConfirmationLimit);
             var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
             ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
-            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            var shortLog = run.FindShortLog(
+                stats.TimerIsrCalls, cardBytes, stats.SdDroppedBytes, stats.TotalBytesStreamed, SdLogClock.GetElapsedTime(run.AskedAt));
             if (shortLog is not null)
             {
                 AppLogger.Warning(
-                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
-                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording, or have gaps: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card. " +
+                    $"It lost {stats.SdDroppedBytes} of {stats.TotalBytesStreamed} bytes, with {stats.SdWriteErrors} write errors.");
             }
 
             return shortLog;

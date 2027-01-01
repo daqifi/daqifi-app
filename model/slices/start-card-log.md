@@ -62,5 +62,5 @@ Check a change against each entry.
 ## Open Questions
 
 - [x] Must the app switch the WiFi of the board off during a log, because the log loses data while the WiFi module is on? Decided by the maintainer on 2026-12-29: no. Change nothing, and wait for the firmware ([firmware#1657](https://github.com/daqifi/daqifi-nyquist-firmware/issues/1657)).
-- [ ] Must the app read after the stop how many bytes did not reach the card, and warn (INV-SD-3)? Recommended: yes. The board counts them, Core can read them, and this is the only sign of the fault above.
+- [x] Must the app read after the stop how many bytes did not reach the card, and warn (INV-SD-3)? Built as recommended: yes. The board counts them, Core can read them, and this is the only sign of the fault above.
 - [ ] What does DISCONNECT do during a log? Recommended: leave the log on, as today, and say in the message that the board still records.

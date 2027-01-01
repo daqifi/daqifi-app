@@ -90,9 +90,9 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
     /// <param name="cardBytes">
     /// Written to the card since the last start on the board. A stream to a program leaves 0.
     /// </param>
-    private static string StatsAfter(TimeSpan recorded, int rateHz = RateHz, long cardBytes = 1_048_576) => string.Create(
+    private static string StatsAfter(TimeSpan recorded, int rateHz = RateHz, long cardBytes = 1_048_576, long lostBytes = 0, long allBytes = 75_964) => string.Create(
         CultureInfo.InvariantCulture,
-        $"TotalSamplesStreamed=1\r\nTimerISRCalls={(long)(recorded.TotalSeconds * rateHz)}\r\nSdBytesWritten={cardBytes}\r\nSampleLossPercent=0\r\n");
+        $"TotalSamplesStreamed=1\r\nTotalBytesStreamed={allBytes}\r\nSdDroppedBytes={lostBytes}\r\nTimerISRCalls={(long)(recorded.TotalSeconds * rateHz)}\r\nSdBytesWritten={cardBytes}\r\nSampleLossPercent=0\r\n");
 
     [Fact]
     public async Task A_log_that_the_device_ended_by_itself_is_a_warning_with_the_time_that_it_recorded()
@@ -118,6 +118,39 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         Assert.StartsWith("Logging to the SD card stopped (8:00:00).", await AnswerAsync(), StringComparison.Ordinal);
         Assert.False(_viewModel.IsRecordingOutcomeWarning);
+    }
+
+    /// <summary>
+    /// #1647: a board on a WiFi network loses data on the way to its card, goes on with the log, and says nothing.
+    /// The first numbers are from a real board, one minute at 100 Hz.
+    /// </summary>
+    [Theory]
+    [InlineData(18_399, 75_964, "about 24 %")]
+    [InlineData(1, 75_964, "less than 1 %")]
+    [InlineData(75_964, 75_964, "about 99 %")]
+    public async Task A_log_with_gaps_is_a_warning_with_the_part_that_is_missing(long lostBytes, long allBytes, string part)
+    {
+        _stats = StatsAfter(TimeSpan.FromMinutes(1), lostBytes: lostBytes, allBytes: allBytes);
+
+        RecordFor(TimeSpan.FromMinutes(1));
+
+        Assert.Equal(
+            $"A part of the log on the SD card is missing: the device could not write {part} of it. If this happens again, record with " +
+            "Stream to App. To get the rest, open Logged Data, DAQiFi SD CARD.",
+            await AnswerAsync());
+        Assert.True(_viewModel.IsRecordingOutcomeWarning);
+        Assert.True(_viewModel.CanOpenRecordingOutcome);
+    }
+
+    /// <summary>A full card loses the last bytes too. The time that the log holds says more than they do.</summary>
+    [Fact]
+    public async Task A_log_that_ended_early_and_lost_bytes_shows_its_time()
+    {
+        _stats = StatsAfter(TimeSpan.FromHours(2), lostBytes: 1_000);
+
+        RecordFor(TimeSpan.FromHours(8));
+
+        Assert.Contains("the log holds at most the first 2:00:00", await AnswerAsync(), StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -207,8 +240,8 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         Assert.Equal(
             early ? new ShortSdLog(TimeSpan.FromSeconds(recorded)) : null,
-            run.FindShortLog((ulong)recorded * (ulong)rateHz, 512, elapsed));
-        Assert.Null(run.FindShortLog(null, 0, elapsed));
+            run.FindShortLog((ulong)recorded * (ulong)rateHz, 512, 0, 512, elapsed));
+        Assert.Null(run.FindShortLog(null, 0, 0, 0, elapsed));
     }
 
     /// <summary>
@@ -229,7 +262,7 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         Assert.Equal(
             warns ? new ShortSdLog(null) : null,
-            run.FindShortLog((ulong)counted * RateHz, (ulong)cardBytes, TimeSpan.FromSeconds(longest)));
+            run.FindShortLog((ulong)counted * RateHz, (ulong)cardBytes, 0, 512, TimeSpan.FromSeconds(longest)));
     }
 
     /// <summary>
