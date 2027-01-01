@@ -287,9 +287,11 @@ internal static partial class HeadlessBench
             var cut = System.Diagnostics.Stopwatch.GetTimestamp();
             PumpUntil(() => !shell.IsRecording, TimeSpan.FromSeconds(20));
             var late = System.Diagnostics.Stopwatch.GetElapsedTime(cut).TotalSeconds;
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            var isUnknownAtOnce = pin.IsLevelUnknown;
             var far = Finish(waits);
             var ofFar = far.Value is { } f && f.TryGetProperty("result", out var farResult) ? farResult : default;
-            Step(1, row, "silent-output-board", State(far) == "failed" && late is > 4 and < 7 && ofFar.ValueKind == JsonValueKind.Object
+            Step(1, row, "silent-output-board", State(far) == "failed" && isUnknownAtOnce && late is > 4 and < 7 && ofFar.ValueKind == JsonValueKind.Object
                 && ofFar.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && ofFar.GetProperty("possiblyStillOn").GetArrayLength() == 1 && pin.IsLevelUnknown,
                 $"ended {late:0.0} s after the cut. {Message(far)} Possibly still on: {(ofFar.ValueKind == JsonValueKind.Object ? ofFar.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
 

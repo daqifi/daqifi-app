@@ -286,6 +286,23 @@ public sealed class StreamStallWatchTests
         Assert.False(device.IsStreamSilent);
     }
 
+    /// <summary>A real board sends its frames too when only an output is on.</summary>
+    [Fact]
+    public void A_real_device_with_only_an_output_on_can_be_silent()
+    {
+        var now = 5_000L;
+        using var harness = CoreDecodingHarness.Create(digitalPorts: 1);
+        harness.Device.StreamTicks = () => now;
+        harness.EnableDigital(0).IsOutput = true;
+        IStreamingDevice device = harness.Device;
+
+        harness.Device.InitializeStreaming();
+        now += 900;
+        Assert.False(device.IsStreamSilent);
+        now += 200;
+        Assert.True(device.IsStreamSilent);
+    }
+
     /// <summary>Advances the clock a second at a time, polling each second, and returns the last poll.</summary>
     private IReadOnlyList<(IStreamingDevice Device, TimeSpan SilentFor)> PollEachSecond(int seconds)
     {

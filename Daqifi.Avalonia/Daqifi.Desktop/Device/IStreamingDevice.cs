@@ -378,8 +378,8 @@ public interface IStreamingDevice : IDevice
     Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(null);
 
     /// <summary>
-    /// True when this device sends nothing although it must: an input is on in this stream, and no frame came for 1 s
-    /// (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
+    /// True when this device sends nothing although it must: a channel is on in this stream, an input or an output, and no
+    /// frame came for 1 s (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
     /// After a stop it stays as it was at the stop.
     /// </summary>
     // Downstream-only: no upstream counterpart.

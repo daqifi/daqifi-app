@@ -223,7 +223,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         get
         {
             var started = Interlocked.Read(ref _streamStartedAt);
-            if (started == 0 || !DataChannels.ToList().Exists(c => c is { IsActive: true, IsOutput: false })) { return false; }
+            if (started == 0 || !DataChannels.ToList().Exists(c => c.IsActive)) { return false; }
             var stopped = Interlocked.Read(ref _streamStoppedAt);
             var heard = Math.Max(started, Interlocked.Read(ref _ownFrameSeenAt));
             return (stopped == 0 ? StreamTicks() : stopped) - heard > Interlocked.Read(ref _silentAfterMs);
