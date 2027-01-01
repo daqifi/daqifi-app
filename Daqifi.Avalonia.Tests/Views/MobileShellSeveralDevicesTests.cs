@@ -318,10 +318,15 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
     /// <summary>No sample comes from a device that left the run, so its alarm stayed on until the stream stopped.</summary>
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task The_alarm_of_a_device_ends_when_the_device_leaves_the_run(bool isDisconnect)
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task The_alarm_of_a_device_ends_when_the_device_leaves_the_run(bool isDisconnect, bool isInSample)
     {
+        // Before the start, so this comes before the plot gets the same sample.
+        Action? inSample = null;
+        _kiln.Input(0).OnChannelUpdated += (_, _) => inSample?.Invoke();
         _shell.SelectBoard(_shell.Boards[0]);
         Start();
         var alarms = _shell.SignalLab.Alarms;
@@ -344,13 +349,36 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
             return added.All(a => a.IsActive);
         });
 
-        if (isDisconnect) { _shell.DisconnectCommand.Execute(null); }
-        else { _kiln.DropLink(); }
+        if (isInSample)
+        {
+            inSample = () =>
+            {
+                inSample = null;
+                Leave();
+            };
+            _kiln.Publish(0, 5, ticks += 1000);
+        }
+        else { Leave(); }
 
+        // Long enough for the worker thread to see a sample that came late.
+        var seen = alarms.Alarms[^1].Task!;
+        for (var i = 0; i < 2; i++)
+        {
+            _pump.Publish(0, 4 + i, ticks += 1000);
+            await Eventually.True(() => seen.State.Extreme >= 4 + i);
+        }
+
+        alarms.Refresh();
         Assert.True(_shell.IsStreaming);
         Assert.Equal([false, true], added.Select(a => a.IsActive));
         // The notice stays, and says that it is over.
         Assert.Equal([true, true], added.Select(a => a.IsShown));
+
+        void Leave()
+        {
+            if (isDisconnect) { _shell.DisconnectCommand.Execute(null); }
+            else { _kiln.DropLink(); }
+        }
     }
 
     [Fact]
