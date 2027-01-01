@@ -10,14 +10,15 @@ namespace Daqifi.Avalonia.Views;
 public partial class MobileShellViewModel
 {
     /// <summary>A trace for each math channel that had its inputs in this run. A hidden one goes on, so it has its history when it shows again.</summary>
-    private readonly ConcurrentDictionary<SignalKey, ChannelSeries> _mathSeries = new();
+    private ConcurrentDictionary<SignalKey, ChannelSeries> _mathSeries = new();
 
     /// <summary>A math value has the device time of its inputs, so it goes on the time axis as they do.</summary>
     /// <param name="sample">The value.</param>
-    /// <param name="start">The device time of the first sample of the run, or null when that run is over.</param>
-    private void PlotMath(DataSample sample, long? start)
+    /// <param name="traces">The traces of the run.</param>
+    /// <param name="start">The device time of the first sample of the run, or null before it.</param>
+    private static void PlotMath(DataSample sample, ConcurrentDictionary<SignalKey, ChannelSeries> traces, long? start)
     {
-        if (start is not { } first || !_mathSeries.TryGetValue(new SignalKey(sample.DeviceSerialNo, sample.ChannelName), out var series)) { return; }
+        if (start is not { } first || !traces.TryGetValue(new SignalKey(sample.DeviceSerialNo, sample.ChannelName), out var series)) { return; }
         series.ScaledDecimals = sample.ScaledDecimals;
         series.Append(sample.Value, TimeSpan.FromTicks(sample.TimestampTicks - first).TotalSeconds, sample.IsScaled);
     }

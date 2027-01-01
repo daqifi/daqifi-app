@@ -1595,7 +1595,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // finished map; each series is shown (added to Series) below.
         Series.Clear();
         StopCountingSamples();
-        _mathSeries.Clear();
+        _mathSeries = new();
         // The device name is in the legend only when it says something.
         var severalRun = starts.Count > 1;
         string SuffixOf(MobileConnectedBoard board) => severalRun ? $" {LegendName(board.Device)}" : string.Empty;
@@ -1614,7 +1614,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 { ChannelColorArgb = SeriesColorArgb(channel) }),
                 LegendSuffix: SuffixOf(start.Board));
         }));
-        SignalLab.Engine.MathSampleReady = sample => PlotMath(sample, startOfRun());
+        // With the traces of this run: the lab finishes its last samples after the count has stopped.
+        var mathSeries = _mathSeries;
+        SignalLab.Engine.MathSampleReady = sample => PlotMath(sample, mathSeries, startOfRun());
         // Before the lab: a stream without a recording must not have two channels with one name either.
         Daqifi.Desktop.Logger.LoggingManager.FixRecordedNames(inputs);
         SignalLab.SetChannels(inputs);

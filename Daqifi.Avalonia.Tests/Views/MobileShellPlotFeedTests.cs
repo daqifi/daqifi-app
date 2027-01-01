@@ -238,6 +238,53 @@ public sealed class MobileShellPlotFeedTests : IDisposable
         Assert.Equal(0, Read(_shell.Series[1]).Times[0]);
     }
 
+    /// <summary>The lab can be behind when the user presses STOP. Its last values still belong on the graph, and not on the next one.</summary>
+    [Fact]
+    public void A_stop_keeps_the_math_values_that_the_lab_computes_after_it()
+    {
+        _shell.SignalLab.Math.Load([new("Double", "AI0 * 2", "#FFFFD54F")]);
+        using var busy = new BusyTask();
+        _shell.SignalLab.Engine.Add(busy);
+        try
+        {
+            Assert.True(busy.Holds.Wait(TimeSpan.FromSeconds(10)));
+            for (var i = 0; i < 50; i++) { Publish(i); }
+            Assert.Equal(0, Read(_shell.Series[1]).Count);
+            _shell.StreamToggleCommand.Execute(null);
+
+            var (input, math) = (Read(_shell.Series[0]), Read(_shell.Series[1]));
+            Assert.Equal(50, math.Count);
+            Assert.Equal(input.Times[..50], math.Times[..50]);
+        }
+        finally
+        {
+            _shell.SignalLab.Engine.Remove(busy);
+            busy.Release.Set();
+        }
+
+        _shell.StreamToggleCommand.Execute(null);
+        for (var i = 1000; i < 1010; i++) { Publish(i); }
+        Assert.True(SpinWait.SpinUntil(() => Read(_shell.Series[1]).Count >= 10, TimeSpan.FromSeconds(10)));
+        Assert.Equal(Read(_shell.Series[0]).Times[..10], Read(_shell.Series[1]).Times[..10]);
+        Assert.Equal(10, Read(_shell.Series[1]).Count);
+    }
+
+    /// <summary>Holds the worker thread of the lab.</summary>
+    private sealed class BusyTask : Daqifi.SignalLab.LabTask, IDisposable
+    {
+        public ManualResetEventSlim Holds { get; } = new();
+        public ManualResetEventSlim Release { get; } = new();
+
+        protected override void Run(Daqifi.SignalLab.SignalLabEngine engine)
+        {
+            Holds.Set();
+            Release.Wait(TimeSpan.FromSeconds(30));
+        }
+
+        // Not disposed: the worker can still be on its way out of Run.
+        public void Dispose() => Release.Set();
+    }
+
     /// <summary>A formula with an input that is off waits. It must not have an empty trace.</summary>
     [Fact]
     public void A_math_channel_without_its_input_has_no_trace()
