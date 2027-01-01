@@ -202,6 +202,7 @@ internal static partial class AvaloniaCapture
                 CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
                 // After the dialogs, so that no screen above is downstream of the posed notice.
                 CheckRecordingNoticeFits(desktop.MainWindow);
+                CheckNoticeTextWraps(desktop.MainWindow); // NoticeTextWraps.cs
                 CheckRecordingShowsOnEveryPane(desktop.MainWindow);
                 CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
                 CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)

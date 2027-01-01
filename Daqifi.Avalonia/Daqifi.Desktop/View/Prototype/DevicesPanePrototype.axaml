@@ -1021,9 +1021,8 @@
                                                Foreground="{DynamicResource StatusAmber}"
                                                TextWrapping="Wrap"/>
                                 </Border>
-                                <StackPanel Orientation="Horizontal"
-                                            IsVisible="{Binding !SelectedDeviceHasFirmwareUpdate}">
-                                    <i:Icon Value="mdi-check-circle-outline"
+                                <DockPanel IsVisible="{Binding !SelectedDeviceHasFirmwareUpdate}">
+                                    <i:Icon DockPanel.Dock="Left" Value="mdi-check-circle-outline"
                                             FontSize="12"
                                             Foreground="{DynamicResource StatusGreen}"
                                             VerticalAlignment="Center"
@@ -1035,7 +1034,7 @@
                                                Foreground="{DynamicResource TextSecondary}"
                                                TextWrapping="Wrap"
                                                VerticalAlignment="Center"/>
-                                </StackPanel>
+                                </DockPanel>
                                 <!-- Tag, not NavigateUri: with it the button opens the address itself, and says
                                      nothing when it cannot (#1417). -->
                                 <HyperlinkButton Content="{Binding FirmwareReleaseNotesText}"

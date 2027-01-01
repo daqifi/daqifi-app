@@ -554,6 +554,9 @@ the app refuses, during a recording, on two phone sizes in portrait and in lands
 1.3. The drawn text must name both, and a tap on it must show the full text with all channels inside
 the window.
 
+`livegraph-notice-wraps` shows the desktop notices for a silent board and for a second start of an SD card
+log, with a long device name, at 1440x900 and at the smallest window. The whole text must be inside its box.
+
 `small-window-controls` (#1302) poses a
 connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy
 A16 (384 x 832 dp), from 220 to 560 dp wide, and at three full-screen sizes, with 1.0x and 1.3x text:
