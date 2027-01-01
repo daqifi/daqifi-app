@@ -1161,27 +1161,46 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// </summary>
     internal bool HasWorkBeforeQuit =>
         IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
-        || IsUpdatingFirmware || QuitHasUnsavedSamples();
+        || IsUpdatingFirmware || QuitEndsImport || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
-    /// device's SD card, or a firmware update runs. A preview records nothing, so it stops with no
-    /// question.
+    /// device's SD card, or a firmware update or an import runs. A preview records nothing, so it stops
+    /// with no question.
     /// </summary>
-    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording;
+    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording || QuitEndsImport;
 
     private bool QuitEndsRecording => IsRecording || (IsStartingRun && !Run.IsPreview);
 
-    /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
-    internal string QuitConfirmationMessage => IsUpdatingFirmware
-        ? "A firmware update is in progress. If you quit now, the app stops the update. The device can then "
-          + "have no working firmware until you install the firmware again. "
-          + (QuitEndsRecording
-              ? "A recording is in progress too. Stop both and quit?"
-              : "Stop the update and quit?")
-        : IsLogToDeviceMode || IsSdCardLoggingActive
-        ? "A device is logging to its SD card. Stop the logging and quit?"
-        : "A recording is in progress. Stop the recording and quit?";
+    private bool QuitEndsImport => _sessionStore.HasUnfinishedImport;
+
+    /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true. It names all that the quit ends.</summary>
+    internal string QuitConfirmationMessage
+    {
+        get
+        {
+            var ends = new List<(string Running, string Name)>();
+            if (IsUpdatingFirmware)
+            {
+                ends.Add(("A firmware update is in progress. If you quit now, the app stops the update. The device can then "
+                    + "have no working firmware until you install the firmware again.", "update"));
+            }
+
+            if (QuitEndsRecording)
+            {
+                ends.Add(IsLogToDeviceMode || IsSdCardLoggingActive
+                    ? ("A device is logging to its SD card.", "logging")
+                    : ("A recording is in progress.", "recording"));
+            }
+
+            if (QuitEndsImport)
+            {
+                ends.Add(("An import is in progress. If you quit now, it does not finish, and you must import again.", "import"));
+            }
+
+            return $"{string.Join(" ", ends.Select(end => end.Running))} Stop the {string.Join(" and the ", ends.Select(end => end.Name))} and quit?";
+        }
+    }
 
     /// <summary>
     /// Gets the app ready to quit (#1218). While a recording or a firmware update runs it asks first.

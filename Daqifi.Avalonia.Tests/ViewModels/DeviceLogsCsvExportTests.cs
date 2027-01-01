@@ -87,8 +87,9 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     public async Task The_CSV_of_one_part_names_the_other_logs_of_the_recording()
     {
         var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
-        Usb().SdCardFiles = [new SdCardFile { FileName = TheFile }, new SdCardFile { FileName = part, RelativePath = "P001/" + part }];
+        Usb();
         var vm = await OpenPane();
+        vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = "P001/" + part });
         var destination = Path.Combine(_directory, "picked.csv");
         vm.PickCsvFile = name => Pick(name, destination);
 
