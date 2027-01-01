@@ -727,6 +727,7 @@ public sealed class AlarmOutputTests : IDisposable
     [Theory]
     [InlineData("answers")]
     [InlineData("answers late")]
+    [InlineData("has the old level first")]
     [InlineData("does not answer")]
     [InlineData("has the old level")]
     [InlineData("is disconnected by the user")]
@@ -742,6 +743,7 @@ public sealed class AlarmOutputTests : IDisposable
         test._device.Answer = pin => board switch
         {
             "answers late" when no++ > 0 => false,
+            "has the old level first" => no++ == 0,
             "answers" or "is disconnected by the user" or "is switched by the user" => false,
             "has the old level" => true,
             _ => null,
@@ -763,6 +765,27 @@ public sealed class AlarmOutputTests : IDisposable
         if (isLeft) { Assert.StartsWith("DIO3 is possibly still HIGH", test._leftOn[0]); }
         Assert.Equal(board is "is switched by the user" or "has the old level", test._pin.IsLevelHigh);
         Assert.Equal(board == "is disconnected by the user", test._device.Questions == 0);
+    }
+
+    /// <summary>The output had its level before the run, and the link was dead already at the first LOW of the alarm.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(null, true)]
+    [InlineData(false, false)]
+    public async Task OutputThatWasOnBeforeTheRun_IsCalledPossiblyOn(bool? before, bool isTold)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1));
+        test._pin.ShowLevelOfBoard(before);
+        test.Add();
+        test.Start();
+        test.Send(0, 1);
+        test.Eventually("0");
+        test._device.Answer = _ => null;
+        test._alarms.EndRun();
+        await test._alarms.Outputs.Asking;
+
+        Assert.True(test._pin.IsLevelUnknown);
+        Assert.Equal(isTold ? 1 : 0, test._leftOn.Count);
     }
 
     [Fact]

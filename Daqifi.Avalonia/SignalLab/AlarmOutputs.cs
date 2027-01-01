@@ -202,7 +202,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
             if (isLet && unansweredSince is null) { return; }
             if (level == last.Level)
             {
-                if (pin.IsLevelUnknown) { pin.ShowLevelOfBoard(level); }
+                if (pin.IsLevelUnknown || pin.IsDigitalOn != last.Level) { pin.ShowLevelOfBoard(level); }
                 return;
             }
 
@@ -321,8 +321,9 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         if (level is { } last) { Drive(pin, line, last, isSilent, isEnd: true); }
         else if (isSilent && line.Sent is { } sent && !line.IsHeard) { Tell(pin, line, sent); }
         var canHaveOther = line.Sent is { } at && line.Possible.Contains(!at) && !line.Told.Contains(!at);
+        // Only a frame after the last level is a proof.
         var end = line.Sent is { } sentLast
-            ? new LastLevel(line.Rules[0].Output.Name, sentLast, canHaveOther, !canHaveOther && !line.IsDoubted, PinOf(pin)?.OutputCommands ?? 0)
+            ? new LastLevel(line.Rules[0].Output.Name, sentLast, canHaveOther, line.IsHeard, PinOf(pin)?.OutputCommands ?? 0)
             : null;
         line.Forget();
         return end;
@@ -333,6 +334,13 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false, bool isEnd = false)
     {
         if (line.IsHeard) { line.Confirm(); }
+        if (line.Sent is null && PinOf(pin) is { IsOutput: true } before)
+        {
+            // The output keeps what it had when the first level of the run does not arrive.
+            line.Possible.Add(before.IsDigitalOn);
+            if (before.IsLevelUnknown) { line.Possible.Add(!before.IsDigitalOn); }
+        }
+
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
         if (problem == NotConnected)

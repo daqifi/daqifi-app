@@ -1025,9 +1025,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is not { IsConnected: true } coreDevice) { return null; }
         try
         {
-            var isRefused = false;
-            var high = AskForHighPins(coreDevice, [pin],
-                ex => isRefused |= ex is Daqifi.Core.Device.DeviceCommandFailedException refusal && refusal.RawDeviceResponse.Any(line => line.Length > 0));
+            var failures = new List<Exception>();
+            var high = AskForHighPins(coreDevice, [pin], failures.Add);
+            var isRefused = failures.Count > 0 && failures.TrueForAll(IsUnknownCommand);
             // A board that does not know the question is there, and it took the commands before the question in their order.
             return high?.Contains(pin.Index) ?? (isRefused ? pin.IsDigitalOn : null);
         }
@@ -1037,6 +1037,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             return null;
         }
     });
+
+    /// <summary>The board said that it does not know the command, and nothing else. Any other text proves nothing.</summary>
+    private static bool IsUnknownCommand(Exception ex) =>
+        ex is Daqifi.Core.Device.DeviceCommandFailedException { RawDeviceResponse: var lines }
+        && string.Join('\n', lines).Trim() is var text && UnknownCommand().IsMatch(text);
+
+    [System.Text.RegularExpressions.GeneratedRegex("""^(\*\*ERROR: *)?-113 *, *"[^"\n]*"$""", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UnknownCommand();
 
     private const int MostLevelQuestions = 4;
 

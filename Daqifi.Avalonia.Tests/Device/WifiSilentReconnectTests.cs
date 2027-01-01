@@ -447,6 +447,8 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
     [InlineData("24\r\n", true)]
     [InlineData("16\r\n", false)]
     [InlineData("**ERROR: -113,\"Undefined header\"\r\n", true)]
+    [InlineData("**ERROR: -200,\"Execution error\"\r\n", null)]
+    [InlineData("garbage\r\n", null)]
     [InlineData("", null)]
     public async Task A_question_for_one_level_gives_it_or_says_that_no_answer_came(string answer, bool? isHigh)
     {
