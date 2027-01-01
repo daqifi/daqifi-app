@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Collections.ObjectModel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -218,11 +219,23 @@ public sealed class DeleteGivesStorageBackTests : IDisposable
         var atStart = FreePages.Read(export).FreeBytes;
 
         var pass = PurgeEnds();
-        await WaitUntil(() => FreePages.Read(export).FreeBytes < atStart);
         using var read = export.CreateCommand();
-        read.CommandText = "BEGIN; SELECT COUNT(*) FROM Sessions;";
-        read.ExecuteScalar();
-        var free = FreePages.Read(export).FreeBytes; // of the snapshot
+        // The first snapshot after a step stays open. On this thread and with no await: all steps take about 3 s, and
+        // on a busy build machine the next turn of an await came after the last step.
+        var started = Stopwatch.StartNew();
+        long free;
+        while (true)
+        {
+            read.CommandText = "BEGIN; SELECT COUNT(*) FROM Sessions;";
+            read.ExecuteScalar();
+            free = FreePages.Read(export).FreeBytes; // of the snapshot
+            if (free < atStart) { break; }
+            read.CommandText = "ROLLBACK";
+            read.ExecuteNonQuery();
+            Assert.True(started.Elapsed < Timeout, "The pass gave no space back.");
+            Thread.Sleep(1);
+        }
+
         var files = StorageTestData.FileBytes(DatabasePath);
         await Task.Delay(DeletedSamplePurge.PauseBetweenBatches * 10);
 
