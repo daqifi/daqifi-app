@@ -1616,7 +1616,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
             if (linkLost.IsCancellationRequested || FindOwnerWindow() is not { } owner) { return false; }
 
             var dialog = new MessageDialog(
-                question.Text, TakeOverQuestion.Title,
+                question.TextBeside(_connectionManager.ConnectedDevices), TakeOverQuestion.Title,
                 MessageBoxButton.OKCancel, MessageBoxImage.Question, okLabel: "Take Over");
             await using var close = linkLost.Register(() => UiThread.Post(() =>
             {

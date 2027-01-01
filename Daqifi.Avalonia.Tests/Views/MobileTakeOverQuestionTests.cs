@@ -92,6 +92,26 @@ public sealed class MobileTakeOverQuestionTests : IDisposable
         Assert.Equal(0, a.DisconnectCalls);
     }
 
+    /// <summary>The phone records a board over WiFi, and the user plugs in the cable of the same one.</summary>
+    [Fact]
+    public async Task The_question_says_that_it_can_be_the_board_that_this_app_records()
+    {
+        var own = new ShellTestDevice("A") { Connected = true, FriendlyName = "Kiln rig", IpAddress = "192.0.2.10", DeviceSerialNo = "521" };
+        own.AdoptInto(_shell);
+        own.IsStreaming = true;
+        _shell.IsAddingDevice = true;
+        using var board = new BoardInUse(ConnectionType.Usb, "1", serial: 521);
+        var connect = ConnectOverUsb(board);
+        await _opened.Task.WaitAsync(HangGuard);
+
+        Assert.EndsWith(
+            "\nThis app uses Kiln rig now. If this is the same board, you end your own stream or recording.",
+            _shell.TakeOverQuestionOverlay.Message, StringComparison.Ordinal);
+
+        _shell.TakeOverQuestionOverlay.NegativeCommand.Execute(null);
+        await connect.WaitAsync(HangGuard);
+    }
+
     [Fact]
     public async Task TAKE_OVER_lets_the_connect_go_on()
     {
