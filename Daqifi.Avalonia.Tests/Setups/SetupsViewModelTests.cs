@@ -192,6 +192,39 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.NotNull(flow.Task);
     }
 
+    /// <summary>The same formula can be another measurement, here the air of a fan in cubic feet.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheMathOfTheUser_WithTheFormulaOfTheSetup_IsNotTakenForIt(bool isVisible)
+    {
+        Connect();
+        var formula = SetupLibrary.BuiltIn.Single(e => e.Setup.Name == "Water flow meter").Setup.Math[0].Formula;
+        _lab.Math.Load([new("Air (CFM)", formula, "#FFFFD54F", isVisible, Serial)]);
+        Choose("Water flow meter");
+        Assert.Equal(isVisible, Setups.Changes.Any(line => line.StartsWith("Hides your math channel Air (CFM),", StringComparison.Ordinal)));
+        Apply();
+        Assert.Equal([("Air (CFM)", false), ("Flow (L/min)", true)], _lab.Math.Channels.Select(c => (c.Name, c.IsVisible)));
+
+        Choose("Water flow meter");
+        Apply();
+        Assert.Equal([("Air (CFM)", false), ("Flow (L/min)", true)], _lab.Math.Channels.Select(c => (c.Name, c.IsVisible)));
+    }
+
+    /// <summary>The user has a Flow of their own, so the one of the setup gets a number, and only one time.</summary>
+    [Fact]
+    public void TheMathOfASetup_WithANumber_IsFoundAgain()
+    {
+        Connect();
+        _lab.Math.Load([new("Flow (L/min)", "AI0 * 2", "#FFFFD54F", Device: Serial)]);
+        for (var i = 0; i < 2; i++)
+        {
+            Choose("Water flow meter");
+            Apply();
+            Assert.Equal([("Flow (L/min)", false), ("Flow (L/min) 2", true)], _lab.Math.Channels.Select(c => (c.Name, c.IsVisible)));
+        }
+    }
+
     /// <summary>A live view starts again by itself, so the text doesn't ask for START.</summary>
     [Fact]
     public void Apply_InALiveView_DoesNotAskForStart()

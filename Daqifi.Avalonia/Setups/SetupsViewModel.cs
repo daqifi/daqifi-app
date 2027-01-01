@@ -442,8 +442,9 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
     /// </summary>
     private List<MathChannelViewModel> MathToHide(IStreamingDevice device, List<SetupInputRow> used)
     {
-        var kept = MathFor(used).Select(m => m.Formula).ToHashSet();
-        return Lab() is not { } lab ? [] : [.. lab.Math.Channels.Where(m => m.IsVisible && !kept.Contains(m.Formula)
+        var kept = MathFor(used).ToList();
+        return Lab() is not { } lab ? [] : [.. lab.Math.Channels.Where(m => m.IsVisible
+            && !kept.Exists(k => MathChannelsViewModel.IsPut(m, k.Name, k.Formula, device.DeviceSerialNo))
             && device.DataChannels.ToList().Exists(c => c.DeviceSerialNo == m.Definition.Device))];
     }
 

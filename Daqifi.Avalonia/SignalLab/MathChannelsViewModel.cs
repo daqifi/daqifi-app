@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -290,14 +291,14 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     /// </summary>
     internal void Put(string name, string formula, string device)
     {
-        if (Channels.FirstOrDefault(c => c.Formula == formula && c.Definition.Device == device) is { } known)
+        if (Channels.FirstOrDefault(c => IsPut(c, name, formula, device)) is { } known)
         {
             if (!known.IsVisible) { ToggleVisible(known); }
             return;
         }
 
         var free = Enumerable.Range(1, int.MaxValue)
-            .Select(n => n == 1 ? name : $"{name[..Math.Min(name.Length, LongestName - 4)]} {n}")
+            .Select(n => n == 1 ? name : $"{NumberedStem(name)}{n}")
             .First(n => NameError(n, null) is null);
         var channel = new MathChannelViewModel(new MathDefinition(free, formula, NextColor(), Device: device));
         Channels.Add(channel);
@@ -305,6 +306,17 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();
     }
+
+    private static string NumberedStem(string name) => $"{name[..Math.Min(name.Length, LongestName - 4)]} ";
+
+    /// <summary>
+    /// Whether <paramref name="channel"/> is the one that <see cref="Put"/> adds for this, with a number or without. The
+    /// formula alone is not enough: the same one can be another measurement with another unit in its name.
+    /// </summary>
+    internal static bool IsPut(MathChannelViewModel channel, string name, string formula, string device) =>
+        channel.Formula == formula && channel.Definition.Device == device
+        && (channel.Name == name || (channel.Name.StartsWith(NumberedStem(name), StringComparison.Ordinal)
+            && int.TryParse(channel.Name.AsSpan(NumberedStem(name).Length), NumberStyles.None, CultureInfo.InvariantCulture, out _)));
 
     internal void Hide(IReadOnlyCollection<MathChannelViewModel> channels)
     {
