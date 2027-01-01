@@ -327,7 +327,7 @@ public partial class MobileShellViewModel
         Status = $"{what}. {goesOn} goes on without it.";
         // Over the plot too: in landscape the status is hidden during a stream.
         RecordingSaved = false;
-        _recordingNotice = (Status, details);
-        RecordingOutcome = Status;
+        _recordingNotice = WithSavingNotice(Status, details);
+        RecordingOutcome = _recordingNotice.Summary;
     }
 }
