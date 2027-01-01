@@ -51,7 +51,7 @@ internal static partial class AvaloniaCapture
                 var names = string.Join(", ", Enumerable.Range(count == 1 ? 3 : 0, count).Select(i => $"AI{i}"));
                 channels.SetValue(vm, names);
                 lowStorage.SetValue(vm, 300L);
-                vm.RecordingOutcome = (string)compose.Invoke(vm, [])!;
+                vm.RecordingOutcome = (string)compose.Invoke(vm, [true])!;
                 Pump();
 
                 var notice = shell.GetVisualDescendants().OfType<TextBlock>()
@@ -83,7 +83,7 @@ internal static partial class AvaloniaCapture
 
                 // A recording that is not saved as well: what is wrong and since when must be drawn, and the tap gives the rest.
                 savingFault.Invoke(vm, [fault]);
-                vm.RecordingOutcome = (string)compose.Invoke(vm, [])!;
+                vm.RecordingOutcome = (string)compose.Invoke(vm, [true])!;
                 Pump();
                 var line = shell.GetVisualDescendants().OfType<TextBlock>()
                     .FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == vm.RecordingOutcome);
