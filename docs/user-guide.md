@@ -263,6 +263,7 @@ This is in beta, and on a computer only. Claude, or another assistant that can u
 ![Claude asks if it can run a test that switches an output](images/user-guide/assistant-question.png)
 
 - While an assistant is connected, a bar at the top shows its name and what it does. **STOP** ends what it started, sets the outputs that it switched to the level that the question showed, saves the recording and turns the access off. The bar stays until a test that you allowed ends, also when the assistant closes before that.
+- The app reads each output back from the device. If the device does not confirm a level, for example because the cable is out, the app says which output is possibly still on, and the test is **INCOMPLETE**.
 - The app asks you before the assistant switches an output, deletes something, replaces a name that you gave, or ends a recording that you started. If nobody answers for two minutes, nothing happens.
 - It can't update the firmware, change the WiFi settings or make an input an output. Set the direction of the pin yourself on **Channels** first.
 - DAQiFi has no AI of its own and sends nothing by itself. What the assistant reads from your recordings goes to the service behind that assistant.

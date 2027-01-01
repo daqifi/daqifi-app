@@ -1,42 +1,74 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 
 namespace Daqifi.Desktop.Assistant;
 
 /// <summary>
-/// The outputs that the assistant switched, and the level that each one gets when nobody looks after it any more.
-/// On the UI thread.
+/// The outputs that the assistant switched, and the level that each one gets when nobody looks after it any more. An output
+/// has a level when its board says so, not when the app sent the command. On the UI thread.
 /// </summary>
-internal sealed class AssistantOutputs
+/// <param name="time">The clock to wait with.</param>
+/// <param name="leftOn">Tells the person about outputs that possibly did not get their level for the end.</param>
+internal sealed class AssistantOutputs(Func<TimeProvider> time, Action<IReadOnlyList<string>> leftOn)
 {
+    /// <summary>How long a board has to say that an output has its level. Longer than the end of a stream takes, because the
+    /// board answers a question only after that.</summary>
+    internal static readonly TimeSpan AnswerTime = TimeSpan.FromSeconds(8);
+
     private sealed record Held(bool Level, bool After, string Name);
 
     private readonly Dictionary<DigitalChannel, Held> _held = new(ReferenceEqualityComparer.Instance);
 
+    /// <summary>The last end of each output: the output as the person knows it when it can still have the other level, or null.</summary>
+    private readonly Dictionary<DigitalChannel, Task<string?>> _ends = new(ReferenceEqualityComparer.Instance);
+
     public bool HasAny => _held.Count > 0;
 
-    /// <summary>Gives the output a level. False when the board is not connected.</summary>
+    /// <summary>Sends the output a level. False when the board is not connected. True does not say that the output has it:
+    /// <see cref="HasLevelAsync"/> does.</summary>
     /// <param name="name">What the person knows it by, with its board.</param>
     public bool Set(DigitalChannel output, bool isHigh, bool after, string? name = null)
     {
         _held[output] = new Held(isHigh, after, name ?? output.Name);
+        _ends.Remove(output);
         return output.Drive(isHigh);
     }
 
+    /// <summary>If the board says that the output has the level that <see cref="Set"/> sent. Null when another command came.</summary>
+    public Task<bool?> HasLevelAsync(DigitalChannel output, bool isHigh, TimeSpan limit) =>
+        OutputLevelCheck.HasLevelAsync(output, isHigh, limit, time());
+
     /// <summary>
-    /// Gives each output its level for the end. One that the person, or an alarm, switched since then stays as it is.
+    /// Sends each output its level for the end at once, and then waits until the boards say that they have it. One that the
+    /// person, or an alarm, switched since then stays as it is.
     /// </summary>
-    /// <returns>The outputs that the app could not reach, and that can still have the other level.</returns>
-    public IReadOnlyList<string> Release(IEnumerable<DigitalChannel>? only = null)
+    /// <param name="only">These outputs, also when another call ended them already. Without it, all that are held.</param>
+    /// <returns>The outputs that can still have the other level. The person was told.</returns>
+    public async Task<IReadOnlyList<string>> ReleaseAsync(IEnumerable<DigitalChannel>? only = null)
     {
-        var left = new List<string>();
-        foreach (var output in (only ?? _held.Keys).ToList())
+        var pins = (only ?? _held.Keys).ToList();
+        var started = new List<Task<string?>>();
+        foreach (var pin in pins)
         {
-            if (!_held.Remove(output, out var held) || !output.IsOutput || output.IsPwmEnabled || output.IsDigitalOn != held.Level) { continue; }
-            if (!TryDrive(output, held.After) && held.After != held.Level) { left.Add($"{held.Name} ({(held.Level ? "HIGH" : "LOW")})"); }
+            if (!_held.Remove(pin, out var held)) { continue; }
+            started.Add(_ends[pin] = EndAsync(pin, held));
         }
 
-        return left;
+        var all = pins.Select(p => _ends.GetValueOrDefault(p)).OfType<Task<string?>>().ToList();
+        var mine = (await Task.WhenAll(started)).OfType<string>().ToList();
+        if (mine.Count > 0) { leftOn(mine); }
+        return [.. (await Task.WhenAll(all)).OfType<string>()];
+    }
+
+    private async Task<string?> EndAsync(DigitalChannel output, Held held)
+    {
+        if (!output.IsOutput || output.IsPwmEnabled || output.IsDigitalOn != held.Level) { return null; }
+        var wasSent = TryDrive(output, held.After);
+        // The person wants it HIGH after the work, and it was HIGH before.
+        if (held is { Level: true, After: true }) { return null; }
+        // LOW after LOW is asked too: the LOW of a step can be lost as well as this one.
+        return wasSent && await HasLevelAsync(output, held.After, AnswerTime) != false ? null : $"{held.Name} ({(held.After ? "LOW" : "HIGH")})";
     }
 
     /// <summary>One output that cannot be switched must not keep the next ones on.</summary>

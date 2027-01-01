@@ -19,7 +19,7 @@ public sealed class AssistantToolsTests : IDisposable
     private readonly AssistantViewModel _assistant;
     private readonly AssistantTools _tools;
     private readonly SignalLabEngine _engine = new();
-    private readonly List<CoreBackedBenchDevice> _boards = [];
+    private readonly List<TalkingBoard> _boards = [];
 
     public AssistantToolsTests()
     {
@@ -41,7 +41,7 @@ public sealed class AssistantToolsTests : IDisposable
 
     private DigitalChannel AddBoard(string name, string serial, int at = 0)
     {
-        var board = new CoreBackedBenchDevice(analogInputs: 1, digitalChannels: 1) { DeviceSerialNo = serial, FriendlyName = name };
+        var board = new TalkingBoard { DeviceSerialNo = serial, FriendlyName = name };
         _boards.Add(board);
         board.AddAnalogInput(0, "AI0");
         var pin = board.AddDigitalChannel(0, "DIO0");
@@ -70,6 +70,27 @@ public sealed class AssistantToolsTests : IDisposable
         _assistant.AnswerYesCommand.Execute(null);
         Assert.Equal(ActionState.Done, ((ActionStatus)await _assistant.CheckWorkAsync(asked.ActionId, default)).State);
         Assert.Equal((false, true), (oven.IsDigitalOn, pump.IsDigitalOn));
+    }
+
+    [Fact]
+    public async Task INV_AI_12_An_output_is_not_switched_when_the_board_does_not_say_so()
+    {
+        AddBoard("Oven", "SN-1");
+        _boards[0].IsDead = true;
+        var clock = new ManualClock();
+        var asked = (ActionStatus)await SwitchAsync("DIO0");
+        _assistant.Time = clock;
+        _assistant.AnswerYesCommand.Execute(null);
+        for (var i = 0; i < 1000 && _assistant.WorkStatus!.State is ActionState.Running or ActionState.WaitingForUser; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(100));
+            clock.FireDueTimers();
+            await Task.Delay(1);
+        }
+
+        Assert.Equal(asked.ActionId, _assistant.WorkStatus!.ActionId);
+        Assert.Equal(ActionState.Failed, _assistant.WorkStatus.State);
+        Assert.Contains("the board did not confirm it", _assistant.WorkStatus.Message, StringComparison.Ordinal);
     }
 
     [Theory]

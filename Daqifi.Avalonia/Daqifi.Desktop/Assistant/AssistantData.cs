@@ -365,7 +365,8 @@ internal sealed record LimitResult
 
 internal sealed record TestResult(string Name, string Verdict, IReadOnlyList<LimitResult> Limits, string? Warning);
 
-internal sealed record SwitchedOutput(string Output, OutputLevel Level, double AtSeconds);
+/// <param name="IsConfirmed">The board said that the output has this level. If not, the app only sent the command.</param>
+internal sealed record SwitchedOutput(string Output, OutputLevel Level, double AtSeconds, bool IsConfirmed);
 
 internal sealed record TestRun
 {

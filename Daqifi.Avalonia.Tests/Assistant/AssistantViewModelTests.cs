@@ -98,6 +98,14 @@ public sealed class AssistantViewModelTests : IDisposable
         Assert.False(_assistant.IsBarShown);
     }
 
+    [Fact]
+    public void INV_AI_10_A_test_that_the_end_of_the_app_ended_does_not_say_that_the_person_stopped_it()
+    {
+        Assert.Equal("The person pressed STOP.", _assistant.WhyStopped);
+        _assistant.Dispose();
+        Assert.Equal("The app closed before the end of the test.", _assistant.WhyStopped);
+    }
+
     [Theory]
     [InlineData(true, nameof(ActionState.Stopped), "You stopped Claude")]
     [InlineData(false, nameof(ActionState.Done), "Claude disconnected")]

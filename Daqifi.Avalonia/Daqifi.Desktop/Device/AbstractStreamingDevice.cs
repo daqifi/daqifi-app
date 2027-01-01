@@ -177,6 +177,34 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <inheritdoc />
     public long ReceivedStreamFrameCount => Interlocked.Read(ref _receivedStreamFrameCount);
 
+    // The levels of the last frame that had them in the low 32 bits, and the number of these frames above. One number, so
+    // that the UI thread never reads half of a change.
+    private long _streamedLevels;
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual BoardLevels? StreamedLevels =>
+        Interlocked.Read(ref _streamedLevels) is var levels and not 0 ? new BoardLevels((uint)levels, levels >>> 32) : null;
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual async Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken)
+    {
+        if (IsStreaming || IsLoggingToSdCard || CoreDevice is not { IsConnected: true } coreDevice) { return null; }
+        try
+        {
+            // WaitAsync: on a dead link Core can wait longer than the caller wants to.
+            var high = await Task.Run(() => coreDevice.GetHighDigitalChannelsAsync(cancellationToken), cancellationToken)
+                .WaitAsync(cancellationToken).ConfigureAwait(false);
+            return new BoardLevels(high.Aggregate(0u, (bits, pin) => bits | 1u << pin), 0);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning($"Device {DeviceDisplayName} did not say which levels its digital pins have: {ex.Message}");
+            return null;
+        }
+    }
+
     // The last raw stream frame of this session and whether the device counter wrapped on it. Core
     // raises the raw frame before it decodes the frame, and StreamFrameDecoded after, on the same
     // thread, so OnCoreStreamFrameDecoded finds the raw frame of the frame it completes here.
@@ -1545,6 +1573,13 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
+        if (message.DigitalData is { Length: > 0 } levels)
+        {
+            uint high = levels[0];
+            if (levels.Length > 1) { high |= (uint)levels[1] << 8; }
+            Interlocked.Exchange(ref _streamedLevels, ((Interlocked.Read(ref _streamedLevels) >>> 32) + 1) << 32 | high);
+        }
+
         Interlocked.Exchange(ref _ownFrameSeenAt, Environment.TickCount64);
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;

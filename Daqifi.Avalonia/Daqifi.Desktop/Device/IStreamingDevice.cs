@@ -367,6 +367,17 @@ public interface IStreamingDevice : IDevice
     long ReceivedStreamFrameCount => 0;
 
     /// <summary>
+    /// The levels in the last stream frame that had them, outputs too. Null before the first one. A board sends them only
+    /// while one of its digital channels is on.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    BoardLevels? StreamedLevels => null;
+
+    /// <summary>Asks the board for the levels at its pins. Null when it streams or logs, or gives no answer.</summary>
+    // Downstream-only: no upstream counterpart.
+    Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(null);
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     /// <param name="fileName">

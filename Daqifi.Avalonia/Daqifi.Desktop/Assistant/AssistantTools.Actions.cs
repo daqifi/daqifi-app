@@ -372,9 +372,34 @@ internal sealed partial class AssistantTools
             [$"{output.Name} goes to {Written(args.Level)} now.", $"It goes to {Written(args.LevelAfter)} when you press STOP or the assistant disconnects."], $"SET {Written(args.Level)}", false));
         // The yes is for this board. The person can have changed the pin or the board during the question.
         if (!FindOutput(args.Output, LiveChannels()).IsSameAs(output)) { throw new AssistantRefusal(BoardsChanged); }
-        if (!access.Outputs.Set(output.Pin, args.Level == OutputLevel.High, args.LevelAfter == OutputLevel.High, output.Name)) { throw new AssistantRefusal($"{output.Name} did not switch: the board is gone."); }
-        return ($"{output.Name} is {Written(args.Level)}.", null);
+        await ReadBackAsync([output], work.Stop.Token);
+        // A STOP during that wait ended the access, so the output must not switch after it.
+        work.Stop.Token.ThrowIfCancellationRequested();
+        if (!FindOutput(args.Output, LiveChannels()).IsSameAs(output)) { throw new AssistantRefusal(BoardsChanged); }
+        var isHigh = args.Level == OutputLevel.High;
+        if (!access.Outputs.Set(output.Pin, isHigh, args.LevelAfter == OutputLevel.High, output.Name)) { throw new AssistantRefusal($"{output.Name} did not switch: the board is gone."); }
+        return await access.Outputs.HasLevelAsync(output.Pin, isHigh, AssistantOutputs.AnswerTime) switch
+        {
+            true => ($"{output.Name} is {Written(args.Level)}. The board confirmed it.", null),
+            null => throw new AssistantRefusal($"Something else switched {output.Name} just after this."),
+            false => throw new AssistantRefusal($"The app sent {Written(args.Level)} to {output.Name}, and the board did not confirm it. The output can be HIGH or LOW. Tell the person to check what is connected to it."),
+        };
     }, cancellationToken);
+
+    /// <summary>
+    /// Makes sure that the app can read these outputs back. A stream has the levels only while a digital channel of the board
+    /// is on, and a board answers no question while it streams.
+    /// </summary>
+    private async Task ReadBackAsync(IEnumerable<PlannedOutput> outputs, CancellationToken stop)
+    {
+        var off = outputs.GroupBy(o => o.Device).Where(b => !b.Key.DataChannels.ToList().Exists(c => c.Type == ChannelType.Digital && c.IsActive))
+            .Select(b => b.First()).ToList();
+        if (off.Count == 0) { return; }
+        await SettleAsync(stop);
+        if (shell.IsLogging && !shell.IsPreviewing) { throw new AssistantRefusal($"The app cannot read {off[0].Name} back while this recording runs, because no digital channel of its board is on. Wait until the recording ends."); }
+        Switch([.. off.Select(o => new LiveChannel(o.Id, o.Pin, o.Device))], []);
+        await SettleAsync(stop);
+    }
 
     private const string BoardsChanged = "The boards changed during the question, so nothing was done. Look at the channels again.";
 
@@ -408,12 +433,15 @@ internal sealed partial class AssistantTools
         _ => $"at most {limit.High}",
     };
 
+    /// <summary>The recording of a test ends up to this many seconds after the test.</summary>
+    private const int EndTime = 3;
+
     private Plan MakePlan(RunTestArgs args)
     {
         ThrowIfRecording();
         if (!(args.DurationSeconds is >= 1 and <= 3600)) { throw new AssistantRefusal("The time must be 1 to 3600 seconds."); }
         if (args.Channels.Length == 0) { throw new AssistantRefusal("Give the inputs to record."); }
-        if (shell.RecordingPlan.Length is { } length && length.TotalSeconds < args.DurationSeconds) { throw new AssistantRefusal($"The person set that a recording stops after {shell.RecordingPlan.Summary}. Ask them to change it with the clock button on Live Graph, or make the test shorter."); }
+        if (shell.RecordingPlan.Length is { } length && length.TotalSeconds < args.DurationSeconds + EndTime) { throw new AssistantRefusal($"The person set that a recording stops after {shell.RecordingPlan.Summary}. Ask them to change it with the clock button on Live Graph, or make the test at least {EndTime} seconds shorter than that."); }
         var all = LiveChannels();
         var inputs = args.Channels.Select(id => FindLive(id, all)).Distinct().ToList();
         if (inputs.FirstOrDefault(c => c.Channel.IsOutput) is { } output) { throw new AssistantRefusal($"{output.Id} is an output and cannot be recorded. The steps of the outputs get marks in the recording."); }
@@ -457,29 +485,36 @@ internal sealed partial class AssistantTools
         return await RunAsync(plan, work);
     }, cancellationToken);
 
+    /// <summary>How long the recording of a test has to be. The clock of a board and the way of its frames can make it a little
+    /// shorter than the test.</summary>
+    internal static double ShortestFor(double seconds) => seconds * 0.99 - Math.Min(1, seconds / 4);
+
     private async Task<(string, TestRun?)> RunAsync(Plan plan, AssistantWork work)
     {
         var stop = work.Stop.Token;
         Switch(plan.Inputs, []);
         await SettleAsync(stop);
+        await ReadBackAsync(plan.After.Keys, stop);
         // The names of the recording are those of its start.
         var limits = plan.Limits.Select(l => (Limit: l, FindLive(l.Channel, LiveChannels()).Channel)).ToList();
         var session = await StartRecordingAsync(plan.Name, stop);
         work.Status = work.Status with { Message = $"The test records as recording {session.ID}. It takes {plan.Seconds:0.###} s." };
         var switched = new List<SwitchedOutput>();
-        var why = string.Empty;
-        IReadOnlyList<string> left = [];
+        var (why, unconfirmed) = (string.Empty, string.Empty);
         // The boards of the outputs too: one that is lost can have left its output on, and its recording goes on.
         var boards = plan.Inputs.Select(c => c.Device).Concat(plan.After.Keys.Select(o => o.Device)).Distinct().ToList();
+        var silence = new BoardSilence(plan.Inputs.Select(c => c.Device), access.Time);
         try
         {
             // It writes first what the recording says when the app closes in the middle.
             why = await AssistantTestRunner.RunAsync([.. plan.Steps.Select(s => s.At)], plan.Seconds,
-                () => LoggingManager.Instance.PersistTestEndAsync(session, "The app closed before the end of the test."), WhyOver, Drive, access.Time, stop);
+                () => LoggingManager.Instance.PersistTestEndAsync(session, AssistantViewModel.AppClosed), WhyOver, Drive, access.Time, stop);
+            // The last second counts too: each board has to send something after the end.
+            if (why.Length == 0) { why = await WaitForEndAsync(); }
         }
         catch (OperationCanceledException)
         {
-            why = "The person pressed STOP.";
+            why = access.WhyStopped;
         }
         catch (Exception ex)
         {
@@ -488,17 +523,15 @@ internal sealed partial class AssistantTools
             why = "The app had an error. Its log has the details.";
         }
 
-        // Before the stream ends. After a STOP this finds nothing: the STOP has done it.
-        left = access.Outputs.Release(plan.After.Keys.Select(o => o.Pin));
-        if (why.Length == 0 && left.Count > 0) { why = $"The app could not switch this at the end: {string.Join(", ", left)}."; }
-        LoggingSession? saved;
-        try
+        // Right before the stream ends, so the recording has nothing from after it. The board answers when the stream is over.
+        // After a STOP the levels went out already, and this waits for the same answers.
+        var released = access.Outputs.ReleaseAsync(plan.After.Keys.Select(o => o.Pin));
+        var saved = await SaveRecordingAsync(session);
+        var left = await released;
+        if (why.Length == 0 && left.Count > 0) { why = $"The board did not confirm the level at the end. Possibly still on: {string.Join(", ", left)}."; }
+        if (why.Length == 0 && saved is not null && !(saved.Duration is { } length && length.TotalSeconds >= ShortestFor(plan.Seconds)))
         {
-            access.TellLeftOn(left);
-        }
-        finally
-        {
-            saved = await SaveRecordingAsync(session);
+            why = $"The recording has only {saved.Duration?.TotalSeconds ?? 0:0.0} s of the {plan.Seconds:0.###} s.";
         }
 
         var run = new TestRun { EndedEarly = why.Length > 0, WhyEarly = why.Length > 0 ? why : null, Outputs = switched, PossiblyStillOn = left };
@@ -526,20 +559,45 @@ internal sealed partial class AssistantTools
         return (why.Length > 0 ? $"The test ended early. {why} What was recorded is saved."
             : test is null ? "The test is done, and DAQiFi shows the recording." : $"The test is done: {test.Verdict}. DAQiFi shows the recording and the limits.", run);
 
+        async Task<string> WaitForEndAsync()
+        {
+            var hasEnd = silence.SentSinceNow();
+            var start = access.Time.GetTimestamp();
+            while (!hasEnd())
+            {
+                if (stop.IsCancellationRequested) { return access.WhyStopped; }
+                if (WhyOver() is { Length: > 0 } over) { return over; }
+                if (access.Time.GetElapsedTime(start) > silence.LongestWait) { return "A board sent no data at the end of the test."; }
+                await Task.Delay(Tick);
+            }
+
+            return string.Empty;
+        }
+
         string WhyOver() =>
             !shell.IsRecording || LoggingManager.Instance.Session != session ? "The recording stopped: the person stopped it, or the board or the disk ended it."
             : boards.Any(b => !b.IsConnected || !shell.ConnectedDevices.Contains(b)) ? "A board of the test is gone."
-            : string.Empty;
+            : silence.Find() is { } silent ? $"No data came from {DeviceLabels.For(silent)} for {BoardSilence.Limit.TotalSeconds:0} s."
+            : unconfirmed;
 
         string Drive(int index, double at)
         {
             var step = plan.Steps[index];
             if (!step.Output.CanSwitch) { return $"{step.Output.Name} is no output any more."; }
             if (!access.Outputs.Set(step.Output.Pin, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High, step.Output.Name)) { return $"{step.Output.Name} did not switch: the board is gone."; }
-            switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3)));
+            switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3), IsConfirmed: false));
+            ConfirmAsync(switched.Count - 1, step);
             Mark($"{step.Output.Id} {Written(step.Level)}");
             access.Note($"{step.Output.Id} goes to {Written(step.Level)}");
             return string.Empty;
+        }
+
+        // The steps go on in the meantime. The next one of the same output replaces this one.
+        async void ConfirmAsync(int index, PlannedStep step)
+        {
+            var hasLevel = await access.Outputs.HasLevelAsync(step.Output.Pin, step.Level == OutputLevel.High, BoardSilence.Limit);
+            if (hasLevel == true) { switched[index] = switched[index] with { IsConfirmed = true }; }
+            else if (hasLevel == false) { unconfirmed = $"The board did not confirm that {step.Output.Name} went to {Written(step.Level)}."; }
         }
     }
 }

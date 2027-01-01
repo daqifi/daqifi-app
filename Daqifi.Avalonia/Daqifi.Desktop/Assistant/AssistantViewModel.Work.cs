@@ -13,12 +13,19 @@ public sealed partial class AssistantViewModel
     /// <summary>How long a call waits for the end of its action. Some assistants give up a call after a minute, or sooner.</summary>
     internal TimeSpan CallWait { get; set; } = TimeSpan.FromSeconds(25);
 
+    internal const string AppClosed = "The app closed before the end of the test.";
+
+    /// <summary>What a recording says when its test was stopped.</summary>
+    internal string WhyStopped { get; private set; } = "The person pressed STOP.";
+
     private TaskCompletionSource<bool>? _answer;
     private AssistantWork? _work;
     private int _lastWork;
     private Guid? _ownRecording;
 
-    internal AssistantOutputs Outputs { get; } = new();
+    private AssistantOutputs? _outputs;
+
+    internal AssistantOutputs Outputs => _outputs ??= new AssistantOutputs(() => Time, TellLeftOn);
 
     [ObservableProperty]
     private AssistantQuestion? _question;
@@ -135,7 +142,8 @@ public sealed partial class AssistantViewModel
     /// <summary>Ends everything that the assistant started. What it recorded is saved.</summary>
     private void EndWork()
     {
-        TellLeftOn(Outputs.Release());
+        // The levels go out at once. What the boards say comes later, and then the person hears about an output that stayed on.
+        _ = Outputs.ReleaseAsync();
         if (OwnsRecording) { _shell.IsRecording = false; }
         _ownRecording = null;
         if (_work is { Task.IsCompleted: false } work) { work.Stop.Cancel(); }
@@ -149,16 +157,16 @@ public sealed partial class AssistantViewModel
     {
         if (Question is not null) { _work?.Stop.Cancel(); }
         if (_work is { } work) { await work.Task; }
-        if (!IsConnected) { TellLeftOn(Outputs.Release()); }
+        if (!IsConnected) { _ = Outputs.ReleaseAsync(); }
         IsFinishing = false;
     }
 
-    /// <summary>Tells the person about outputs that the app could not reach.</summary>
+    /// <summary>Tells the person about outputs that possibly did not get their level for the end.</summary>
     internal void TellLeftOn(IReadOnlyList<string> outputs)
     {
         if (outputs.Count == 0) { return; }
         _shell.AddAppNotification(
-            $"The device did not answer when the app ended what {Name} switched. Possibly still on: {string.Join(", ", outputs)}. Check what is connected to it.");
+            $"The device did not confirm the end of what {Name} switched. Possibly still on: {string.Join(", ", outputs)}. Check what is connected to it.");
     }
 }
 

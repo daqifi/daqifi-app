@@ -173,6 +173,10 @@ internal sealed class ScriptedDevice : IStreamingDevice
         return channel;
     }
 
+    /// <summary>This board does what the app says: each output has the level that the app sent last.</summary>
+    public Task<BoardLevels?> ReadLevelsAsync(CancellationToken cancellationToken) => Task.FromResult<BoardLevels?>(
+        new BoardLevels(DataChannels.Where(c => c.IsOutput && c.IsDigitalOn).Aggregate(0u, (bits, c) => bits | 1u << c.Index), 0));
+
     /// <summary>The Core channel behind each pin this device built.</summary>
     private readonly Dictionary<IChannel, Daqifi.Core.Channel.DigitalChannel> _corePins = [];
 
@@ -188,12 +192,13 @@ internal sealed class ScriptedDevice : IStreamingDevice
     /// </summary>
     private void SetActive(IChannel channel, bool active)
     {
-        if (!_coreChannels.TryGetValue(channel, out var coreChannel))
+        object? coreChannel = _coreChannels.TryGetValue(channel, out var input) ? input : _corePins.GetValueOrDefault(channel);
+        if (coreChannel is null)
         {
             return;
         }
 
-        typeof(CoreAnalogChannel).GetProperty(nameof(CoreAnalogChannel.IsEnabled))!
+        coreChannel.GetType().GetProperty(nameof(CoreAnalogChannel.IsEnabled))!
             .GetSetMethod(nonPublic: true)!
             .Invoke(coreChannel, [active]);
         typeof(AbstractChannel).GetMethod("RaiseIsActiveChanged", BindingFlags.Instance | BindingFlags.NonPublic)!

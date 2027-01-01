@@ -206,6 +206,7 @@ public sealed partial class AssistantViewModel : ObservableObject, IAssistantHos
     /// <summary>The app closes, and the access is on again at its next start. Call it before the devices are disconnected.</summary>
     public void Dispose()
     {
+        WhyStopped = AppClosed;
         if (_server is not null) { Stop(); }
     }
 

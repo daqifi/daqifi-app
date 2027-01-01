@@ -33,7 +33,7 @@ public static class AssistantToolList
     [
         Read("get_app_status", "Look at the app", "What DAQiFi does now: the boards that are connected, the channels that are on, whether it shows live values or records, and the action that runs.",
             AssistantJson.Default.NoArgs, (t, _, _) => t.GetStatusAsync()),
-        Read("list_channels", "List the channels", "The inputs and outputs of the connected boards, with their names, units and whether they are on.",
+        Read("list_channels", "List the channels", "The inputs and outputs of the connected boards, with their names, units and whether they are on. The level of an output is the one that the app sent last.",
             AssistantJson.Default.ListChannelsArgs, (t, a, _) => t.ListChannelsAsync(a)),
         Read("read_channel_values", "Read live values", "The newest value of each channel that is on. The live view or a recording must run.",
             AssistantJson.Default.ChannelsArgs, (t, a, _) => t.ReadValuesAsync(a)),
@@ -53,7 +53,7 @@ public static class AssistantToolList
             AssistantJson.Default.NoArgs, (t, _, _) => t.ListAlarmsAsync()),
         Read("check_action", "Check an action", "Waits up to 25 seconds for an action that runs or waits for the person, and says how far it is.",
             AssistantJson.Default.CheckActionArgs, (t, a, c) => t.CheckActionAsync(a, c)),
-        Act("run_test", "Run a test", "Records the inputs for a set time, switches outputs at set times, checks limits, and opens the recording in the app. The person sees the whole plan and allows it when it switches outputs.",
+        Act("run_test", "Run a test", "Records the inputs for a set time, switches outputs at set times, checks limits, and opens the recording in the app. The person sees the whole plan and allows it when it switches outputs. An output has a level only when isConfirmed is true. Tell the person about each output in possiblyStillOn.",
             AssistantJson.Default.RunTestArgs, (t, a, c) => t.RunTestAsync(a, c), asks: true),
         Act("test_recording", "Check limits", "Checks a recording against limits and keeps the test in the app, where the person sees the same result.",
             AssistantJson.Default.TestRecordingArgs, (t, a, c) => t.TestRecordingAsync(a, c)),

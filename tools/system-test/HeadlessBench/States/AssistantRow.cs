@@ -73,7 +73,8 @@ internal static partial class HeadlessBench
             var sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
             var ran = Finish(waits);
             var marks = Ask("get_recording", $$"""{"recordingId":{{ran.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId")}}}""").Value?.GetProperty("marks").GetArrayLength();
-            Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && pin.IsDigitalOn, $"{marks} marks in the recording, and DIO0 has the level for after the test", null);
+            var confirmed = ran.Value?.GetProperty("result").GetProperty("outputs").EnumerateArray().Count(o => o.GetProperty("isConfirmed").GetBoolean());
+            Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && confirmed == 2 && pin.IsDigitalOn, $"the board confirmed {confirmed} steps, {marks} marks in the recording, and DIO0 has the level for after the test", null);
 
             // INV-AI-5: a recording of the person.
             shell.IsRecording = true;
@@ -158,6 +159,45 @@ internal static partial class HeadlessBench
             Step(1, row, "lost-board", State(lost) == "failed" && found.ValueKind == JsonValueKind.Object && found.GetProperty("test").GetProperty("verdict").GetString() == "incomplete"
                 && found.GetProperty("possiblyStillOn").GetArrayLength() == 1,
                 $"{Message(lost)} Possibly still on: {(found.ValueKind == JsonValueKind.Object ? found.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
+
+            // INV-AI-12, as on a real board with the power of its USB port cut: the link stays open, and nothing goes through.
+            var isSilent = false;
+            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: true, IsSilent: isSilent));
+            ConnectAgain();
+            waits = Ask("set_digital_output", """{"output":"DIO0","level":"high"}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            var set = Finish(waits);
+            Step(1, row, "board-confirms", State(set) == "done" && Message(set).Contains("confirmed", StringComparison.Ordinal), Message(set), null);
+
+            // The short one ends before the board counts as silent, and its step to LOW is lost.
+            foreach (var (name, seconds, off) in new[] { ("silent-board", 5, 3.5), ("silent-board-long", 60, 2.5) })
+            {
+                ConnectAgain();
+                waits = Ask("run_test", $$"""{"name":"{{name}}","channels":["AI0"],"durationSeconds":{{seconds}},"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"},{"atSeconds":{{off}},"output":"DIO0","level":"low"}],"limits":[{"channel":"AI0","low":-50}]}""");
+                PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+                Click(main, card.FindControl<Button>("Yes")!);
+                PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+                PumpFor(TimeSpan.FromSeconds(1.5));
+                var notices = shell.NotificationList.Count;
+                isSilent = true;
+                var silent = Finish(waits);
+                var told = silent.Value is { } s && s.TryGetProperty("result", out var silentResult) ? silentResult : default;
+                Step(1, row, name, State(silent) == "failed" && told.ValueKind == JsonValueKind.Object
+                    && told.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && told.GetProperty("possiblyStillOn").GetArrayLength() == 1
+                    && shell.NotificationList.Skip(notices).Count(n => n.Message.Contains("Possibly still on: DIO0", StringComparison.Ordinal)) == 1,
+                    $"{Message(silent)} Possibly still on: {(told.ValueKind == JsonValueKind.Object ? told.GetProperty("possiblyStillOn").GetRawText() : "?")}", Capture(main, $"assistant-6-{name}"));
+            }
+
+            void ConnectAgain()
+            {
+                isSilent = false;
+                if (shell.ConnectedDevices.Count > 0) { shell.DisconnectDeviceCommand.Execute(shell.ConnectedDevices[0]); }
+                PumpUntil(() => shell.ConnectedDevices.Count == 0, TimeSpan.FromSeconds(20));
+                PumpFor(TimeSpan.FromSeconds(1));
+                pin = (DigitalChannel)ConnectSimulated(shell).DataChannels.First(c => c.PhysicalName == "DIO0");
+                pin.IsOutput = true;
+            }
 
             shell.Assistant.StopAssistantCommand.Execute(null);
             PumpFor(TimeSpan.FromSeconds(4));
