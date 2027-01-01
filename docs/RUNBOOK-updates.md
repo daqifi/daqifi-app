@@ -31,6 +31,25 @@ flowchart LR
 
 ## Results
 
+### 2027-01-01: v4.0.2, v4.1.1 and v4.2.0 → v4.3.0
+
+v4.3.0 is commit `a30aa9c8`. The updater and the database did not change since v4.2.0. Tested with the draft from a
+local feed, and again with the files on GitHub after the release was published at 09:10 UTC. "Receive beta updates"
+was off on Windows. Windows was a GitHub runner with Windows Server, x64 ([how](#without-a-windows-computer)). On the
+Mac the update ran from the command line, as for v4.2.0 below.
+
+| | Windows, per-user | macOS, arm64, command line |
+|---|---|---|
+| 4.0.2 to 4.3.0 | Pass from the draft | Pass from the draft |
+| 4.1.1 to 4.3.0 | Pass, both feeds | Pass from the draft |
+| 4.2.0 to 4.3.0 | Pass, both feeds | Pass from the draft, and with the package on GitHub |
+| New installation, demo recording and export | Pass | Not tested |
+| After the update, 4.2.0 and then 4.1.1 open the data again | Not tested | Pass: they start, and the recordings are unchanged |
+
+Pass has the same meaning as for v4.2.0. Both Mac zips are signed and notarized, and the Intel version starts with
+Rosetta. All files on GitHub have the digests of the draft. Not tested: the update notice and "Restart to update" in
+the packaged Mac app, a Mac with an Intel processor, the machine install, Windows on ARM and Linux.
+
 ### 2026-12-31: v4.0.2, v4.1.1 and v4.2.0-beta.3 → v4.2.0
 
 v4.2.0 is commit `d843914f`. The updater did not change since beta 3. Tested with the draft from a local feed,
