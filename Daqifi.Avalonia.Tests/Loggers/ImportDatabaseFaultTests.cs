@@ -97,6 +97,29 @@ public sealed class ImportDatabaseFaultTests : IDisposable
         Assert.Equal([$"Failed to remove session(s) {result.Session.ID} left behind by an import"], _log.Errors);
     }
 
+    /// <summary>
+    /// The database refuses a reading of a CSV export. With a batch before it the session keeps that batch and
+    /// says that it is incomplete. Without one nothing is left.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(SdCardSessionImporter.BatchSize)]
+    public async Task A_refused_batch_of_a_csv_keeps_the_batches_before_it(int refusedReading)
+    {
+        Execute($"CREATE TRIGGER t BEFORE INSERT ON Samples WHEN NEW.Value = {refusedReading} {Refuse}");
+        var path = Path.Combine(_directory, "export.csv");
+        var start = new DateTimeOffset(2026, 12, 22, 10, 15, 0, TimeSpan.Zero);
+        File.WriteAllLines(path, ["Time,AI0 (V)", .. Enumerable.Range(0, refusedReading + 5).Select(i => $"{start.AddSeconds(i):O},{i}")]);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => Importer().ImportFromFileAsync(path));
+
+        Assert.Equal(refusedReading, SampleCount());
+        Assert.Equal(
+            refusedReading == 0 ? [] : [(SessionStatus.ImportFailed, (long?)refusedReading)],
+            Sessions().Select(session => (session.Status, session.SampleCount)));
+        Assert.DoesNotContain(_log.Warnings, warning => warning.Contains("could not be stored", StringComparison.Ordinal));
+    }
+
     /// <summary>Without its channel list a session only opens more slowly, so the import still completes.</summary>
     [Fact]
     public async Task A_refused_channel_list_does_not_stop_the_import()
