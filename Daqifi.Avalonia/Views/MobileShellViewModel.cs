@@ -1645,6 +1645,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
             _result.Clear();
+            _missingBoards.Clear();
             if (record)
             {
                 var failure = StartRecorder(inputs, out var notice, out var isStorageLow);
@@ -1670,7 +1671,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             return;
         }
 
-        _ = StartDevicesAsync(starts.ConvertAll(start => start.Board), inputs.Count);
+        _ = StartDevicesAsync(starts.ConvertAll(start => start.Board));
     }
 
     private static int PlotCapacityOf(MobileConnectedBoard board) =>
@@ -1789,10 +1790,10 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private Task _deviceStart = Task.CompletedTask;
 
     /// <summary>
-    /// Starts the devices off the UI thread, then completes the start on the UI thread (#887). When one of them
-    /// does not start, none streams: a test with several devices without one of them is not what the user asked for.
+    /// Starts the devices off the UI thread, then completes the start on the UI thread (#887). When one of several
+    /// does not start, the others run without it, as on the desktop, and a notice names it.
     /// </summary>
-    private async Task StartDevicesAsync(List<MobileConnectedBoard> boards, int channelCount)
+    private async Task StartDevicesAsync(List<MobileConnectedBoard> boards)
     {
         IsStartingStream = true;
         RateNotice = "";
@@ -1809,10 +1810,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 var fleet = LoggingFleet.Start(boards.ConvertAll(board => board.Device), DeviceMode.StreamToApp, AppLogger.Instance);
                 refusals = fleet.Refusals;
-                if (fleet.AnyRefused || !recording) { return fleet.Refusals.FirstOrDefault()?.Exception; }
+                if (fleet.EveryDeviceRefused) { return fleet.Refusals[0].Exception; }
+                if (!recording) { return null; }
 
                 // The start can lower the rate the session row holds (#980).
-                try { foreach (var board in boards) { Recorder.RecordStreamingRate(board.Device); } }
+                try { foreach (var device in fleet.Succeeded) { Recorder.RecordStreamingRate(device); } }
                 catch (Exception ex) { return ex; }
                 return null;
             });
@@ -1825,13 +1827,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             startInProgress.Dispose();
         }
 
-        if (boards.Exists(board => !Boards.Contains(board)))
+        // A disconnect or a lost connection can come during the start.
+        if (!boards.Exists(Boards.Contains))
         {
-            // Disconnect, a lost connection or Dispose came during the start. Each has already put
-            // the shell in the disconnected state, and ReleaseDevice waits for the start before it
-            // disconnects, so a device that did start is stopped. What is left is the shell's own:
-            // the sample count and a recording, which IsStreaming never opened or closed. The other
-            // devices of the start do not stream without the one that went away.
+            // Disconnect, a lost connection or Dispose has already put the shell in the disconnected state, and
+            // ReleaseDevice waits for the start before it disconnects, so a device that did start is stopped. What
+            // is left is the shell's own: the sample count and a recording, which IsStreaming never opened or closed.
             StopDevices();
             StopCountingSamples();
             EndStartRateWrite();
@@ -1847,8 +1848,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndStartRateWrite();
-        _runChannelCount = channelCount;
-        var silent = boards.Find(board => !board.Device.IsStreaming);
+        var notStarted = boards.FindAll(board => !Boards.Contains(board) || !board.Device.IsStreaming);
+        var silent = notStarted.Count == boards.Count ? notStarted[0] : null;
+        if (silent is null)
+        {
+            foreach (var board in notStarted) { LeaveRun(board); }
+            boards = boards.Except(notStarted).ToList();
+        }
+        _runChannelCount = RunningBoards.Sum(board => board.Run!.SeriesByInput.Count);
         if (silent is not null)
         {
             // Armed above, but the device never entered streaming — don't leave subscriptions
@@ -1872,6 +1879,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         RateNotice = !IsStreaming || lowered is null ? ""
             : boards.Count > 1 ? $"{lowered.Name} is limited to {lowered.Device.RunningStreamingFrequency} Hz."
             : $"Limited to {lowered.Device.RunningStreamingFrequency} Hz by these channels.";
+        if (IsStreaming && notStarted.Count > 0) { ReportNotStarted(notStarted, refusals); }
+    }
+
+    /// <summary>Says which devices the run that just started goes without, and why.</summary>
+    private void ReportNotStarted(List<MobileConnectedBoard> boards, IReadOnlyList<DeviceCommandRefusal> refusals)
+    {
+        var run = IsRecording ? "recording" : "stream";
+        ReportMissing(
+            $"{string.Join(", ", boards.Select(board => board.Name))} did not start.",
+            $"The {run} runs without {(boards.Count > 1 ? "them" : "it")}.",
+            string.Join(" ", new[] { WhyRefused(refusals), $"To try again, stop the {run} and start it again." }
+                .Where(text => text.Length > 0)));
     }
 
     /// <summary>

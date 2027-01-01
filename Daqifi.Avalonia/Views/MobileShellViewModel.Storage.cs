@@ -32,6 +32,9 @@ public partial class MobileShellViewModel
     /// </summary>
     private (string Short, string Alone, string Details)? _saving;
 
+    /// <summary>The devices that this run goes on without, in the same three forms as <see cref="_saving"/>. A recording that starts during the run lacks them too.</summary>
+    private readonly List<(string Short, string Alone, string Details)> _missingBoards = [];
+
     /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeDetails"/>
     public string RecordingOutcomeDetails => _result.RecordingOutcomeDetails;
 
@@ -76,7 +79,7 @@ public partial class MobileShellViewModel
         TakeSavingFault(Recorder.SavingFault);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
         _lowStorage = isStorageLow ? check.AvailableMegabytes : null;
-        notice = ComposeNotice();
+        notice = ComposeNotice(recording: true);
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -86,7 +89,7 @@ public partial class MobileShellViewModel
             if (IsRecording && ReferenceEquals(_storageMonitor, monitor))
             {
                 _lowStorage = e.AvailableMegabytes;
-                RecordingOutcome = ComposeNotice();
+                RecordingOutcome = ComposeNotice(recording: true);
             }
         });
         monitor.CriticalSpaceReached += (_, e) => PostToUiThread(() =>
@@ -109,7 +112,7 @@ public partial class MobileShellViewModel
     /// </remarks>
     private void OnSavingFaultChanged() => PostToUiThread(() =>
     {
-        if (IsRecording && TakeSavingFault(Recorder.SavingFault)) { RecordingOutcome = ComposeNotice(); }
+        if (IsRecording && TakeSavingFault(Recorder.SavingFault)) { RecordingOutcome = ComposeNotice(recording: true); }
     });
 
     /// <summary>
@@ -143,21 +146,23 @@ public partial class MobileShellViewModel
     }
 
     /// <summary>
-    /// All that the user must know about the recording now: one notice must not hide the other. With more than one, the
+    /// All that the user must know about the run now: one notice must not hide the other. With more than one, the
     /// text starts with a short form of each, which one line in landscape has room for. The worst comes first.
     /// </summary>
-    private string ComposeNotice()
+    /// <param name="recording">Whether the run is recorded. A stream alone has only missing devices to tell.</param>
+    private string ComposeNotice(bool recording)
     {
         var all = new List<(string Short, string Alone, string Details)>();
-        if (_saving is { } saving) { all.Add(saving); }
-        if (_lowStorage is { } megabytes)
+        if (recording && _saving is { } saving) { all.Add(saving); }
+        all.AddRange(_missingBoards);
+        if (recording && _lowStorage is { } megabytes)
         {
             const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
             var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
             all.Add(($"{megabytes} MB free.", storage, storage));
         }
 
-        if (_rawChannels.Length > 0)
+        if (recording && _rawChannels.Length > 0)
         {
             var raw = LoggingManager.RefusedScalingText(_rawChannels);
             all.Add(($"Not scaled: {_rawChannels}.", raw, raw));
@@ -171,8 +176,4 @@ public partial class MobileShellViewModel
                 string.Join(" ", all.Select(n => n.Short)), string.Join("\n\n", all.Select(n => n.Details))),
         };
     }
-
-    /// <summary>A message about a board must not hide that the recording is not being saved.</summary>
-    private (string Summary, string Details) WithSavingNotice(string summary, string details) =>
-        IsRecording && _saving is { } saving ? ($"{saving.Short} {summary}", $"{saving.Details}\n\n{details}") : (summary, details);
 }

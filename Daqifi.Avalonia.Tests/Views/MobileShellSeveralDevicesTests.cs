@@ -1,5 +1,6 @@
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.DiskSpace;
 using Daqifi.Avalonia.Tests.SignalLab;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
@@ -7,6 +8,7 @@ using Daqifi.Core.Device;
 using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
+using Daqifi.Desktop.DiskSpace;
 using Microsoft.Extensions.Logging.Abstractions;
 using Xunit;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -409,16 +411,89 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(["AI0", "AI1"], _shell.Series.Select(s => s.Name));
     }
 
-    [Fact]
-    public void When_one_device_does_not_start_none_streams()
+    [Theory]
+    [InlineData(false, "stream")]
+    [InlineData(true, "recording")]
+    public void When_one_device_does_not_start_the_others_run_and_the_notice_names_it(bool record, string run)
     {
         _pump.Device.DetachCore();
+        _shell.RecordStream = record;
 
+        Start();
+
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.Equal(record, _shell.IsRecording);
+        Assert.Equal(_kiln.Device.DataChannels.Count(c => c.IsActive), _shell.Series.Count);
+        Assert.Equal($"Pump did not start. The {run} runs without it.", _shell.Status);
+        Assert.Equal(_shell.Status, _shell.RecordingOutcome);
+        Assert.Contains("Pump: The connection to the device closed.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        // The silent Pump is not taken for a lost device.
+        Poll(WatchdogPolls, _kiln);
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal(2, _shell.Boards.Count);
+    }
+
+    /// <summary>Raw values must not pass for scaled ones because another device is missing.</summary>
+    [Theory]
+    [InlineData(false, false, "Pump did not start.", "recording")]
+    [InlineData(true, false, "Lost connection to Pump.", "recording")]
+    [InlineData(false, true, "Pump did not start.", "stream")]
+    [InlineData(true, true, "Lost connection to Pump.", "stream")]
+    public void A_missing_device_does_not_hide_what_is_wrong_with_the_recording(
+        bool lostLater, bool recordDuringStream, string missing, string run)
+    {
+        const long megabyte = 1024 * 1024;
+        var storage = new FakeDiskSpaceMonitor { PreLoggingResult = new(300 * megabyte, DiskSpaceLevel.Warning) };
+        _shell.CreateStorageMonitor = () => storage;
+        _shell.RecordStream = !recordDuringStream;
+        _kiln.Input(0).ScaleExpression = "x**2**3";
+        _kiln.Input(0).IsScalingActive = true;
+        if (!lostLater) { _pump.Device.DetachCore(); }
+
+        Start();
+        if (lostLater) { _pump.DropLink(); }
+        if (recordDuringStream) { _shell.ToggleRecordingCommand.Execute(null); }
+
+        AssertTellsAll(300);
+        storage.RaiseLow(80 * megabyte);
+        AssertTellsAll(80);
+
+        // The next run has both devices, or only the one that is left, and nothing old to tell.
+        _kiln.Input(0).IsScalingActive = false;
+        storage.PreLoggingResult = new(1000 * megabyte, DiskSpaceLevel.Ok);
         _shell.StreamToggleCommand.Execute(null);
+        if (!lostLater) { _pump.Device.AttachCore(_pump.Core); }
+        Start();
+        Assert.Equal("", _shell.RecordingOutcome);
 
-        Assert.False(_shell.IsStreaming);
-        Assert.False(_kiln.Device.IsStreaming);
-        Assert.StartsWith("Could not start the stream. Pump: ", _shell.Status, StringComparison.Ordinal);
+        void AssertTellsAll(int free)
+        {
+            Assert.True(_shell.IsRecording);
+            Assert.StartsWith($"{missing} {free} MB free. Not scaled: ", _shell.RecordingOutcome, StringComparison.Ordinal);
+            var details = _shell.RecordingOutcomeDetails;
+            Assert.Contains($"{missing} The {run} ", details, StringComparison.Ordinal);
+            Assert.Contains($"Only {free} MB of storage is free.", details, StringComparison.Ordinal);
+            Assert.Contains("raw values, not scaled", details, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void A_device_that_is_lost_during_the_start_does_not_stop_the_others()
+    {
+        _shell.RunDeviceStart = work =>
+        {
+            var failure = work();
+            _pump.DropLink();
+            return Task.FromResult(failure);
+        };
+
+        Start();
+
+        Assert.True(_kiln.Device.IsStreaming);
+        Assert.Equal("Kiln", Assert.Single(_shell.Boards).Name);
+        Assert.Equal(_kiln.Device.DataChannels.Count(c => c.IsActive), _shell.Series.Count);
+        Assert.StartsWith("Pump did not start.", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]
