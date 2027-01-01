@@ -14,12 +14,12 @@ public partial class MobileShellViewModel
 
     /// <summary>A math value has the device time of its inputs, so it goes on the time axis as they do.</summary>
     /// <param name="sample">The value.</param>
-    /// <param name="start">The device time of the first sample of the run.</param>
-    private void PlotMath(DataSample sample, long start)
+    /// <param name="start">The device time of the first sample of the run, or null when that run is over.</param>
+    private void PlotMath(DataSample sample, long? start)
     {
-        if (!_mathSeries.TryGetValue(new SignalKey(sample.DeviceSerialNo, sample.ChannelName), out var series)) { return; }
+        if (start is not { } first || !_mathSeries.TryGetValue(new SignalKey(sample.DeviceSerialNo, sample.ChannelName), out var series)) { return; }
         series.ScaledDecimals = sample.ScaledDecimals;
-        series.Append(sample.Value, TimeSpan.FromTicks(sample.TimestampTicks - start).TotalSeconds, sample.IsScaled);
+        series.Append(sample.Value, TimeSpan.FromTicks(sample.TimestampTicks - first).TotalSeconds, sample.IsScaled);
     }
 
     /// <summary>
