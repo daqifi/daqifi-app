@@ -21,7 +21,7 @@ STREAM-3 makes the channels of the board and the app agree at each start, STREAM
 - INV-REC-2 — A refused start leaves the app as it was: REC is off, no empty recording stays, and the person reads the reason.
 - INV-REC-3 — A recording holds the channels that the app showed as on when it started, from each board that took part.
 - INV-REC-4 — While a recording runs, the app says when a board of it sends nothing, and when its samples cannot be stored.
-- INV-REC-5 — One board that refuses or goes away does not end the recording of the others. The app names that board. When no board is left, the recording ends. A board that comes back does not join it again.
+- INV-REC-5 — One board that refuses or goes away does not end the recording of the others. The app names that board. When no board is left, the recording ends. A board that comes back does not join it again, and the app says so until the run ends.
 - INV-REC-6 — Each end of a recording keeps every complete frame that arrived before it: a stop, a lost board, a full disk, and the close of the app.
 - INV-REC-7 — A stop never overtakes a start. If a board does not confirm the stop, the recording still ends, and the app says that the board can still send.
 - INV-REC-8 — The app says "saved", with a count, only when the database has the samples. If it cannot confirm that, it says so. It does not say "not saved" about samples that are saved.
