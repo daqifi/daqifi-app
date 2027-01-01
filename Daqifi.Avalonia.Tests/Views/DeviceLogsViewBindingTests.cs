@@ -425,14 +425,16 @@ public class DeviceLogsViewBindingTests
         BindingFacts.AssertNoEscapeHatch(View);
 
     /// <summary>#1286: the mark is hidden for a log that is not imported, so its row looks as before.</summary>
-    [Fact]
-    public void The_imported_mark_shows_only_on_an_imported_log()
+    [Theory]
+    [InlineData("SdCardFileImportedChip", "IMPORTED", nameof(Daqifi.Desktop.Models.SdCardFile.IsImported))]
+    [InlineData("SdCardFilePartlyImportedChip", "PARTIAL IMPORT", nameof(Daqifi.Desktop.Models.SdCardFile.IsOnlyPartlyImported))]
+    public void The_imported_mark_shows_only_on_an_imported_log(string id, string mark, string when)
     {
         var root = XDocument.Parse(BindingFacts.Source(View)).Root!;
         var text = Assert.Single(root.Descendants(), e =>
-            e.Attribute("AutomationProperties.AutomationId")?.Value == "SdCardFileImportedChip");
+            e.Attribute("AutomationProperties.AutomationId")?.Value == id);
 
-        Assert.Equal("IMPORTED", text.Attribute("Text")?.Value);
-        Assert.Equal("{Binding IsImported}", text.Parent!.Attribute("IsVisible")?.Value);
+        Assert.Equal(mark, text.Attribute("Text")?.Value);
+        Assert.Equal($"{{Binding {when}}}", text.Parent!.Attribute("IsVisible")?.Value);
     }
 }

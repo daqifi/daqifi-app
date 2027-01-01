@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:views="using:Daqifi.Avalonia.Views"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
+             xmlns:models="using:Daqifi.Desktop.Models"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:mobile="using:Daqifi.Avalonia.Views.Mobile"
              xmlns:view="using:Daqifi.Desktop.View"
@@ -320,6 +321,13 @@
                       <!-- The app has a complete session of this log (#1286). -->
                       <Border Classes="chip" IsVisible="{Binding IsImported}">
                         <TextBlock Text="IMPORTED" AutomationProperties.AutomationId="SdCardFileImportedChip" />
+                      </Border>
+                      <!-- The app has a part of it. -->
+                      <Border Classes="chip" BorderThickness="1" BorderBrush="{DynamicResource StatusAmber}"
+                              ToolTip.Tip="{x:Static models:SdCardFile.PartlyImportedHelp}"
+                              IsVisible="{Binding IsOnlyPartlyImported}">
+                        <TextBlock Text="PARTIAL IMPORT" Classes="chipWarn" AutomationProperties.AutomationId="SdCardFilePartlyImportedChip"
+                                   AutomationProperties.HelpText="{x:Static models:SdCardFile.PartlyImportedHelp}" />
                       </Border>
                     </WrapPanel>
                   </StackPanel>

@@ -2,6 +2,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:i="https://github.com/projektanker/icons.avalonia"
              xmlns:converters="using:Daqifi.Desktop.Converters"
+             xmlns:models="using:Daqifi.Desktop.Models"
              xmlns:vm="using:Daqifi.Desktop.ViewModels"
              xmlns:view="using:Daqifi.Desktop.View"
              x:Class="Daqifi.Desktop.View.DeviceLogsView"
@@ -649,6 +650,22 @@
                                                    FontSize="8"
                                                    FontWeight="SemiBold"
                                                    Foreground="{StaticResource TextSecondary}"/>
+                                    </Border>
+                                    <Border Background="{StaticResource SurfaceRaised}"
+                                            BorderBrush="{StaticResource StatusAmber}"
+                                            BorderThickness="1"
+                                            CornerRadius="3"
+                                            Padding="6,1"
+                                            HorizontalAlignment="Left"
+                                            Margin="4,-6,4,8"
+                                            ToolTip.Tip="{x:Static models:SdCardFile.PartlyImportedHelp}"
+                                            IsVisible="{Binding IsOnlyPartlyImported}">
+                                        <TextBlock Text="PARTIAL IMPORT"
+                                                   AutomationProperties.AutomationId="SdCardFilePartlyImportedChip"
+                                                   AutomationProperties.HelpText="{x:Static models:SdCardFile.PartlyImportedHelp}"
+                                                   FontSize="8"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{StaticResource StatusAmber}"/>
                                     </Border>
                                 </StackPanel>
                             </DataTemplate>

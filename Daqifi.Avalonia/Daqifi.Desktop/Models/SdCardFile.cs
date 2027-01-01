@@ -92,13 +92,25 @@ public partial class SdCardFile : ObservableObject
     /// is on the screen: after an import, and after the user deletes the session.
     /// </summary>
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnlyPartlyImported))]
     private bool _isImported;
 
     /// <summary>
     /// The app has all of this log that an import can use, but not all of the log, such as the last record that was
-    /// cut. It gets no mark, because the user keeps such a log. IMPORT ALL does not import it a second time.
+    /// cut. IMPORT ALL does not import it a second time.
     /// </summary>
-    internal bool IsImportedWithDataLeftOut { get; set; }
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsOnlyPartlyImported))]
+    private bool _isImportedWithDataLeftOut;
+
+    /// <summary>
+    /// The row then has the amber mark of the recordings list, not the one of an imported log: the user keeps this file.
+    /// Without a mark it looked like a log that the app does not have, and a second import made a second recording.
+    /// </summary>
+    public bool IsOnlyPartlyImported => IsImportedWithDataLeftOut && !IsImported;
+
+    /// <summary>What <see cref="IsOnlyPartlyImported"/> means for the file.</summary>
+    public const string PartlyImportedHelp = "The app has only a part of this log. The rest is only on the card, so keep this file. IMPORT ALL skips it.";
 
     /// <summary>
     /// Gets a user-facing format label based on the file extension.
