@@ -57,6 +57,7 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         _core = new TestCoreDevice("sd-ended", _transport);
         _core.Connect();
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage { AnalogInPortNum = 1, AnalogInRes = 65535 });
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.10.0" };
         _device = new SdDevice(_core) { DeviceSerialNo = "SD-ENDED", SdLogClock = _clock, StreamingFrequency = RateHz };
         _viewModel.ConnectedDevices.Add(_device);
     }
