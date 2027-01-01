@@ -176,6 +176,24 @@ gh api repos/daqifi/daqifi-app/rulesets -q '.[] | [.id, .name, .target, .enforce
 
 ## Publishing
 
+### 0. Take the new versions of the packages
+
+Do this at the start of the work on a release, not at the end, so that the tests of the release cover it.
+On a Mac with the `android` and `ios` workloads:
+
+```bash
+dotnet list Daqifi.Avalonia.slnx package --outdated
+```
+
+- Change the versions in the `.csproj` files, then run `.github/scripts/refresh_lock_files.sh`. Commit both in one
+  pull request.
+- **`Daqifi.Core` decides how the app talks to a board.** Take it in its own pull request, with board tests. When Core
+  needs a newer `System.IO.Ports` or `System.Management`, raise them in the same change, or the restore fails with `NU1605`.
+- All Avalonia packages move together, in every project. The iOS project, `AvaloniaCapture` and
+  `third_party/oxyplot-avalonia/Directory.Build.props` name their versions themselves. CI compares the
+  desktop, Android and iOS apps only, so look at the other two.
+- A package with a new major version can wait for the next release. Write in the pull request which ones wait, and why.
+
 ### 1. Make the tag and the tree agree
 
 The tag must be `v<DaqifiAppVersion>` with an optional prerelease suffix, and

@@ -63,6 +63,13 @@ regenerated.
 restore updates it for you; commit the result. Forgetting is the single most common way
 to get a red build on an otherwise fine change.
 
+The app projects also record what `Daqifi.Avalonia` uses, so a change there makes the lock files of
+all of them old. `.github/scripts/refresh_lock_files.sh` writes them all. It needs a Mac with
+`dotnet workload install android ios`.
+
+New versions are taken all at one time, [before each release](docs/RUNBOOK-release.md#0-take-the-new-versions-of-the-packages).
+Dependabot opens pull requests for security updates and for the GitHub Actions only.
+
 ### The same package must resolve to the same version in every head
 
 The `Avalonia version lockstep` job compares the resolved dependency graphs of the
@@ -98,14 +105,13 @@ and honest thing to write — quietly untested device changes are not.
 
 ### CI guards test themselves
 
-The scripts in `.github/scripts/` enforce repository policy (dependency drift, lock-file
-integrity, the Avalonia graph). Each has a `test_*.py` beside it, and CI runs every one of
+The scripts in `.github/scripts/` enforce repository policy (the Avalonia graph,
+the release version, the docs map). Each has a `test_*.py` beside it, and CI runs every one of
 those self-tests on every push. If you change a guard, update its tests — a guard that
 only ever passes is worse than no guard, because it reads as coverage while providing
 none.
 
-`.github/dependency-updates/` and `.github/merge-queue/` each carry a README explaining the
-policy they enforce and why it exists.
+`.github/merge-queue/` has a README that explains the policy of the queue and why it exists.
 
 ### Crash reporting
 
