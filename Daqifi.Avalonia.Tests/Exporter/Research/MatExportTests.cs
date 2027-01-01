@@ -52,7 +52,7 @@ public sealed class MatExportTests : IDisposable
         Assert.Equal(["Tank / inlet", "°C", "AI5", "analog", "time", "Kiln rig", ResearchRecordings.SERIAL],
             new[] { "name", "unit", "input", "kind", "time", "device", "serial_number" }.Select(f => Text(channels[f, 1])));
         Assert.Equal([0, 0], channels["unit", 2].Dimensions);
-        Assert.Equal(1_000, channels["sample_rate_hz", 1].ConvertToDoubleArray()![0]);
+        Assert.Equal(250, channels["sample_rate_hz", 1].ConvertToDoubleArray()![0]);
     }
 
     [Fact]
