@@ -24,6 +24,7 @@ public sealed partial class RecordedLabViewModel
             return;
         }
 
+        Bands.IsStale = true;
         var read = _last is { } last && last.Part == part ? last.Samples : null;
         Run(isFast: read is not null, token =>
         {
