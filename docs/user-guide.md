@@ -153,7 +153,7 @@ The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to
 
 Click the flag beside **REC** to mark a moment while you record, such as when you switched on a pump. You can name the marker afterwards.
 
-With several devices connected, one recording holds them all. They start within a fraction of a second of each other. Each device keeps time with its own clock, so in a long recording their times slowly move apart. Two Nyquists in our test were 9 milliseconds apart after 30 minutes, which would be about 0.4 seconds in a day.
+With several devices connected, one recording holds them all. They normally start within a fraction of a second of each other, but a device that answers slowly can start later. Each device keeps time with its own clock, so in a long recording their times slowly move apart. Two Nyquists in our test were 9 milliseconds apart after 30 minutes, which would be about 0.4 seconds in a day.
 
 ### Record without watching
 
