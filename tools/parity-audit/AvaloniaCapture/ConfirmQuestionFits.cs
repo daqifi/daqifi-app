@@ -7,6 +7,7 @@ using Avalonia.VisualTree;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views;
 using Daqifi.Avalonia.Views.Mobile;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.ViewModels;
 
 internal static partial class AvaloniaCapture
@@ -131,6 +132,44 @@ internal static partial class AvaloniaCapture
                             $"{name} {pane} '{title}' ({message.Length} characters) {width}x{height} (pane {view.Bounds.Width:0}x{view.Bounds.Height:0}) font {scale:0.0}");
                         Console.WriteLine(problem is null ? $"[OK]   {at}: {(fits ? "whole" : "asks for a larger window")}" : $"[FAIL] {at}: {problem}");
                     }
+                }
+            }
+        }
+        finally
+        {
+            overlay.Cancel();
+            FontScale.ApplyToApplication(1.0);
+            Resize(host, 820, 360);
+        }
+    }
+
+    /// <summary>The question before a disconnect during a log on the SD card: its three buttons are whole on each phone.</summary>
+    private static void CheckDisconnectChoiceFits(Control view, ConfirmOverlayViewModel overlay, Window host)
+    {
+        try
+        {
+            foreach (var scale in new[] { 1.0, FontScale.Max })
+            {
+                FontScale.ApplyToApplication(scale);
+                foreach (var (width, height) in new[] { (384, 800), (820, 360), (320, 480) })
+                {
+                    Resize(host, width, height);
+                    _ = overlay.ShowChoiceAsync(DisconnectDuringCardLogQuestion.Title, DisconnectDuringCardLogQuestion.Text(LongName),
+                        DisconnectDuringCardLogQuestion.Keep.ToUpperInvariant(), DisconnectDuringCardLogQuestion.Stop.ToUpperInvariant());
+                    Pump();
+                    var pane = new Rect(view.Bounds.Size);
+                    var question = view.GetVisualDescendants().OfType<ConfirmQuestion>().Single(q => q.DataContext == overlay);
+                    var whole = question.GetVisualDescendants().OfType<Button>()
+                        .Where(b => b.Content is string && b.IsEffectivelyVisible && b.IsEffectivelyEnabled && b.Bounds.Height >= 44
+                            && b.DesiredSize.Width <= b.Bounds.Width + 0.5
+                            && pane.Inflate(0.5).Contains(new Rect(b.TranslatePoint(default, view) ?? default, b.Bounds.Size)))
+                        .Select(b => (string)b.Content!).ToList();
+                    overlay.Cancel();
+                    Pump();
+                    var ok = whole.Count == 3;
+                    if (!ok) { _failed = true; }
+                    Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
+                        $"{(ok ? "[OK]  " : "[FAIL]")} disconnect-choice-fits {width}x{height} font {scale:0.0}: whole buttons: {string.Join(", ", whole)}"));
                 }
             }
         }

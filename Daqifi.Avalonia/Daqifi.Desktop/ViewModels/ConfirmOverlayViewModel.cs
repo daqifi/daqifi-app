@@ -40,10 +40,19 @@ public partial class ConfirmOverlayViewModel : ObservableObject
     /// accent style (filled blue). Set by destructive callers of <see cref="ShowAsync"/>.
     /// </summary>
     [ObservableProperty] private bool _affirmativeIsDestructive;
+
+    /// <summary>Label of a second action beside the affirmative one, or null for a question with one action.</summary>
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasAlternative))]
+    private string? _alternativeLabel;
+
+    /// <summary>True for a question with two actions (<see cref="ShowChoiceAsync"/>). Only the phone shows those.</summary>
+    public bool HasAlternative => AlternativeLabel is not null;
     #endregion
 
     #region Private Fields
     private TaskCompletionSource<bool>? _confirmTcs;
+    private Action? _pickAlternative;
     #endregion
 
     #region Commands
@@ -58,6 +67,9 @@ public partial class ConfirmOverlayViewModel : ObservableObject
     /// Bound to the cancel button and the scrim.
     /// </summary>
     public IRelayCommand NegativeCommand { get; }
+
+    /// <summary>Answers a question of <see cref="ShowChoiceAsync"/> with its second action.</summary>
+    public IRelayCommand AlternativeCommand { get; }
     #endregion
 
     #region Constructor
@@ -66,6 +78,11 @@ public partial class ConfirmOverlayViewModel : ObservableObject
     {
         AffirmativeCommand = new RelayCommand(() => Complete(true));
         NegativeCommand = new RelayCommand(() => Complete(false));
+        AlternativeCommand = new RelayCommand(() =>
+        {
+            _pickAlternative?.Invoke();
+            Complete(true);
+        });
     }
     #endregion
 
@@ -84,6 +101,23 @@ public partial class ConfirmOverlayViewModel : ObservableObject
         string message,
         string affirmativeLabel = "OK",
         bool isDestructive = false)
+    {
+        AlternativeLabel = null;
+        _pickAlternative = null;
+        return Show(title, message, affirmativeLabel, isDestructive);
+    }
+
+    /// <summary>Asks a question with two actions and CANCEL. The second action has the danger style.</summary>
+    public async Task<ConfirmChoice> ShowChoiceAsync(
+        string title, string message, string affirmativeLabel, string alternativeLabel)
+    {
+        var choice = ConfirmChoice.Affirmative;
+        AlternativeLabel = alternativeLabel;
+        _pickAlternative = () => choice = ConfirmChoice.Alternative;
+        return await Show(title, message, affirmativeLabel, isDestructive: false) ? choice : ConfirmChoice.Cancel;
+    }
+
+    private Task<bool> Show(string title, string message, string affirmativeLabel, bool isDestructive)
     {
         // Defensive: if a prior confirm is somehow still pending, cancel it with a negative so the
         // previous awaiter unwinds cleanly before this new one opens.
@@ -116,7 +150,16 @@ public partial class ConfirmOverlayViewModel : ObservableObject
         IsOpen = false;
         var tcs = _confirmTcs;
         _confirmTcs = null;
+        _pickAlternative = null;
         tcs?.TrySetResult(result);
     }
     #endregion
+}
+
+/// <summary>The answer to <see cref="ConfirmOverlayViewModel.ShowChoiceAsync"/>.</summary>
+public enum ConfirmChoice
+{
+    Cancel,
+    Affirmative,
+    Alternative,
 }

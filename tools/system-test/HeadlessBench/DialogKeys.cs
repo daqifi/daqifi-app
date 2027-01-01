@@ -119,6 +119,12 @@ internal static partial class HeadlessBench
             ConnectionManager.Instance.DeviceBeingUpdated = null;
         }
 
+        foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
+        {
+            var choice = new MessageDialog("Text", "Title", MessageBoxButton.YesNoCancel, MessageBoxImage.Warning, yesLabel: "Keep", noLabel: "Stop");
+            var answer = Answer(choice, key, physical);
+            Expect(answer == MessageBoxResult.Cancel, $"message box with named choices: {key} gave {answer?.ToString() ?? "nothing"}");
+        }
         // Null: the box stays open.
         foreach (var (button, action, enter, escape) in new (MessageBoxButton, string?, MessageBoxResult?, MessageBoxResult?)[]
                  {

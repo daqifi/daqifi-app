@@ -1,5 +1,6 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 
 namespace Daqifi.Avalonia.Views.Mobile;
 
@@ -38,11 +39,13 @@ public partial class ConfirmQuestion : UserControl
         if (!IsVisible) { return; }
 
         var shown = Buttons.Children.Where(button => button.IsVisible).ToList();
-        var buttonsWidth = shown.Sum(button => button.DesiredSize.Width) + Buttons.Spacing * (shown.Count - 1);
+        var buttonsWidth = Buttons.Orientation == Orientation.Vertical
+            ? shown.Max(button => button.DesiredSize.Width)
+            : shown.Sum(button => button.DesiredSize.Width) + Buttons.Spacing * (shown.Count - 1);
         // A short text needs less than the least height.
         var textHeight = Math.Min(MinTextHeight, TextScroll.Extent.Height);
         var readable = TextScroll.Bounds.Height >= textHeight - 0.5 && buttonsWidth <= Buttons.Bounds.Width + 0.5;
-        Destroy.IsEnabled = Accept.IsEnabled = readable;
+        Destroy.IsEnabled = Accept.IsEnabled = Alternative.IsEnabled = readable;
         Card.IsHitTestVisible = readable;
         Card.Opacity = readable ? 1 : 0;
         NoRoom.IsVisible = !readable;
