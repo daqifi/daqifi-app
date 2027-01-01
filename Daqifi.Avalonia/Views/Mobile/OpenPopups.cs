@@ -29,7 +29,11 @@ internal sealed class OpenPopups(TimeProvider clock) : IDisposable
         if (e.NewValue is true)
         {
             // A tooltip does not close with a tap outside, and Back is not for it.
-            if (popup.IsLightDismissEnabled && !_open.Contains(popup)) { _open.Add(popup); }
+            if (!popup.IsLightDismissEnabled || _open.Contains(popup)) { return; }
+            _open.Add(popup);
+
+            // The next Back is for this one, not for one that closed before it opened.
+            _closedAt = null;
         }
         else if (_open.Remove(popup)) { _closedAt = clock.GetTimestamp(); }
     });
@@ -38,15 +42,16 @@ internal sealed class OpenPopups(TimeProvider clock) : IDisposable
     /// <returns>True when a popup closed now, or a moment ago.</returns>
     internal bool CloseNewest()
     {
-        if (_open.Count > 0)
+        // First the one that Avalonia closed on this press: a list in a panel must not take the panel with it.
+        var isUsedUp = _closedAt is { } at && clock.GetElapsedTime(at) < SamePress;
+        if (!isUsedUp && _open.Count > 0)
         {
             _open[^1].Close();
-            return true;
+            isUsedUp = true;
         }
 
-        var isSamePress = _closedAt is { } at && clock.GetElapsedTime(at) < SamePress;
         _closedAt = null;
-        return isSamePress;
+        return isUsedUp;
     }
 
     public void Dispose()
