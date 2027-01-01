@@ -33,6 +33,13 @@ internal static partial class AvaloniaCapture
         list.IsDropDownOpen = true;
         Pump();
         if (!Back() || list.IsDropDownOpen || !flyout.IsOpen) { problems.Add("Back does not close the open list and only that"); }
+
+        // Avalonia can close the list first on the same press. That Back must leave the panel.
+        list.IsDropDownOpen = true;
+        Pump();
+        list.IsDropDownOpen = false;
+        Pump();
+        if (!Back() || !flyout.IsOpen) { problems.Add("the Back that closed the list also closes the panel"); }
         if (!Back() || flyout.IsOpen) { problems.Add("Back does not close the panel"); }
 
         // Avalonia can close it first on the same press. That Back is used up, and the next one is for the app.
