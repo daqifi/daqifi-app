@@ -91,7 +91,9 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         var vm = await OpenPane();
         vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = "P001/" + part });
         var destination = Path.Combine(_directory, "picked.csv");
+        File.WriteAllText(destination, string.Empty);
         vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
 
         await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == TheFile));
 
