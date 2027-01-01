@@ -1886,32 +1886,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private Task _deviceStart = Task.CompletedTask;
 
     /// <summary>
-    /// Starts each device in <paramref name="boards"/> at the same time, because one start can take a second, and
-    /// returns the first failure. The caller runs it off the UI thread.
-    /// </summary>
-    private static Exception? StartAll(List<MobileConnectedBoard> boards, Action<AbstractStreamingDevice> start)
-    {
-        if (boards is [var only]) { return Start(only); }
-
-        var starts = boards.ConvertAll(board => Task.Run(() => Start(board)));
-        Task.WaitAll(starts);
-        return starts.Select(done => done.Result).FirstOrDefault(failure => failure is not null);
-
-        Exception? Start(MobileConnectedBoard board)
-        {
-            try
-            {
-                start(board.Device);
-                return null;
-            }
-            catch (Exception ex)
-            {
-                return ex;
-            }
-        }
-    }
-
-    /// <summary>
     /// Starts the devices off the UI thread, then completes the start on the UI thread (#887). When one of them
     /// does not start, none streams: a test with several devices without one of them is not what the user asked for.
     /// </summary>
@@ -1929,7 +1903,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var start = RunDeviceStart(() =>
             {
-                var failed = StartAll(boards, device => device.InitializeStreaming());
+                var failed = StartTogether.Run(boards, (board, waitForOthers) => board.Device.InitializeStreaming(waitForOthers))
+                    .FirstOrDefault(why => why is not null);
                 if (failed is not null || !recording) { return failed; }
 
                 // The start can lower the rate the session row holds (#980).
