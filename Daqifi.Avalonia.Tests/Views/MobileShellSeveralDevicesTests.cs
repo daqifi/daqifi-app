@@ -462,6 +462,22 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(2, _shell.Boards.Count);
     }
 
+    /// <summary>The user can look at the phone for the first time after the recording.</summary>
+    [Fact]
+    public async Task The_result_of_a_recording_says_which_device_did_not_start()
+    {
+        _recorder.Result = new RecordingResult("Session 7", 1000, null);
+        _pump.Device.DetachCore();
+        _shell.RecordStream = true;
+        Start();
+
+        _shell.StreamToggleCommand.Execute(null);
+        await _shell.RecordingSaveTask;
+
+        Assert.Equal("Session 7 saved: 1,000 samples. Pump did not start. To see the recording, open Logged Data, IN THIS APP.", _shell.RecordingOutcome);
+        Assert.True(_shell.RecordingSaved);
+    }
+
     /// <summary>Raw values must not pass for scaled ones because another device is missing.</summary>
     [Theory]
     [InlineData(false, false, "Pump did not start.", "recording")]
