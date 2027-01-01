@@ -201,7 +201,8 @@ groups, the spectrum works better than this at the same percentage.
   to look at a recording does not change it. The part of the plot and the cursors are not kept. A new recording
   starts with the last settings, without the levels of another channel.
 - `IRecording` is the only place that knows how a recording is stored. It asks
-  `ChannelRangeReader`, which knows how a recording is stored, for one page of samples after the other.
+  `ChannelRangeReader`, which knows how a recording is stored. That gives one page of samples after the other, and opens the
+  recording only one time.
 
 ### A test: pass or fail
 

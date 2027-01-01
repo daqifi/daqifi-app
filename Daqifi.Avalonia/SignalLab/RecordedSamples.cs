@@ -73,26 +73,15 @@ public sealed class DatabaseRecording(LoggingSession session, IDbContextFactory<
     /// recording is not there.
     /// </summary>
     private bool ReadPages(
-        SignalKey signal, long fromTicks, long toTicks, int first, Func<RecordedSamples, bool> take, CancellationToken cancellationToken)
-    {
-        var reader = new ChannelRangeReader(contexts);
-        // The next page starts at the time of the last sample, because more samples can have that time. It leaves out the ones that it had.
-        var (size, known) = (first, 0);
-        while (true)
-        {
-            if (reader.Read(session, signal.DeviceSerial, signal.Name, fromTicks, toTicks, size + known, cancellationToken) is not { } page) { return false; }
-            if (!take(Finite(page, known)) || !page.IsCut) { return true; }
-            fromTicks = page.Ticks[^1];
-            known = page.Ticks.Length - Array.IndexOf(page.Ticks, fromTicks);
-            size = BlockSize;
-        }
-    }
+        SignalKey signal, long fromTicks, long toTicks, int first, Func<RecordedSamples, bool> take, CancellationToken cancellationToken) =>
+        new ChannelRangeReader(contexts).ReadPages(
+            session, signal.DeviceSerial, signal.Name, fromTicks, toTicks, first, BlockSize, page => take(Finite(page)), cancellationToken);
 
-    private static RecordedSamples Finite(ChannelSamples page, int from)
+    private static RecordedSamples Finite(ChannelSamples page)
     {
         var (values, ticks) = (page.Values, page.Ticks);
-        if (from == 0 && values.All(double.IsFinite)) { return new RecordedSamples(values, ticks, page.IsCut); }
-        int[] places = [.. Enumerable.Range(from, values.Length - from).Where(i => double.IsFinite(values[i]))];
+        if (values.All(double.IsFinite)) { return new RecordedSamples(values, ticks, page.IsCut); }
+        int[] places = [.. Enumerable.Range(0, values.Length).Where(i => double.IsFinite(values[i]))];
         return new RecordedSamples([.. places.Select(i => values[i])], [.. places.Select(i => ticks[i])], page.IsCut);
     }
 }

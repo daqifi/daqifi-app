@@ -192,6 +192,31 @@ public sealed class ChunkedRecordingReadTests : IDisposable
         }
     }
 
+    [Theory]
+    [MemberData(nameof(Recordings))]
+    public void The_pages_of_one_channel_have_each_sample_once(string recording)
+    {
+        var samples = Store(Makers[recording]());
+        var reader = new ChannelRangeReader(_contexts);
+        using var context = _contexts.CreateDbContext();
+        var sessions = context.Sessions.AsNoTracking().ToDictionary(s => s.ID);
+        foreach (var (device, channel) in samples.Select(s => (s.DeviceSerialNo, s.ChannelName)).Distinct().ToList())
+        {
+            foreach (var session in new[] { Rows, Chunks })
+            {
+                var all = reader.Read(sessions[session], device, channel, long.MinValue, long.MaxValue, int.MaxValue, default)!;
+                var pages = new List<ChannelSamples>();
+                Assert.True(reader.ReadPages(
+                    sessions[session], device, channel, long.MinValue, long.MaxValue, 3, 1_000, page => { pages.Add(page); return true; }, default));
+                Assert.Equal(all.Ticks, pages.SelectMany(p => p.Ticks));
+                Assert.Equal(all.Values, pages.SelectMany(p => p.Values));
+                Assert.Equal(Math.Min(3, all.Ticks.Length), pages[0].Ticks.Length);
+                Assert.All(pages.Skip(1).SkipLast(1), p => Assert.Equal(1_000, p.Ticks.Length));
+                Assert.Equal([.. Enumerable.Repeat(true, pages.Count - 1), false], pages.Select(p => p.IsCut));
+            }
+        }
+    }
+
     [Fact]
     public void One_channel_of_a_recording_that_is_deleted_or_damaged_or_cancelled()
     {
