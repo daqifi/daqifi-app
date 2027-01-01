@@ -320,17 +320,19 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         if (obj is not DaqifiStreamingDevice other) { return false; }
         if (Name != other.Name) { return false; }
         if (IpAddress != other.IpAddress) { return false; }
+        // Two boards behind a router with port forwarding have one address, and one that the user connects by IP has no MAC address.
+        if (Port != other.Port) { return false; }
         if (MacAddress != other.MacAddress) { return false; }
         return true;
     }
 
     // Overriding Equals without GetHashCode makes hashed lookups (HashSet/Dictionary)
     // inconsistent with equality; combine the same fields Equals compares.
-    // NOTE: Name/IpAddress/MacAddress are mutable, so a device's value-hash can change
+    // NOTE: Name/IpAddress/Port/MacAddress are mutable, so a device's value-hash can change
     // after insertion. Collections that must track *object identity* across such mutations
     // (subscription sets, connected-device maps) key on ReferenceComparer instead — see
     // DaqifiViewModel/ProfilesPaneViewModel. This value-hash exists only for value-equality
     // uses that don't outlive a field change.
-    public override int GetHashCode() => HashCode.Combine(Name, IpAddress, MacAddress);
+    public override int GetHashCode() => HashCode.Combine(Name, IpAddress, Port, MacAddress);
     #endregion
 }
