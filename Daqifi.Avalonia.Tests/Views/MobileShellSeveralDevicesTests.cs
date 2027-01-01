@@ -466,6 +466,35 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.True(_pump.Device.IsStreaming);
     }
 
+    /// <summary>INV-REC-7: the run ends, and the user knows that a device can still send.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_device_that_does_not_confirm_the_stop_is_named(bool both)
+    {
+        _shell.RecordStream = true;
+        Start();
+        _pump.Device.DetachCore();
+        if (both) { _kiln.Device.DetachCore(); }
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(both, _kiln.Device.IsStreaming);
+        Assert.StartsWith(both
+            ? "Stopped, but these devices did not confirm it and can still send data. Kiln, Pump: "
+            : "Stopped, but the device did not confirm it and can still send data. Pump: ", _shell.Status, StringComparison.Ordinal);
+
+        // A second run stops what still sends.
+        _pump.Device.AttachCore(_pump.Core);
+        if (both) { _kiln.Device.AttachCore(_kiln.Core); }
+        Start();
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Equal("Streaming stopped.", _shell.Status);
+        Assert.False(_pump.Device.IsStreaming);
+    }
+
     [Fact]
     public void A_device_that_refused_the_stop_and_then_sends_nothing_is_let_go()
     {

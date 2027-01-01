@@ -1833,7 +1833,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (failure != null)
         {
             // With one device, it is clear which one did not start.
-            FailStart(failure, boards.Count > 1 && refusals.Count > 0 ? WhyNotStarted(refusals) : null);
+            FailStart(failure, boards.Count > 1 && refusals.Count > 0 ? WhyRefused(refusals) : null);
             return;
         }
 
@@ -2194,13 +2194,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         return true;
     }
 
-    /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
-    /// <summary>Which devices did not start, and why. Devices with the same reason share one text.</summary>
-    private static string WhyNotStarted(IEnumerable<DeviceCommandRefusal> refusals) =>
+    /// <summary>Which devices refused, and why. Devices with the same reason share one text.</summary>
+    private static string WhyRefused(IEnumerable<DeviceCommandRefusal> refusals) =>
         string.Join(" ", refusals
             .GroupBy(refusal => FailureText.Describe(refusal.Exception), refusal => refusal.DeviceName)
             .Select(same => $"{string.Join(", ", same)}: {same.Key}"));
 
+    /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
     /// <param name="ex">The failure, for the log.</param>
     /// <param name="why">What the user reads, or null for the text of <paramref name="ex"/>.</param>
     private void FailStart(Exception ex, string? why = null)
@@ -2651,22 +2651,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StreamToggle();
     });
 
-    private void StopDevices()
-    {
+    /// <summary>Ends the streams of the run. Returns the devices that did not confirm it.</summary>
+    private IReadOnlyList<DeviceCommandRefusal> StopDevices() =>
         // The only device also when it is not in a run: the stop is the way to clear a start that failed.
-        foreach (var board in Boards.Where(board => board.Run is not null || !HasSeveralBoards).ToList())
-        {
-            try { board.Device.StopStreaming(); }
-            catch (Exception ex) { AppLogger.Instance.Warning(ex, "Mobile: the stream stop failed"); }
-        }
-    }
+        LoggingFleet.StopStreams(
+            Boards.Where(board => board.Run is not null || !HasSeveralBoards).Select(board => board.Device),
+            AppLogger.Instance).Refusals;
 
     private void StopStream()
     {
-        StopDevices();
+        var refusals = StopDevices();
         StopCountingSamples();
         IsStreaming = false;
-        if (IsConnected) { Status = "Streaming stopped."; }
+        if (!IsConnected) { return; }
+        // The run ends in any case, or a device that is gone would keep it on. But the user must know (INV-REC-7).
+        Status = refusals.Count == 0 ? "Streaming stopped."
+            : $"Stopped, but {(refusals.Count > 1 ? "these devices" : "the device")} did not confirm it and can still send data. {WhyRefused(refusals)}";
     }
 
     /// <summary>
