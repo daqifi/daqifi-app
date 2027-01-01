@@ -30,15 +30,28 @@ internal static partial class AvaloniaCapture
         CheckConfirmQuestionFits("logged data", view, (view?.DataContext as LoggedSessionsMobileViewModel)?.ConfirmOverlay, host,
             ("Delete session?", $"Delete “{LongName}”? This permanently removes its logged data and can't be undone.", "DELETE", true),
             ("Delete all sessions?", "Delete all 128 logged sessions? This permanently removes their data and can't be undone.", "DELETE ALL", true));
-        CheckSpreadsheetChoiceFits(view, host);
+        CheckLoggedDataChoicesFit(view, host);
     }
 
-    /// <summary>Each button of the choice for a spreadsheet can be reached with a scroll.</summary>
-    private static void CheckSpreadsheetChoiceFits(LoggedSessionsMobileView? view, Window host)
+    private static void CheckLoggedDataChoicesFit(LoggedSessionsMobileView? view, Window host)
     {
-        var name = "spreadsheet-choice-fits";
-        if (view?.DataContext is not LoggedSessionsMobileViewModel { SpreadsheetChoice: var choice }) { return; } // reported above
+        if (view?.DataContext is not LoggedSessionsMobileViewModel vm) { return; } // reported above
 
+        CheckChoiceFits<SpreadsheetChoice>("spreadsheet-choice-fits", 4, view, host, () =>
+        {
+            vm.SpreadsheetChoice.Show(LongName + ".xlsx",
+                "This recording is too long for a spreadsheet, so each row is the average of 12 samples. Export has all of them.",
+                () => true, () => Task.CompletedTask, () => Task.CompletedTask);
+            vm.SpreadsheetChoice.OpenCommand.Execute(null);
+        }, vm.SpreadsheetChoice.Close);
+        CheckChoiceFits<FileTypeChoice>("file-type-choice-fits", vm.FileTypeChoice.Types.Count + 1, view, host,
+            () => _ = vm.FileTypeChoice.ShowAsync("EXPORT ALL AS"), vm.FileTypeChoice.Close);
+    }
+
+    /// <summary>Each button of a card can be reached with a scroll.</summary>
+    private static void CheckChoiceFits<TCard>(string name, int count, LoggedSessionsMobileView view, Window host, Action show, Action close)
+        where TCard : Control
+    {
         try
         {
             foreach (var scale in new[] { 1.0, FontScale.Max })
@@ -47,33 +60,31 @@ internal static partial class AvaloniaCapture
                 foreach (var (width, height) in new[] { (384, 800), (820, 360), (320, 480) })
                 {
                     Resize(host, width, height);
-                    choice.Show(LongName + ".xlsx",
-                        "This recording is too long for a spreadsheet, so each row is the average of 12 samples. Export has all of them.",
-                        () => true, () => Task.CompletedTask, () => Task.CompletedTask);
-                    choice.OpenCommand.Execute(null);
+                    show();
                     Pump();
                     var pane = new Rect(view.Bounds.Size);
-                    var buttons = view.GetVisualDescendants().OfType<SpreadsheetChoice>().Single()
-                        .GetVisualDescendants().OfType<Button>().Where(b => b.Content is string).ToList();
+                    // Without the one behind the card, which has no content, and those of the scroll bar, which have no command.
+                    var buttons = view.GetVisualDescendants().OfType<TCard>().Single()
+                        .GetVisualDescendants().OfType<Button>().Where(b => b is { Content: not null, Command: not null }).ToList();
                     var hidden = buttons.Where(button =>
                     {
                         button.BringIntoView();
                         Pump();
                         var at = new Rect(button.TranslatePoint(default, view) ?? default, button.Bounds.Size);
                         return at.Height < 44 || !pane.Inflate(0.5).Contains(at) || button.DesiredSize.Width > at.Width + 0.5;
-                    }).Select(b => (string)b.Content!).ToList();
-                    choice.Close();
+                    }).Select(b => $"{b.Content as string ?? b.DataContext}").ToList();
+                    close();
                     Pump();
-                    var ok = buttons.Count == 4 && hidden.Count == 0;
+                    var ok = buttons.Count == count && hidden.Count == 0;
                     if (!ok) { _failed = true; }
                     Console.WriteLine(string.Create(CultureInfo.InvariantCulture,
-                        $"{(ok ? "[OK]  " : "[FAIL]")} {name} {width}x{height} font {scale:0.0}: {(ok ? "all 4 buttons can be reached" : $"{buttons.Count} buttons, out of reach: {string.Join(", ", hidden)}")}"));
+                        $"{(ok ? "[OK]  " : "[FAIL]")} {name} {width}x{height} font {scale:0.0}: {(ok ? $"all {count} buttons can be reached" : $"{buttons.Count} buttons, out of reach: {string.Join(", ", hidden)}")}"));
                 }
             }
         }
         finally
         {
-            choice.Close();
+            close();
             FontScale.ApplyToApplication(1.0);
             Resize(host, 820, 360);
         }

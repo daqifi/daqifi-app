@@ -148,7 +148,7 @@ internal static partial class HeadlessBench
         bands.Show(result, ticks[0]);
         // The knocks come at 45 s.
         bands.Selected = bands.Rows.Single(r => r.Name == "400 Hz");
-        foreach (var (name, width, height, isDecibels) in new[] { ("wide", 1100, 340, true), ("linear", 1100, 340, false), ("low", 900, 180, true), ("phone", 344, 480, true), ("phone-side", 700, 250, true) })
+        foreach (var (name, width, height, isDecibels) in new[] { ("wide", 1100, 340, true), ("linear", 1100, 340, false), ("low", 900, 180, true), ("phone", 344, 480, true), ("phone-small", 344, 250, true), ("phone-side", 700, 250, true), ("phone-side-small", 560, 170, true) })
         {
             bands.IsDecibels = isDecibels;
             bands.Show(result, ticks[0]);
@@ -159,8 +159,9 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             if (name == "wide") { host.MouseMove(new Point(400, 250)); PumpFor(TimeSpan.FromMilliseconds(100)); }
             var plots = view.GetVisualDescendants().OfType<LabPlot>().Where(p => p.IsEffectivelyVisible).ToList();
-            Step(1, "LAB-LOOK", $"bands-{name}", plots.Count == (name == "low" ? 1 : 2) && plots.All(p => p.Bounds.Height > 80),
+            Step(1, "LAB-LOOK", $"bands-{name}", plots.Count == (name is "low" or "phone-side-small" ? 1 : 2) && plots.All(p => p.Bounds.Height > 80),
                 $"{result.Levels.Count} bands in {elapsed} ms, {plots.Max(p => p.LastRenderMs):F1} ms to draw", Capture(host, $"lab-19-bands-{name}"), 0);
+            CheckTableOrGraphs(host, view, "bands", name);
             host.Close();
         }
 
@@ -173,6 +174,30 @@ internal static partial class HeadlessBench
         flyout.Close();
     }
 
+    /// <summary>Every size shows the numbers of the selected row, and the table at once or with one press of the button.</summary>
+    private static void CheckTableOrGraphs(Window host, Control view, string tool, string name)
+    {
+        var line = view.GetVisualDescendants().OfType<TextBlock>().Single(t => AutomationProperties.GetAutomationId(t) is "BandSelected" or "PeakSelected");
+        var table = view.GetVisualDescendants().OfType<ListBox>().Single();
+        var button = view.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "TableOrGraphs");
+        var hasLine = line.IsEffectivelyVisible && line.Bounds.Height > 10;
+        var hasButton = button.IsEffectivelyVisible;
+        var isRight = hasLine && hasButton != table.IsEffectivelyVisible;
+        string? shot = null;
+        if (hasButton)
+        {
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            shot = Capture(host, $"lab-table-{tool}-{name}");
+            isRight &= table.IsEffectivelyVisible && table.Bounds.Height > 60 && (!name.StartsWith("phone", StringComparison.Ordinal) || button.Bounds.Height >= 44);
+            button.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+            PumpFor(TimeSpan.FromMilliseconds(200));
+            isRight &= !table.IsEffectivelyVisible && view.GetVisualDescendants().OfType<LabPlot>().Any(p => p.IsEffectivelyVisible);
+        }
+
+        Step(1, "LAB-LOOK", $"{tool}-{name}-table", isRight, $"the line is {line.Bounds.Height:F0} high; button: {hasButton}; table {table.Bounds.Height:F0} high", shot, 0);
+    }
+
     /// <summary>The peaks of the same machine, which goes through 60 Hz of the mains, against a quieter one that has a tone at 200 Hz.</summary>
     private static void CapturePeaks(double[] values, long[] ticks)
     {
@@ -183,7 +208,7 @@ internal static partial class HeadlessBench
         var before = PeakTracks.Of([.. values.Select((v, n) => 0.5 * v + 0.05 * Math.Sin(2 * Math.PI * 200 * n / 1000))], ticks, settings)!;
         var peaks = new PeaksViewModel(new SpectrumViewModel(null, new SignalLabSettings(), static () => 0));
         peaks.Show(new LabSignal(new SignalKey(ScriptedSerial, "AI0"), Avalonia.Media.Brushes.DeepSkyBlue, "V"));
-        foreach (var (name, width, height, isComparing) in new[] { ("wide", 1100, 340, false), ("compared", 1100, 340, true), ("low", 900, 180, true), ("phone", 344, 480, true), ("phone-side", 700, 250, false) })
+        foreach (var (name, width, height, isComparing) in new[] { ("wide", 1100, 340, false), ("compared", 1100, 340, true), ("low", 900, 180, true), ("phone", 344, 480, true), ("phone-small", 344, 250, true), ("phone-side", 700, 250, false), ("phone-side-small", 560, 170, true) })
         {
             peaks.Show(new FoundPeaks(now, isComparing ? before : null, isComparing ? "Session 12" : null, ticks[0], (ticks[0], ticks[^1])));
             var view = new PeaksView { DataContext = peaks };
@@ -193,8 +218,9 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromMilliseconds(300));
             if (name == "wide") { host.MouseMove(new Point(400, 100)); PumpFor(TimeSpan.FromMilliseconds(100)); }
             var plots = view.GetVisualDescendants().OfType<LabPlot>().Where(p => p.IsEffectivelyVisible).ToList();
-            Step(1, "LAB-LOOK", $"peaks-{name}", plots.Count == (name == "low" ? 1 : 2) && plots.All(p => p.Bounds.Height > 75) && peaks.Rows.Any(r => r.IsGone) == isComparing,
+            Step(1, "LAB-LOOK", $"peaks-{name}", plots.Count == (name is "low" or "phone-side-small" ? 1 : 2) && plots.All(p => p.Bounds.Height > 75) && peaks.Rows.Any(r => r.IsGone) == isComparing,
                 $"{now.Tracks.Count} peaks in {elapsed} ms, {plots.Max(p => p.LastRenderMs):F1} ms to draw", Capture(host, $"lab-20-peaks-{name}"), 0);
+            CheckTableOrGraphs(host, view, "peaks", name);
             host.Close();
         }
 

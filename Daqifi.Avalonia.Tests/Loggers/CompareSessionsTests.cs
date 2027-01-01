@@ -365,7 +365,9 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal("20", _logger.Comparison.ComparisonShiftText);
         Assert.Contains("Zoom out", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
         Show(pulseAt - 1000, pulseAt + 1000);
-        await _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        var lineUp = _logger.Comparison.LineUpCommand.ExecuteAsync(null);
+        _logger.Comparison.OnViewSettled(pulseAt - 1000, pulseAt + 1000); // the zoom settles a moment later
+        await lineUp;
         Assert.Equal("0", _logger.Comparison.ComparisonShiftText);
     }
 

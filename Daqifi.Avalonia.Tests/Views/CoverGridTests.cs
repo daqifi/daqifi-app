@@ -52,7 +52,7 @@ public class CoverGridTests
 
         // The children of a StackPanel are not on top of each other, so the question of the device sheet covers nothing.
         static bool IsCover(XElement e) => e.Parent!.Name.LocalName != nameof(StackPanel) && (
-            e.Name.LocalName is "ConfirmQuestion" or "SpreadsheetChoice"
+            e.Name.LocalName is "ConfirmQuestion" or "SpreadsheetChoice" or "FileTypeChoice"
             || e.Attributes().Any(a => a.Name.LocalName is "CoverGrid.IsCover" or "BusyCover.IsCover" or "BusyCover.IsQuestion"
                 || (a.Name.LocalName == "ZIndex" && int.Parse(a.Value) >= 30)));
     }

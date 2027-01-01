@@ -33,10 +33,17 @@ public sealed class ExportFileType
         Create = static (output, recording) => new ParquetRecordingFile(output, recording),
     };
 
+    public static ExportFileType Tdms { get; } = new("TDMS file", "tdms")
+    {
+        UsedIn = "for LabVIEW and DIAdem",
+        Contents = "Each device as a group with its channels, and the seconds since the start in the channel “time”.",
+        Create = static (output, recording) => new TdmsRecordingFile(output, recording),
+    };
+
     public static ExportFileType Page { get; } = new("Web page", "html", "htm") { UsedIn = "to send to somebody" };
 
     /// <summary>All of them, in the order in which the user sees them.</summary>
-    public static IReadOnlyList<ExportFileType> All { get; } = [Workbook, Csv, Hdf5, Matlab, Parquet, Page];
+    public static IReadOnlyList<ExportFileType> All { get; } = [Workbook, Csv, Hdf5, Matlab, Parquet, Tdms, Page];
 
     private ExportFileType(string name, string extension, params string[] otherExtensions)
     {

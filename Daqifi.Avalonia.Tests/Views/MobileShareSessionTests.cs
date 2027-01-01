@@ -5,6 +5,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Research;
 using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -72,6 +73,40 @@ public sealed class MobileShareSessionTests : IDisposable
     }
 
     [Fact]
+    public async Task Share_AsksForTheTypeOfFile_AndSharesThat()
+    {
+        var session = Seed(1, "Bench run", timestamps: 25);
+        var appLogs = await OpenAsync();
+        appLogs.FileTypeResolver = appLogs.FileTypeChoice.ShowAsync;
+
+        var share = appLogs.ShareSessionCommand.ExecuteAsync(session);
+        Assert.Equal((true, "SHARE AS", false), (appLogs.FileTypeChoice.IsOpen, appLogs.FileTypeChoice.Title, appLogs.IsBusy));
+        appLogs.FileTypeChoice.PickCommand.Execute(ExportFileType.Parquet);
+        await share;
+
+        var shared = Assert.Single(_sharer.Shares);
+        Assert.Equal(("Bench run.parquet", "application/octet-stream"), (Path.GetFileName(shared.Path), shared.MimeType));
+        Assert.Equal("PAR1"u8.ToArray(), File.ReadAllBytes(shared.Path)[^4..]);
+        Assert.Equal((false, false, ""), (appLogs.FileTypeChoice.IsOpen, appLogs.IsBusy, appLogs.StatusMessage));
+    }
+
+    [Fact]
+    public async Task Share_IsCancelledByTheBackButtonAtTheQuestion()
+    {
+        var session = Seed(1, "Bench run", timestamps: 25);
+        var appLogs = await OpenAsync();
+        appLogs.FileTypeResolver = appLogs.FileTypeChoice.ShowAsync;
+
+        var share = appLogs.ShareSessionCommand.ExecuteAsync(session);
+        Assert.True(MobileBackNavigation.Close(appLogs));
+        await share;
+
+        Assert.False(appLogs.FileTypeChoice.IsOpen);
+        Assert.Empty(_sharer.Shares);
+        Assert.False(Directory.Exists(_sharer.ShareDirectory));
+    }
+
+    [Fact]
     public async Task OpenInSpreadsheet_WritesAWorkbookAndAsksWhatToDoWithIt()
     {
         var session = Seed(1, "Bench run: 16ch", timestamps: 25);
@@ -120,7 +155,7 @@ public sealed class MobileShareSessionTests : IDisposable
     {
         var appLogs = await OpenAsync();
         string? suggested = null;
-        appLogs.SaveWorkbookResolver = name => { suggested = name; return Task.FromResult<global::Avalonia.Platform.Storage.IStorageFile?>(null); };
+        appLogs.SaveTypeResolver = (name, _) => { suggested = name; return Task.FromResult<global::Avalonia.Platform.Storage.IStorageFile?>(null); };
         await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
 
         await appLogs.SpreadsheetChoice.SaveCommand.ExecuteAsync(null);
@@ -347,6 +382,7 @@ public sealed class MobileShareSessionTests : IDisposable
             Sharer = withSharer ? _sharer : null,
             NewExporter = NewExporter,
             NewWorkbookExporter = () => new WorkbookExporter(_contexts),
+            NewResearchExporter = () => new ResearchExporter(_contexts),
         };
         // The constructor starts the first load; a share while it holds IsBusy is dropped.
         await Eventually.True(() => appLogs.Loaded && !appLogs.IsBusy);

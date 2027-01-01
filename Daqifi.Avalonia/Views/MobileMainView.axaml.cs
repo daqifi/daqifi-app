@@ -49,6 +49,7 @@ public partial class MobileMainView : UserControl
     private bool _keyboardRefreshPending;
     private Rect _keyboard;
     private readonly PopupAboveKeyboard _popupAboveKeyboard = new();
+    private readonly OpenPopups _openPopups = new(TimeProvider.System);
 
     // Standalone, WPF-free notifications VM (like the mobile SettingsViewModel). Shared between the
     // top-bar bell badge and the Notifications overlay list (#11).
@@ -193,6 +194,7 @@ public partial class MobileMainView : UserControl
         _backSource = TopLevel.GetTopLevel(this);
         _backSource?.RequestAnimationFrame(_ => OnFirstFrame());
         if (_backSource is not null) { _backSource.BackRequested += OnBackRequested; }
+        _openPopups.Attach();
         _backSource?.AddHandler(GotFocusEvent, OnFocusMoved, RoutingStrategies.Bubble, handledEventsToo: true);
         AbstractChannel.ScaleResultsRejected += OnScaleResultsRejected;
         AbstractStreamingDevice.StreamGapDetected += OnStreamGapDetected;
@@ -215,6 +217,7 @@ public partial class MobileMainView : UserControl
         if (_backSource is not null) { _backSource.BackRequested -= OnBackRequested; }
         _backSource?.RemoveHandler(GotFocusEvent, OnFocusMoved);
         _popupAboveKeyboard.Release();
+        _openPopups.Dispose();
         _keyboard = default;
         _backSource = null;
         AbstractChannel.ScaleResultsRejected -= OnScaleResultsRejected;
@@ -586,7 +589,7 @@ public partial class MobileMainView : UserControl
 
     /// <summary>
     /// Closes ONE item, the top-most first, and returns <c>true</c> when it did: the question before a
-    /// connect takes a board over (it covers all), the settings or
+    /// connect takes a board over (it covers all), a panel or a list that opened from a button, the settings or
     /// notifications overlay (they cover the whole shell; the licenses page first, because it covers
     /// Settings and goes back to it), then an item inside the visible pane
     /// (<see cref="MobileBackNavigation"/>, or the Device sheet on Live Graph), then a secondary
@@ -598,6 +601,7 @@ public partial class MobileMainView : UserControl
         if (StreamView.DataContext is MobileShellViewModel shell
             && MobileBackNavigation.Close(shell.TakeOverQuestionOverlay)) { return true; }
         if (WebLinkAnswer.CloseOpen()) { return true; }
+        if (_openPopups.CloseNewest()) { return true; }
         if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }

@@ -85,6 +85,22 @@ public sealed class PeakTracksTests : IDisposable
         }
     }
 
+    /// <summary>A strong peak is not the weak one beside it that grew (seen on a board). At the same place, or with about the same level, it is.</summary>
+    [Theory]
+    [InlineData(2, 0.001, false)]
+    [InlineData(0.65, 0.001, false)]
+    [InlineData(2, 0.5, true)]
+    [InlineData(0.3, 0.001, true)]
+    public void AWeakPeak_BesideAStrongOne_IsAnotherPeak(double binsAway, double height, bool isSame)
+    {
+        var now = Find(Signals.Sine(60_000, Rate, 50, 1));
+        var earlier = Find(Signals.Sine(60_000, Rate, 50 + binsAway * now.BinWidthHz, height));
+
+        Assert.Single(earlier.Tracks);
+        Assert.Equal([isSame ? 0 : -1], now.SameIn(earlier));
+        Assert.Equal([isSame ? 0 : -1], earlier.SameIn(now));
+    }
+
     /// <summary>The recording to compare with is of another day and another board, and the user moved it by 2 s.</summary>
     [Fact]
     public async Task Lab_ComparesWithAnEarlierRecording()
@@ -106,7 +122,8 @@ public sealed class PeakTracksTests : IDisposable
 
         Assert.Equal("Yesterday", lab.Peaks.EarlierName);
         Assert.Equal(["50.4 Hz|+6.0 dB", "170.0 Hz|new", "300.0 Hz|gone"], lab.Peaks.Rows.Select(r => $"{r.Frequency}|{r.Change}").Select(OneDigit));
-        Assert.Contains("In Yesterday: 50.0", lab.Peaks.SelectedText);
+        Assert.Contains("Earlier: 50.0", lab.Peaks.SelectedText);
+        Assert.EndsWith(" in Yesterday", lab.Peaks.SelectedText);
         Assert.Equal(string.Empty, lab.Warning);
         // On the clock of this recording: the middle of the first frame of 4.096 s, after the 2 s.
         Assert.InRange(SecondsOf(lab.Peaks.Selected!.Earlier!.Moments[0].Ticks), 4.04, 4.06);
