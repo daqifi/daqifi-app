@@ -1532,6 +1532,7 @@ public static class DatabaseMigrator
                 return null;
             }
 
+            DeleteHalfMadeBackups(databasePath);
             var log = new FileInfo(databasePath + "-wal");
             var needed = new FileInfo(databasePath).Length + (log.Exists ? log.Length : 0) + SpaceForTheMigration;
             var free = (freeSpace ?? DiskSpace.DiskSpaceMonitor.GetAvailableFreeSpaceForPath)(databasePath);
@@ -1544,7 +1545,7 @@ public static class DatabaseMigrator
 
             // A new name for each attempt, so a retry never replaces the copy that an earlier failed
             // attempt kept: that one can be the only copy from before the update (#740).
-            backupPath = $"{databasePath}.migration-backup-{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
+            backupPath = $"{databasePath}{BackupMark}{DateTime.UtcNow:yyyyMMdd-HHmmssfff}";
 
             using var source = new SqliteConnection(UnpooledConnectionString(databasePath));
             using var destination = new SqliteConnection(UnpooledConnectionString(backupPath));
@@ -1559,8 +1560,27 @@ public static class DatabaseMigrator
 
             // This attempt made both, and no other one uses the name.
             CleanupBackup(backupPath);
-            CleanupBackup(backupPath is null ? null : backupPath + "-journal");
+            CleanupBackup(backupPath is null ? null : backupPath + BackupJournal);
             return null;
+        }
+    }
+
+    private const string BackupMark = ".migration-backup-";
+    private const string BackupJournal = "-journal";
+
+    /// <summary>
+    /// Deletes each backup that was not finished, because the app was ended while it made it. Such a file is as large
+    /// as the database and nobody can use it. SQLite has a journal beside a backup until the last page is in it, so a
+    /// finished backup has none, and stays. Call it only with the migration file lock: no other app makes a backup then.
+    /// </summary>
+    private static void DeleteHalfMadeBackups(string databasePath)
+    {
+        foreach (var journal in Directory.GetFiles(
+            Path.GetDirectoryName(Path.GetFullPath(databasePath))!, Path.GetFileName(databasePath) + BackupMark + "*" + BackupJournal))
+        {
+            // The journal goes last: it is the mark of a half-made one, if the app is ended here too.
+            CleanupBackup(journal[..^BackupJournal.Length]);
+            CleanupBackup(journal);
         }
     }
 

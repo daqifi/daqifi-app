@@ -341,6 +341,24 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
     }
 
     /// <summary>
+    /// An app that was ended while it made the backup left a file as large as the database, for ever. SQLite still has a
+    /// journal beside such a file. A backup without one is finished and can be the only copy from before an update.
+    /// </summary>
+    [Fact]
+    public void A_half_made_backup_goes_at_the_next_migration_and_a_finished_one_stays()
+    {
+        StartUpWithSamples();
+        var finished = DatabasePath + ".migration-backup-20270101-120000000";
+        var half = DatabasePath + ".migration-backup-20270101-130000000";
+        foreach (var path in new[] { finished, half, half + "-journal" }) { File.WriteAllText(path, "a part"); }
+
+        DatabaseMigrator.ApplyMigrations(TestDatabase.Contexts(DatabasePath), DatabasePath, otherDesktopAppIsRunning: NoOtherApp);
+
+        Assert.Equal([finished], Directory.GetFiles(_directory, "*.migration-backup-*"));
+        Assert.Equal(SamplesInTheBackup, SampleCount());
+    }
+
+    /// <summary>
     /// A registration that cannot be made (here a file where the folder must be) stops startup with
     /// an error that names the path. It must not let the window run unregistered, and it releases
     /// the migration file lock.
