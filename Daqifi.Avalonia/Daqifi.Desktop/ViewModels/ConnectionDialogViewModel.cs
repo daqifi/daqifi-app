@@ -961,14 +961,11 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// the board did not accept it.
     /// </summary>
     private static string? WiFiAcceptedErrorFor(IStreamingDevice device) =>
-        device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
-        : device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
+        device is DaqifiStreamingDevice { LastConnectError: WifiIdentityException identity }
             ? $"{identity.Message} Wait until the search finds your device again, and then click Connect."
-        : WifiNoAnswer.IsConnectFailure(device) ? $"{WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}"
-        : WifiNoAnswer.ClosedAtOnce(device) ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
-        : device is DaqifiStreamingDevice wifi && WifiNoAnswer.AnsweredProblem(wifi.LastConnectError) is { } problem
-            ? $"{problem} {WifiNoAnswer.AnsweredRecovery}"
-        : null;
+        : WifiNoAnswer.ClosedAtOnce(device)
+            ? $"The device accepts one connection at a time. {WifiNoAnswer.ClosedRecovery}"
+        : WifiNoAnswer.Explain(device);
 
     /// <summary>Shows "Connecting to <paramref name="target"/>…" until the returned notice is disposed (#1134).</summary>
     private ConnectingNotice BeginConnecting(string target)

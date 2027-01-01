@@ -91,7 +91,7 @@ public sealed class MobileShellFailureTextTests
     {
         var views = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia", "Views");
 
-        var reads = new[] { "MobileShellViewModel.cs", "MobileFailureText.cs", "../Daqifi.Desktop/Helpers/FailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
+        var reads = new[] { "MobileShellViewModel.cs", "../Daqifi.Desktop/Device/WiFiDevice/WifiNoAnswer.cs", "MobileFailureText.cs", "../Daqifi.Desktop/Helpers/FailureText.cs", "ConnectDefault.cs", "DiscoverySweep.cs" }
             .SelectMany(file => File.ReadLines(Path.Combine(views, file)))
             .Where(line => Regex.IsMatch(line, @"\.Message\b"))
             .Select(line => line.Trim())
@@ -101,7 +101,7 @@ public sealed class MobileShellFailureTextTests
             [
                 "Status = result.Message;",                                       // MobileUsbConnector's own text
                 "Status = $\"{mismatch.Message} Scan again and select your device.\";", // WifiIdentityException
-                "Status = $\"Could not connect to {label}. {notTaken.Message}\";",  // BoardNotTakenException
+                "device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message",
                 "return ex.Message;",                                             // DeviceBusyException, SdOperationBlockedException, CaptureStartBlockedException
                 "return text == Unexpected ? WithDetails(text, error.GetBaseException().Message) : text;", // the desktop's message boxes, #1439
             ],
