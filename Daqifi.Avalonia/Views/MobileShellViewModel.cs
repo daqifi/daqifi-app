@@ -1799,6 +1799,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // One message while the device starts, in place of the idle "tap Start" (review of PR #891).
         Status = IsRecording ? "Starting the recording…" : "Starting the stream…";
         Exception? failure;
+        IReadOnlyList<DeviceCommandRefusal> refusals = [];
         // The Channels pane locks its selection until the start ends (review of PR #891).
         var startInProgress = StreamStartInProgress.Begin();
         var recording = IsRecording;
@@ -1806,9 +1807,9 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         {
             var start = RunDeviceStart(() =>
             {
-                var failed = StartTogether.Run(boards, (board, waitForOthers) => board.Device.InitializeStreaming(waitForOthers))
-                    .FirstOrDefault(why => why is not null);
-                if (failed is not null || !recording) { return failed; }
+                var fleet = LoggingFleet.Start(boards.ConvertAll(board => board.Device), DeviceMode.StreamToApp, AppLogger.Instance);
+                refusals = fleet.Refusals;
+                if (fleet.AnyRefused || !recording) { return fleet.Refusals.FirstOrDefault()?.Exception; }
 
                 // The start can lower the rate the session row holds (#980).
                 try { foreach (var board in boards) { Recorder.RecordStreamingRate(board.Device); } }
@@ -1840,7 +1841,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         if (failure != null)
         {
-            FailStart(failure);
+            // With one device, it is clear which one did not start.
+            FailStart(failure, boards.Count > 1 && refusals.Count > 0 ? WhyNotStarted(refusals) : null);
             return;
         }
 
@@ -2202,7 +2204,15 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>A start that threw, on the device or before it: say so and undo what it armed.</summary>
-    private void FailStart(Exception ex)
+    /// <summary>Which devices did not start, and why. Devices with the same reason share one text.</summary>
+    private static string WhyNotStarted(IEnumerable<DeviceCommandRefusal> refusals) =>
+        string.Join(" ", refusals
+            .GroupBy(refusal => FailureText.Describe(refusal.Exception), refusal => refusal.DeviceName)
+            .Select(same => $"{string.Join(", ", same)}: {same.Key}"));
+
+    /// <param name="ex">The failure, for the log.</param>
+    /// <param name="why">What the user reads, or null for the text of <paramref name="ex"/>.</param>
+    private void FailStart(Exception ex, string? why = null)
     {
         var reason = ReportFailure("Mobile: the stream start failed", ex);
         StopStream();
@@ -2211,7 +2221,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         EndRecording();
         EndStartRateWrite();
         // After StopStream, which writes "Streaming stopped." and so hid why the start failed.
-        Status = $"Could not start the stream. {reason}";
+        Status = $"Could not start the stream. {why ?? reason}";
     }
 
     /// <summary>

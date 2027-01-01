@@ -418,7 +418,19 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.False(_kiln.Device.IsStreaming);
-        Assert.StartsWith("Could not start the stream.", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Could not start the stream. Pump: ", _shell.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void When_no_device_starts_the_status_names_each_one_and_gives_a_shared_reason_once()
+    {
+        _kiln.Device.DetachCore();
+        _pump.Device.DetachCore();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.StartsWith("Could not start the stream. Kiln, Pump: ", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]

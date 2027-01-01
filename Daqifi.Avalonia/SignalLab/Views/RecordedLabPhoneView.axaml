@@ -84,6 +84,27 @@
                             </Button.Flyout>
                         </Button>
                     </StackPanel>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Peaks}"
+                                IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsPeaks, FallbackValue=False}">
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="52" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                Command="{Binding NextViewCommand}"
+                                AutomationProperties.Name="Change between decibels and RMS values">
+                            <TextBlock Text="{Binding ViewName}"
+                                       FontSize="{DynamicResource FontSizeSmall}" FontWeight="SemiBold"
+                                       Foreground="{DynamicResource TextPrimary}"/>
+                        </Button>
+                        <Button Background="Transparent" BorderThickness="0"
+                                MinWidth="44" MinHeight="44" HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                AutomationProperties.Name="Peak settings and export">
+                            <i:Icon Value="mdi-tune-variant" FontSize="18" Foreground="{DynamicResource TextPrimary}"/>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedRight">
+                                    <labviews:PeakSettingsView Width="260"/>
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </StackPanel>
                     <StackPanel Grid.Column="2" Orientation="Horizontal" DataContext="{Binding Capture}"
                                 IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsCapture, FallbackValue=False}">
                         <Button Background="Transparent" BorderThickness="0"
@@ -113,6 +134,8 @@
                                            IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsSpectrum, FallbackValue=False}"/>
                     <labviews:BandsView Classes="touch" DataContext="{Binding Bands}"
                                         IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsBands, FallbackValue=False}"/>
+                    <labviews:PeaksView Classes="touch" DataContext="{Binding Peaks}"
+                                        IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsPeaks, FallbackValue=False}"/>
                     <labviews:HistogramView DataContext="{Binding Histogram}"
                                             IsVisible="{Binding $parent[labviews:RecordedLabPhoneView].((lab:RecordedLabViewModel)DataContext).IsHistogram, FallbackValue=False}"/>
                     <labviews:CaptureView DataContext="{Binding Capture}"
