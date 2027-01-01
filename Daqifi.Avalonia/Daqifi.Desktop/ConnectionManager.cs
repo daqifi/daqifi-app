@@ -432,6 +432,7 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     private async Task<DAQiFiConnectionStatus> RunConnectAttempt(IStreamingDevice device)
     {
+        IDisposable? startsHeld = null;
         try
         {
             // Never let a user-initiated USB connect (or a discovery-driven one) open the COM port
@@ -482,8 +483,13 @@ public partial class ConnectionManager : ObservableObject
                         }
 
                         // A switch would end the stream or the recording. The question does not offer it then, but a
-                        // stream can start while the question is open.
-                        if (IsInUse(duplicate.ExistingDevice)) { return DAQiFiConnectionStatus.AlreadyConnected; }
+                        // stream can start while the question is open. From here on none can start: the new connection
+                        // stops any stream of the board while it initializes.
+                        if (duplicate.ExistingDevice is AbstractStreamingDevice existing)
+                        {
+                            startsHeld = existing.TryHoldStarts();
+                            if (startsHeld is null) { return DAQiFiConnectionStatus.AlreadyConnected; }
+                        }
 
                         // A board takes USB and WiFi at the same time, so the old connection goes only when the new
                         // one is there (INV-CON-4). A link of the same kind takes one connection.
@@ -509,13 +515,30 @@ public partial class ConnectionManager : ObservableObject
                     : DAQiFiConnectionStatus.Error;
             }
 
-            // A firmware update that began meanwhile keeps the old one, and the check below then ends the new one.
-            if (replaced is not null && device.IsConnected && ConnectedDevices.Contains(replaced)) { Disconnect(replaced); }
+            // The old connection goes only when the new one holds and reports its loss (INV-CON-4). Another board
+            // replaces nothing.
+            if (replaced is not null && ConnectedTwinOf(device) == replaced)
+            {
+                SubscribeDeviceEvents(device);
+                if (!device.IsConnected)
+                {
+                    AppLogger.Instance.Warning(
+                        $"The new connection to {device.DeviceDisplayName} was lost at once; keeping the one it was to replace.");
+                    UnsubscribeDeviceEvents(device);
+                    device.Disconnect();
+                    return DAQiFiConnectionStatus.Error;
+                }
+
+                // A firmware update that began meanwhile keeps the old one, as a run does, and the check below then
+                // ends the new one.
+                if (!IsInUse(replaced)) { Disconnect(replaced); }
+            }
 
             // Check again after connection (in case serial number wasn't available before connect)
             if (CheckForDuplicateDevice(device) != null)
             {
                 // Disconnect the device we just connected since it's a duplicate
+                UnsubscribeDeviceEvents(device);
                 device.Disconnect();
                 return DAQiFiConnectionStatus.AlreadyConnected;
             }
@@ -610,6 +633,10 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Error(ex, "Failed to Connect in Connection");
             return DAQiFiConnectionStatus.Error;
+        }
+        finally
+        {
+            startsHeld?.Dispose();
         }
     }
 

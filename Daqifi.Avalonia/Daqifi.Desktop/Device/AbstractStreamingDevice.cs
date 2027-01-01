@@ -2501,6 +2501,31 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     });
 
+    private bool _startsHeld;
+
+    /// <summary>
+    /// Refuses each new stream and each new recording until the result is disposed. Null when one runs or starts
+    /// now, or when the starts are held already.
+    /// </summary>
+    internal IDisposable? TryHoldStarts()
+    {
+        lock (_sdAndStreamGate)
+        {
+            if (IsStreaming || IsLoggingToSdCard || _startingCapture != null || _startsHeld) { return null; }
+
+            _startsHeld = true;
+            return new HeldStarts(this);
+        }
+    }
+
+    private sealed class HeldStarts(AbstractStreamingDevice device) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (device._sdAndStreamGate) { device._startsHeld = false; }
+        }
+    }
+
     private void StartCapture(DeviceMode target, Action start)
     {
         // A user can leave Device Logs and click Start before a listing has finished.
@@ -2509,6 +2534,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         lock (_sdAndStreamGate)
         {
             if (target == DeviceMode.StreamToApp && IsStreaming) return;
+            if (_startsHeld)
+            {
+                throw new CaptureStartBlockedException("The connection of the device is being changed. Try again in a moment.");
+            }
+
             if (_startingCapture != null)
             {
                 throw new CaptureStartBlockedException("The device is already starting a recording or stream. Try again.");
