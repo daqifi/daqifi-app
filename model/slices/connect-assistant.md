@@ -27,7 +27,7 @@ without the app. Tools that do the same thing have the same name in both.
 - INV-AI-6 — An assistant cannot update firmware or change network settings. It can open that page, and the person does the rest.
 - INV-AI-7 — A yes is for the work in the question, one time. A test with several steps has one question, which shows each step. The app does no step that the question did not show.
 - INV-AI-8 — An assistant reads the recordings and never changes the samples. What it reads has the unit, the gaps, and if the recording is complete.
-- INV-AI-9 — A test passes only when the app checked each limit over the whole recording. A recording with a hole, or a limit that could not be checked, is "incomplete". The app decides this, not the assistant.
+- INV-AI-9 — The app decides if a test passes, with the rules of its own test report, and the person sees the same result in the app. A limit that could not be checked, or a test that ended early, is "incomplete", which is not a pass. The assistant also hears where samples are missing.
 - INV-AI-10 — The assistant hears what happened and not what it asked for: done, declined, stopped by the person, still running, or failed with the reason. When an output could not be reached, the app says to both that it can still be on.
 - INV-AI-11 — The app keeps its own rules for an assistant too: INV-REC-1 to 13 and INV-OUT-1 hold for what it starts.
 
@@ -36,10 +36,12 @@ without the app. Tools that do the same thing have the same name in both.
 | Without a question | After a yes in the app | Never |
 | --- | --- | --- |
 | Read the boards, channels, live values, recordings, marks, alarms | Switch an output | Update firmware |
-| Measure a recording, find where it passed a limit, compare two, check limits | Delete a recording or an alarm | Change WiFi or network settings |
-| Turn inputs on and off, set the rate, name a channel that has no name from the person | Replace a name or a scale that the person gave | Answer a question of the app |
+| Measure a recording, find where it passed a limit, find its frequencies, check limits | Delete a recording or an alarm | Change WiFi or network settings |
+| Turn inputs on and off, set the rate, name a channel that has no name from the person | Replace a name that the person gave | Answer a question of the app |
 | Start and stop the live view and its own recording, add a mark | End a recording of the person | Connect to a board by itself |
-| Show a recording, a page or the demo board | Add an alarm that switches an output | Start a log on the SD card |
+| Show a recording, a page or the demo board | | Start a log on the SD card |
+| Add an alarm that shows a notice | | Add an alarm that switches an output or starts a recording |
+| | | Make an input an output, because something can drive that pin |
 
 ## Each way that it can happen
 
@@ -60,7 +62,10 @@ Check a change against each entry.
 | The question shows | Nobody is there | After two minutes the question goes away. Start nothing. |
 | The test runs, DIO1 is HIGH | The person presses STOP | Set DIO1 to its level for the end, save the recording, and end the connection. |
 | The test runs, DIO1 is HIGH | The cable comes out | Say in the app and to the assistant that DIO1 can still be HIGH. The result is "incomplete". |
-| The test runs | The program of the assistant closes | Finish the test that the person allowed, and save it. |
+| The test runs | The program of the assistant closes | Finish the test that the person allowed, save it, and set the outputs to their level for the end. |
+| An assistant switched DIO1 and no test runs | The program of the assistant closes | Set DIO1 to its level for the end. |
+| DIO1 is an input | The assistant wants to switch it | Refuse, and say that only the person can make it an output. |
+| The person switched DIO1 after the assistant did | STOP | Leave DIO1 as the person set it. |
 | The person records | The assistant asks for a recording | Refuse, and say that the person records. |
 | The test ended | The assistant asks for the result | Give the values, the limits and the result of each channel. The app shows the same recording with the same result. |
 | A second assistant wants to connect | One is connected | Refuse, and name the one that is connected. |
