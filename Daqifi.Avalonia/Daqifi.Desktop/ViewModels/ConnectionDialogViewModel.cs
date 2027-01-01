@@ -952,7 +952,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
 
             // Named off the result, not off the loop variable: the message and the outcome it
             // describes then cannot come from two different devices, whatever else is in flight.
-            showError(describeFailure(result.Device));
+            showError(KeptConnectionText(result.Device) ?? describeFailure(result.Device));
 
             // Restart the discovery drained above, and keep the list: the device that failed is the
             // one the user is most likely to try again.
@@ -963,6 +963,19 @@ public partial class ConnectionDialogViewModel : ObservableObject
         // Nothing failed, so say nothing. But stay open: the user does not have each device that was selected.
         if (declined) { resumeDiscovery(); }
         else { RaiseCloseRequested(); }
+    }
+
+    /// <summary>
+    /// The message for a switch to another link that failed while the old link stayed (INV-CON-4), or null. The usual
+    /// steps do not fit: they say to connect over USB, or to switch off a board that works.
+    /// </summary>
+    private string? KeptConnectionText(IStreamingDevice device)
+    {
+        if (_connectionManager.ConnectedTwinOf(device) is not { IsConnected: true } kept) { return null; }
+
+        var (failed, works) = device.ConnectionType == Device.ConnectionType.Usb ? ("USB", "WiFi") : ("WiFi", "USB");
+        return $"Could not connect to '{DeviceLabels.ForDiscovery(device)}' over {failed}. " +
+               $"It is still connected over {works}. To try again, wait 1 minute and click Connect.";
     }
 
     /// <summary>

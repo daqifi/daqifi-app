@@ -258,6 +258,19 @@ public class SerialDisplayTests
 
         Assert.StartsWith($"{expected} is already connected via USB.", dialog.Message);
         Assert.Equal(BenchDecimal, dialog.DeviceSerialNumber);
+        Assert.True(dialog.CanSwitch);
+    }
+
+    /// <summary>A switch would end the stream, so the question does not offer it.</summary>
+    [Fact]
+    public void DuplicateDeviceDialog_AsksForStop_WhenTheBoardStreams()
+    {
+        var existing = new DroppableTestDevice(BenchDecimal) { IsStreaming = true };
+
+        var dialog = new DuplicateDeviceDialogViewModel(existing, "USB", "WiFi");
+
+        Assert.False(dialog.CanSwitch);
+        Assert.EndsWith("press STOP first, and then connect again.", dialog.Message);
     }
 
     #endregion

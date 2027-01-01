@@ -481,13 +481,15 @@ public partial class ConnectionManager : ObservableObject
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
+                        // A switch would end the stream or the recording. The question does not offer it then, but a
+                        // stream can start while the question is open.
+                        if (IsInUse(duplicate.ExistingDevice)) { return DAQiFiConnectionStatus.AlreadyConnected; }
+
                         // A board takes USB and WiFi at the same time, so the old connection goes only when the new
-                        // one is there (INV-CON-4). Not during a stream or a log: the new connect would take it for
-                        // the work of another program. And a link of the same kind takes one connection.
-                        if (duplicate.ExistingDevice is AbstractStreamingDevice { IsStreaming: false, IsLoggingToSdCard: false } existing
-                            && existing.ConnectionType != device.ConnectionType)
+                        // one is there (INV-CON-4). A link of the same kind takes one connection.
+                        if (duplicate.ExistingDevice.ConnectionType != device.ConnectionType)
                         {
-                            replaced = existing;
+                            replaced = duplicate.ExistingDevice;
                         }
                         else
                         {
@@ -1569,8 +1571,7 @@ public partial class ConnectionManager : ObservableObject
             return null;
         }
 
-        var existingDevice = ConnectedDevices.FirstOrDefault(d =>
-            DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(candidateIdentity));
+        var existingDevice = ConnectedTwinOf(newDevice);
 
         if (existingDevice == null)
         {
@@ -1587,6 +1588,19 @@ public partial class ConnectionManager : ObservableObject
         return new DuplicateDeviceCheckResult(
             existingDevice, existingDeviceInterface, newDevice, newDeviceInterface);
     }
+
+    /// <summary>The connected device that is the same board as <paramref name="device"/>, over this or another link.</summary>
+    internal IStreamingDevice? ConnectedTwinOf(IStreamingDevice device)
+    {
+        var identity = DeviceIdentity.Create(device.DeviceSerialNo, device.MacAddress);
+        return identity.IsEmpty
+            ? null
+            : ConnectedDevices.FirstOrDefault(d => DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(identity));
+    }
+
+    /// <summary>Whether the board streams to this app, or records to its SD card for it.</summary>
+    internal static bool IsInUse(IStreamingDevice device) =>
+        device is AbstractStreamingDevice { IsStreaming: true } or AbstractStreamingDevice { IsLoggingToSdCard: true };
 }
 
 /// <summary>
