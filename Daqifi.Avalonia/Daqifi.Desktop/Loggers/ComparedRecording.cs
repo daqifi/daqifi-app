@@ -199,7 +199,26 @@ internal sealed class ComparedRecording
     }
 
     /// <summary>Every sample of a short time, as <see cref="ReadDetail"/> read it.</summary>
-    internal sealed record Detail(double From, double To, SessionDataRepository.SampleEnvelope Samples);
+    internal sealed record Detail(double From, double To, SessionDataRepository.SampleEnvelope Samples)
+    {
+        /// <summary><paramref name="line"/>, a whole line with the breaks at its gaps, with these samples in their place.</summary>
+        internal List<DataPoint> Into(List<DataPoint> line, (string, string) channel)
+        {
+            if (Samples.Points.GetValueOrDefault(channel) is not { Count: > 0 } points) { return line; }
+
+            // A break has no time. It stays with the point after it, which is where it belongs.
+            var (first, last) = (points[0].X, points[^1].X);
+            var start = line.FindIndex(point => point.X >= first);
+            var end = line.FindIndex(point => point.X > last);
+            if (end > 0 && !line[end - 1].IsDefined()) { end--; }
+            return
+            [
+                .. start < 0 ? line : line[..start],
+                .. Samples.Gaps.Apply(channel, points),
+                .. end < 0 ? [] : line[end..],
+            ];
+        }
+    }
 
     /// <summary>The points of a channel of the open recording, over all of this one or over <paramref name="detail"/>, with the breaks at its gaps.</summary>
     internal IReadOnlyList<DataPoint> Points((string, string) key, Detail? detail = null)
@@ -228,6 +247,8 @@ internal sealed class ComparedRecording
         var line = new List<DataPoint>();
         MinMaxVisible.Reduce(line, points, _holdsValue[source], from, to, buckets);
         line = samples.Gaps.Apply(source, line);
+        // For a plot that has the whole line at any zoom: its part with every sample goes into it.
+        if (detail is not null && double.IsNegativeInfinity(from)) { line = detail.Into(line, source); }
         return shift == 0 ? line : line.ConvertAll(point => point.IsDefined() ? new DataPoint(point.X + shift, point.Y) : point);
     }
 
