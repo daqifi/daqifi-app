@@ -348,7 +348,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             return () =>
             {
                 _last = (part, samples);
-                _lastSpectrum = spectrum is null ? null : (part, settings, range, spectrum);
+                // A known one keeps the range that its picture was made with, which can be another one than the curve shows now.
+                if (known is null) { _lastSpectrum = spectrum is null ? null : (part, settings, range, spectrum); }
                 ShowSpectrum(samples.Parts, spectrum);
             };
         });

@@ -478,6 +478,15 @@ public sealed class RecordedLabTests : IDisposable
         lab.Spectrum.ToText = "100";
         await lab.Work;
         Assert.Equal(new FrequencyScale(0, 100, IsLog: false), lab.Spectrum.OverTime!.Copy(new float[600 * Spectrogram.Rows]).Scale);
+
+        // The user gives another range while the curve shows. The old picture has the rows of the old range.
+        lab.Spectrum.IsLinearCurve = true;
+        await lab.Work;
+        lab.Spectrum.ToText = "200";
+        await lab.Work;
+        lab.Spectrum.IsOverTime = true;
+        await lab.Work;
+        Assert.Equal(new FrequencyScale(0, 200, IsLog: false), lab.Spectrum.OverTime!.Copy(new float[600 * Spectrogram.Rows]).Scale);
     }
 
     private static void Seed(string path)
