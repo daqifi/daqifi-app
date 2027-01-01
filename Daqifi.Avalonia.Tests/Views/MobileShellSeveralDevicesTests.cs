@@ -316,6 +316,43 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Empty(alarms.Outputs.ProblemOf(Daqifi.SignalLab.AlarmOutputs.KeyOf(pin)));
     }
 
+    /// <summary>No sample comes from a device that left the run, so its alarm stayed on until the stream stopped.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_alarm_of_a_device_ends_when_the_device_leaves_the_run(bool isDisconnect)
+    {
+        _shell.SelectBoard(_shell.Boards[0]);
+        Start();
+        var alarms = _shell.SignalLab.Alarms;
+        foreach (var board in new[] { _kiln, _pump })
+        {
+            alarms.BeginAdd(_shell.SignalLab.Signals.First(s => s.Key.DeviceSerial == board.Device.DeviceSerialNo));
+            alarms.EditLevel = "3";
+            alarms.SaveCommand.Execute(null);
+        }
+
+        // The lab keeps its alarms, so those of a test before this one can be there too.
+        var added = alarms.Alarms.TakeLast(2).ToList();
+        var ticks = 0L;
+        await Eventually.True(() =>
+        {
+            ticks += 1000;
+            _kiln.Publish(0, 4, ticks);
+            _pump.Publish(0, 4, ticks);
+            alarms.Refresh();
+            return added.All(a => a.IsActive);
+        });
+
+        if (isDisconnect) { _shell.DisconnectCommand.Execute(null); }
+        else { _kiln.DropLink(); }
+
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal([false, true], added.Select(a => a.IsActive));
+        // The notice stays, and says that it is over.
+        Assert.Equal([true, true], added.Select(a => a.IsShown));
+    }
+
     [Fact]
     public void A_device_with_no_input_on_is_not_started()
     {

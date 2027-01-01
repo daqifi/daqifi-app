@@ -99,6 +99,15 @@ public sealed class SignalLabEngine : ILogger, IDisposable
         foreach (var task in _tasks.OrderBy(t => t is MathTask ? 0 : 1)) { Try(task, t => t.EndRun(this)); }
     }
 
+    /// <summary>One device sends no more samples, and the stream goes on with others. Each task of its signals is done with them.</summary>
+    public void EndRunOf(string deviceSerial)
+    {
+        var tasks = _tasks;
+        // The math channels first, as above.
+        foreach (var task in tasks.OfType<MathTask>().Where(t => t.Output.DeviceSerial == deviceSerial)) { Try(task, t => t.EndRun(this)); }
+        foreach (var task in tasks.OfType<AlarmTask>().Where(t => t.Signal.DeviceSerial == deviceSerial)) { Try(task, t => t.EndRun(this)); }
+    }
+
     /// <summary>The samples of <paramref name="key"/> from before now are of no use any more.</summary>
     public void Forget(SignalKey key)
     {
