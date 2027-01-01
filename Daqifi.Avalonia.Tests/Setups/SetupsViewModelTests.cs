@@ -192,6 +192,49 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.NotNull(flow.Task);
     }
 
+    /// <summary>A live view starts again by itself, so the text doesn't ask for START.</summary>
+    [Fact]
+    public void Apply_InALiveView_DoesNotAskForStart()
+    {
+        Connect();
+        var pane = new ProfilesPaneViewModel(new LiveHost());
+        try
+        {
+            pane.Setups.Lab = () => _lab;
+            pane.Setups.OpenCommand.Execute(null);
+            pane.Setups.SelectCommand.Execute(pane.Setups.Entries.First(e => e.Setup.Name == "Freezer monitor"));
+            pane.Setups.ApplyCommand.Execute(null);
+            Assert.Equal("Freezer monitor is on.", pane.Notice);
+        }
+        finally { pane.Cleanup(); }
+    }
+
+    private sealed class LiveHost : IChannelSelectionHost
+    {
+        public bool IsPreviewRunning => true;
+        public void RestartPreview(Action applyChange) => applyChange();
+        public void StopRecording() { }
+    }
+
+    /// <summary>The flow of the water meter would be a wrong value on the graph of the freezer.</summary>
+    [Fact]
+    public void TheMathOfAnotherSetup_IsHidden_AndShowsAgainWithIt()
+    {
+        Connect();
+        Choose("Water flow meter");
+        Apply();
+        Choose("Freezer monitor");
+        Assert.Contains("Hides your math channel Flow (L/min), because its inputs have other values after this.", Setups.Changes);
+        Apply();
+        var flow = Assert.Single(_lab.Math.Channels);
+        Assert.False(flow.IsVisible);
+        Choose("Water flow meter");
+        Assert.DoesNotContain(Setups.Changes, line => line.StartsWith("Hides", StringComparison.Ordinal));
+        Apply();
+        Assert.Same(flow, Assert.Single(_lab.Math.Channels));
+        Assert.True(flow.IsVisible);
+    }
+
     /// <summary>The speed needs the magnet sensor, which is off until the user chooses it.</summary>
     [Theory]
     [InlineData(false)]

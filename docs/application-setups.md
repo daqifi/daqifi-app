@@ -16,6 +16,8 @@ kind of file, in the folder `Setups` of the app data.
   port of the board, so a setup with one is refused while an output of that board is HIGH, has PWM or has an unknown level.
 - **It turns off the alarms of the user that would see other values**: those on its inputs, and those on the math
   channels of that board. An alarm for 3 V would see 21 °C, and switch its output. They stay in the list.
+- It hides the other math channels of the board, which would show wrong values: the flow of a water meter on the graph of
+  a freezer. They stay in the list, and the same setup again shows its own.
 - If the chosen board leaves while the page is open, the user chooses again. The page never goes on with another board.
 - The page says each change before it happens. If the board changed since then, the first press shows the new list and
   changes nothing.

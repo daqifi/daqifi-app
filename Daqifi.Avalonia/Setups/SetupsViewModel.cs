@@ -323,6 +323,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         var added = Alarms.Count(a => a.IsChosen && a.Input.IsUsed && Lab()?.Alarms.Alarms.Any(known => known.IsOn && IsSame(a, known.Definition)) != true);
         if (added > 0) { lines.Add(added == 1 ? "Adds 1 alarm." : $"Adds {added} alarms."); }
         foreach (var alarm in AlarmsToTurnOff(device)) { lines.Add($"Turns off your alarm {alarm.Name} {alarm.LimitInText}, because its input has other values after this."); }
+        foreach (var math in MathToHide(device, used)) { lines.Add($"Hides your math channel {math.Name}, because its inputs have other values after this."); }
         lines.Add("Switches no output on.");
         return lines;
     }
@@ -376,6 +377,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
             if (Lab() is not { } lab) { return; }
             lab.Alarms.TurnOff(AlarmsToTurnOff(device));
             lab.Alarms.Add(alarms);
+            lab.Math.Hide(MathToHide(device, used));
             foreach (var channel in math) { lab.Math.Put(channel.Name, channel.Formula, used[0].Channel!.DeviceSerialNo); }
         });
         if (!result.IsActive)
@@ -386,7 +388,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
         IsOpen = false;
         Selected = null;
-        Applied?.Invoke(result.Message.Length > 0 ? result.Message : $"{setup.Name} is on. Press START to see the values.");
+        Applied?.Invoke(result.Message.Length > 0 ? result.Message : result.IsStreaming ? $"{setup.Name} is on." : $"{setup.Name} is on. Press START to see the values.");
     }
 
     private void Refuse(string problem) => Problem = problem;
@@ -433,6 +435,17 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
     private IEnumerable<SetupMath> MathFor(List<SetupInputRow> used) =>
         Setup!.Math.Where(m => Setup.TryReadFormula(m, out var inputs, out _) && inputs.All(i => used.Any(r => r.Input == i)));
+
+    /// <summary>
+    /// The math channels of this board that are not in the setup. The flow of a water meter would show a wrong value on
+    /// the graph of a freezer.
+    /// </summary>
+    private List<MathChannelViewModel> MathToHide(IStreamingDevice device, List<SetupInputRow> used)
+    {
+        var kept = MathFor(used).Select(m => m.Formula).ToHashSet();
+        return Lab() is not { } lab ? [] : [.. lab.Math.Channels.Where(m => m.IsVisible && !kept.Contains(m.Formula)
+            && device.DataChannels.ToList().Exists(c => c.DeviceSerialNo == m.Definition.Device))];
+    }
 
     /// <summary>
     /// The alarms on an input of the setup, and on the math channels of this board: their signal has another scale after
@@ -599,4 +612,4 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 }
 
 /// <summary>Whether the profile of a setup is on, and what to tell the user, or an empty text.</summary>
-public readonly record struct SetupResult(bool IsActive, string Message);
+public readonly record struct SetupResult(bool IsActive, string Message, bool IsStreaming = false);

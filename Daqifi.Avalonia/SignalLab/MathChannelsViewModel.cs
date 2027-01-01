@@ -285,12 +285,17 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     private string NextColor() => Palette.OrderBy(c => Channels.Count(m => m.Definition.Color == c)).First();
 
     /// <summary>
-    /// Adds a channel that no editor made. It waits until its inputs are on. The same one again is not added, and a name
-    /// that is in use gets a number.
+    /// Adds a channel that no editor made. It waits until its inputs are on. The same one again is not added, but shown, and
+    /// a name that is in use gets a number.
     /// </summary>
     internal void Put(string name, string formula, string device)
     {
-        if (Channels.Any(c => c.Formula == formula && c.Definition.Device == device)) { return; }
+        if (Channels.FirstOrDefault(c => c.Formula == formula && c.Definition.Device == device) is { } known)
+        {
+            if (!known.IsVisible) { ToggleVisible(known); }
+            return;
+        }
+
         var free = Enumerable.Range(1, int.MaxValue)
             .Select(n => n == 1 ? name : $"{name[..Math.Min(name.Length, LongestName - 4)]} {n}")
             .First(n => NameError(n, null) is null);
@@ -299,6 +304,11 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         Restart(channel);
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();
+    }
+
+    internal void Hide(IReadOnlyCollection<MathChannelViewModel> channels)
+    {
+        foreach (var channel in channels.Where(c => c.IsVisible)) { ToggleVisible(channel); }
     }
 
     private static SignalKey KeyOf(MathChannelViewModel channel) =>

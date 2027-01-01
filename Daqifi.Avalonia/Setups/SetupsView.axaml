@@ -105,7 +105,7 @@
                     <Border IsVisible="{Binding Setup.IsStartingPoint, FallbackValue=False}" Margin="0,10,0,0" Padding="12,8" CornerRadius="4"
                             BorderBrush="{DynamicResource StatusAmber}" BorderThickness="1">
                         <TextBlock Classes="note" Foreground="{DynamicResource StatusAmber}" AutomationProperties.AutomationId="SetupStartingPoint"
-                                   Text="This is a starting point. We have not built it yet, so check each value with your own sensors before you rely on it."/>
+                                   Text="This is a starting point. It has not been built yet, so check each value with your own sensors before you rely on it."/>
                     </Border>
 
                     <StackPanel IsVisible="{Binding HasWiring}">

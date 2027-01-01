@@ -773,11 +773,13 @@ public partial class ProfilesPaneViewModel : ObservableObject
         if (!LoggingManager.Instance.SubscribeProfile(profile)) return new(false, ProfileWriteFailureMessage("save the profile of this setup"));
 
         var result = new SetupResult(false, "The profile is saved, but it is not on, because the stream did not stop.");
+        // A live view stops for the change and starts again after it, so nobody has to press START.
+        var streams = _host is { IsPreviewRunning: true } or { IsPreviewWaitingForInput: true };
         ChangeDevices(() =>
         {
             before();
             foreach (var active in Profiles.Where(p => p.IsProfileActive).ToList()) DeactivateProfile(active);
-            result = new(true, ApplyProfileToDevices(profile, MatchProfileToConnected(profile)) ?? string.Empty);
+            result = new(true, ApplyProfileToDevices(profile, MatchProfileToConnected(profile)) ?? string.Empty, streams);
         });
         return result;
     }
