@@ -30,6 +30,10 @@ internal static partial class AvaloniaCapture
     // split screen and the smallest pop-up windows, with text 1.0x and 1.3x. A window that is wider than
     // high has the tabs at the left, so its pane is only 132 px wide. The words of the heading must be
     // whole, also after a scroll of the result before it and after a new size of the window. It saves no screen.
+    //
+    // Only the rows near the screen may exist: with all rows, a card with 500 logs stopped the page for seconds.
+    private const int MostRows = 30;
+
     private static void CheckSdCardOutcomeShows(MobileMainView mobile, Window host)
     {
         const string name = "sd-card-outcome-shows";
@@ -158,12 +162,24 @@ internal static partial class AvaloniaCapture
             Wait();
         }
 
+        // The top of a row on the page, also of one that does not exist because it is far from the screen. All
+        // rows here have the same height.
+        double RowTop(string file) => 20 + rows.Bounds.Top
+            + logs.DeviceFiles.ToList().FindIndex(f => f.FileName == file) * RowHeight();
+        double RowHeight() => rows.GetRealizedContainers().First().Bounds.Height;
+
+        // The height of the rows that do not exist is an estimate, so the end can move when they are built.
+        void ToTheEnd()
+        {
+            for (var i = 0; i < 5; i++) { page.ScrollToEnd(); Pump(); }
+        }
+
         // Where the user is. The page has a margin of 20 px at the top.
         var places = new (string Where, string File, Action Go)[]
         {
-            ("the end", "log88.bin", () => page.ScrollToEnd()),
-            ("the middle", "log40.bin", () => page.Offset = new Vector(0, 20 + rows.Bounds.Top + Row("log40.bin")!.Bounds.Bottom - page.Viewport.Height)),
-            ("a row at the top edge", "log40.bin", () => page.Offset = new Vector(0, 20 + rows.Bounds.Top + Row("log40.bin")!.Bounds.Top)),
+            ("the end", "log88.bin", ToTheEnd),
+            ("the middle", "log40.bin", () => page.Offset = new Vector(0, RowTop("log40.bin") + RowHeight() - page.Viewport.Height)),
+            ("a row at the top edge", "log40.bin", () => page.Offset = new Vector(0, RowTop("log40.bin"))),
             ("the start", "log01.bin", () => page.Offset = default),
         };
         // In the smallest window the result takes all of the pane until the user closes it.
@@ -175,13 +191,16 @@ internal static partial class AvaloniaCapture
             {
                 var at = $"{action} at {where}";
                 List();
-                if (Row(file) is null) { yield return $"{at}: no row {file}"; yield break; }
                 go();
                 Pump();
+                if (Row(file) is null) { yield return $"{at}: no row {file}"; yield break; }
+                var exist = rows.GetRealizedContainers().Count();
+                if (exist > MostRows) { yield return $"{at}: {exist} rows exist for 88 logs"; yield break; }
                 var before = Top(Row(file)!);
                 // At the start of the list, a low pane can show no row: then there is no place to keep.
                 var inView = ButtonsShow(file);
                 var watched = file;
+                var held = before;
                 var (heading, colour) = action switch
                 {
                     "a failed delete" => ("Delete Failed", "StatusRed"),
@@ -207,6 +226,8 @@ internal static partial class AvaloniaCapture
                 {
                     // The row above takes the place of the last one, and the next row that of any other.
                     watched = file == "log88.bin" ? "log87.bin" : $"log{int.Parse(file[3..5], CultureInfo.InvariantCulture) + 1:00}.bin";
+                    // When the first row on the screen goes, the page holds the next one where it is.
+                    if (where == "a row at the top edge" && Row(watched) is { } next) { held = Top(next); }
                     Delete(file);
                 }
                 else
@@ -225,7 +246,7 @@ internal static partial class AvaloniaCapture
                     // is higher than the page, is at the edge of the page.
                     var moved = Top(Row(watched)!) - before;
                     var uncovered = watched == file && Top(Row(watched)!) <= Top(page) + 1;
-                    if (inView && !uncovered && Math.Abs(moved) > 1) { yield return $"{at}: {watched} moved {moved:0} px"; }
+                    if (inView && !uncovered && Math.Abs(moved) > 1 && Math.Abs(Top(Row(watched)!) - held) > 1) { yield return $"{at}: {watched} moved {moved:0} px"; }
                 }
 
                 var open = Top(Row(watched)!);
@@ -241,7 +262,9 @@ internal static partial class AvaloniaCapture
         List();
         foreach (var file in new[] { "log88.bin", "log87.bin" })
         {
-            page.ScrollToEnd();
+            ToTheEnd();
+            // In the smallest windows only one row exists.
+            page.Offset = new Vector(0, RowTop(file) + RowHeight() - page.Viewport.Height);
             Pump();
             (device.DeleteFailure, device.ListFailure) = (new IOException("Execution error"), new IOException("Execution error"));
             Delete(file);
@@ -264,8 +287,7 @@ internal static partial class AvaloniaCapture
         }
 
         List();
-        page.ScrollToEnd();
-        Pump();
+        ToTheEnd();
         device.ListFailure = new IOException("Execution error");
         logs.RefreshFilesCommand.Execute(null);
         Pump();
