@@ -106,7 +106,8 @@ public sealed class PeakTracksTests : IDisposable
 
         Assert.Equal("Yesterday", lab.Peaks.EarlierName);
         Assert.Equal(["50.4 Hz|+6.0 dB", "170.0 Hz|new", "300.0 Hz|gone"], lab.Peaks.Rows.Select(r => $"{r.Frequency}|{r.Change}").Select(OneDigit));
-        Assert.Contains("In Yesterday: 50.0", lab.Peaks.SelectedText);
+        Assert.Contains("Earlier: 50.0", lab.Peaks.SelectedText);
+        Assert.EndsWith(" in Yesterday", lab.Peaks.SelectedText);
         Assert.Equal(string.Empty, lab.Warning);
         // On the clock of this recording: the middle of the first frame of 4.096 s, after the 2 s.
         Assert.InRange(SecondsOf(lab.Peaks.Selected!.Earlier!.Moments[0].Ticks), 4.04, 4.06);
