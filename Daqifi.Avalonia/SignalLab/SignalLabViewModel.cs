@@ -361,6 +361,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
     public void Dispose()
     {
         Alarms.Outputs.EndRun();
+        Alarms.Outputs.StopAsking();
         foreach (var tool in Tools) { tool.Hide(); }
         Alarms.Signaling.CloseAll();
     }

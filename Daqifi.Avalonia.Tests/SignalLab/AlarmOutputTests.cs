@@ -44,6 +44,17 @@ public sealed class AlarmOutputTests : IDisposable
         public override bool IsStreamSilent => _isSilent;
 
         long IStreamingDevice.ReceivedStreamFrameCount => _frames;
+
+        /// <summary>What the board says when the app asks it for a level. Null is no answer.</summary>
+        public Func<DigitalChannel, bool?> Answer { get; set; } = pin => pin.IsDigitalOn;
+
+        public int Questions { get; private set; }
+
+        public override Task<bool?> AskForLevelAsync(DigitalChannel pin)
+        {
+            Questions++;
+            return Task.FromResult(Answer(pin));
+        }
     }
 
     /// <summary>The commands of the setup.</summary>
@@ -712,6 +723,71 @@ public sealed class AlarmOutputTests : IDisposable
     }
 
     /// <summary>The user took the pin over, so the alarm has nothing to tell.</summary>
+    /// <summary>A board without an input in the run sends nothing, so a power cut before the stop shows nothing (seen on two boards).</summary>
+    [Theory]
+    [InlineData("answers")]
+    [InlineData("answers late")]
+    [InlineData("has the old level first")]
+    [InlineData("does not answer")]
+    [InlineData("has the old level")]
+    [InlineData("is disconnected by the user")]
+    [InlineData("is switched by the user")]
+    public async Task AfterTheRun_TheBoardIsAskedForTheLastLevel(string board)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1));
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        test.Eventually("1");
+        var no = 0;
+        test._device.Answer = pin => board switch
+        {
+            "answers late" when no++ > 0 => false,
+            "has the old level first" => no++ == 0,
+            "answers" or "is disconnected by the user" or "is switched by the user" => false,
+            "has the old level" => true,
+            _ => null,
+        };
+        test._alarms.EndRun();
+        Assert.True(test._pin.IsLevelLow);
+        if (board == "is disconnected by the user")
+        {
+            test._alarms.Outputs.Release("SN-RULE");
+            test._device.Answer = _ => null;
+        }
+
+        if (board == "is switched by the user") { test._pin.IsDigitalOn = true; }
+        await test._alarms.Outputs.Asking;
+
+        var isLeft = board is "does not answer" or "has the old level";
+        Assert.Equal(board == "does not answer", test._pin.IsLevelUnknown);
+        Assert.Equal(isLeft ? 1 : 0, test._leftOn.Count);
+        if (isLeft) { Assert.StartsWith("DIO3 is possibly still HIGH", test._leftOn[0]); }
+        Assert.Equal(board is "is switched by the user" or "has the old level", test._pin.IsLevelHigh);
+        Assert.Equal(board == "is disconnected by the user", test._device.Questions == 0);
+    }
+
+    /// <summary>The output had its level before the run, and the link was dead already at the first LOW of the alarm.</summary>
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(null, true)]
+    [InlineData(false, false)]
+    public async Task OutputThatWasOnBeforeTheRun_IsCalledPossiblyOn(bool? before, bool isTold)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1));
+        test._pin.ShowLevelOfBoard(before);
+        test.Add();
+        test.Start();
+        test.Send(0, 1);
+        test.Eventually("0");
+        test._device.Answer = _ => null;
+        test._alarms.EndRun();
+        await test._alarms.Outputs.Asking;
+
+        Assert.True(test._pin.IsLevelUnknown);
+        Assert.Equal(isTold ? 1 : 0, test._leftOn.Count);
+    }
+
     [Fact]
     public void PinThatBecameAnInput_IsNotCalledStillOn()
     {
@@ -864,6 +940,8 @@ public sealed class AlarmOutputOnABoardTests
         await shell.ManualConnectCommand.ExecuteAsync(null);
         await Eventually.True(() => shell.IsConnected);
         var alarms = shell.SignalLab.Alarms;
+        var leftOn = new List<string>();
+        alarms.Outputs.LeftOn += leftOn.Add;
         var pin = (DigitalChannel)alarms.Outputs.Pins().First(p => p is DigitalChannel { Index: 3 });
         pin.IsOutput = true;
         await Eventually.True(() => pin.IsOutput);
@@ -885,6 +963,14 @@ public sealed class AlarmOutputOnABoardTests
         else { shell.StreamToggleCommand.Execute(null); }
 
         await Eventually.True(() => AlarmOutputTests.LevelsIn(commands, 3) is [.., "0"]);
+        if (!isDisconnect)
+        {
+            await alarms.Outputs.Asking;
+            Assert.Contains(commands, c => c.EndsWith("DIO:PORt:STATe?", StringComparison.Ordinal));
+            Assert.True(pin.IsLevelLow);
+        }
+
+        Assert.Empty(leftOn);
         shell.DisconnectCommand.Execute(null);
         await Eventually.True(() => commands.Contains("disconnected"));
         Assert.Equal("0", AlarmOutputTests.LevelsIn(commands, 3)[^1]);
