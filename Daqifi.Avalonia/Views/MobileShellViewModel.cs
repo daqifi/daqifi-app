@@ -112,6 +112,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             RunQueuedStart);
         _samples = new StreamSampleCounter(
             Boards, sample => SignalLab.Engine.Log(sample), () => PostToUiThread(OnWatchdogBackstop));
+        _result = new RecordingResultNotice(() => IsStreaming, action => PostToUiThread(action));
+        _result.PropertyChanged += (_, e) => OnPropertyChanged(e);
         Discovery = new DiscoverySweep(
             action => PostToUiThread(action),
             (reply, key) => new MobileDeviceItem(this, reply, key),
@@ -439,45 +441,22 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     public bool ShowStopToChangeRateHint => IsRecording && string.IsNullOrEmpty(RateNotice);
 
-    /// <summary>
-    /// What the last recording produced: the saved session, or why nothing was saved. Shown as a
-    /// banner until the next stream starts, so the user knows where the data went.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeDetails))]
-    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
-    private string _recordingOutcome = "";
+    /// <summary>The banner about the last recording. Its properties have the same names here, for the views.</summary>
+    private readonly RecordingResultNotice _result;
 
-    /// <summary>
-    /// True when the last recording's samples are confirmed in SQLite, so APP LOGS lists it.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingSuccess))]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    [NotifyPropertyChangedFor(nameof(CanTapRecordingOutcome))]
-    [NotifyPropertyChangedFor(nameof(RecordingOutcomeTapHelp))]
-    private bool _recordingSaved;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcome"/>
+    public string RecordingOutcome { get => _result.RecordingOutcome; set => _result.RecordingOutcome = value; }
 
-    /// <summary>
-    /// True when the user did not stop the last recording, for example when the connection was lost
-    /// (#1283). Its samples can be saved, but its banner must not look like a success.
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingSuccess))]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    private bool _recordingEndedEarly;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingSaved"/>
+    public bool RecordingSaved { get => _result.RecordingSaved; set => _result.RecordingSaved = value; }
 
-    /// <summary>
-    /// True from the stop of a recording until its samples are confirmed in SQLite (or the wait
-    /// for them gives up).
-    /// </summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(ShowRecordingWarning))]
-    private bool _isSavingRecording;
+    /// <inheritdoc cref="RecordingResultNotice.RecordingEndedEarly"/>
+    public bool RecordingEndedEarly { get => _result.RecordingEndedEarly; set => _result.RecordingEndedEarly = value; }
 
-    public bool HasRecordingOutcome => RecordingOutcome.Length > 0;
+    /// <inheritdoc cref="RecordingResultNotice.IsSavingRecording"/>
+    public bool IsSavingRecording { get => _result.IsSavingRecording; set => _result.IsSavingRecording = value; }
+
+    public bool HasRecordingOutcome => _result.HasRecordingOutcome;
 
     /// <summary>
     /// The banner's close button (#984). The banner otherwise stays until the next stream starts,
@@ -494,11 +473,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (!IsSavingRecording) { RecordingOutcome = ""; }
     }
 
-    /// <summary>The banner's green state: the user stopped the recording, and it is saved.</summary>
-    public bool ShowRecordingSuccess => RecordingSaved && !RecordingEndedEarly;
+    /// <inheritdoc cref="RecordingResultNotice.ShowRecordingSuccess"/>
+    public bool ShowRecordingSuccess => _result.ShowRecordingSuccess;
 
-    /// <summary>The banner's amber state: nothing is confirmed saved, or the recording ended early.</summary>
-    public bool ShowRecordingWarning => !ShowRecordingSuccess && !IsSavingRecording;
+    /// <inheritdoc cref="RecordingResultNotice.ShowRecordingWarning"/>
+    public bool ShowRecordingWarning => _result.ShowRecordingWarning;
 
     /// <summary>
     /// The stream button's label, which says whether the tap records: the user must never think
@@ -1696,7 +1675,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Open the recording session AFTER the rate is set (the session stores it as device
             // metadata) and BEFORE the device streams, so the first sample is recorded too. This is
             // the order the desktop LOGGING toggle uses: LoggingManager.Active, then the start.
-            ClearRecordingOutcome();
+            _result.Clear();
             if (record)
             {
                 var failure = StartRecorder(inputs, out var notice, out var isStorageLow);
@@ -1742,20 +1721,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         Boards.SelectMany(board => ActiveStreamedInputs(board.Device)).ToList();
 
     /// <summary>
-    /// Removes the last recording's banner for a new run or recording. A save still being confirmed
-    /// from the last recording must not overwrite the new one's banner.
-    /// </summary>
-    private void ClearRecordingOutcome()
-    {
-        _recordingGeneration++;
-        BackgroundActivityStatus.BeginRun();
-        IsSavingRecording = false;
-        RecordingSaved = false;
-        RecordingEndedEarly = false;
-        RecordingOutcome = "";
-    }
-
-    /// <summary>
     /// REC on the plot during a stream (#1144). Off, it starts a recording of the running stream
     /// from this moment; on, it ends the recording and keeps the stream. The stream does not stop
     /// or restart, so the plot and the sample count go on.
@@ -1796,13 +1761,13 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
                 "logging", "Mobile recording could not start during the stream", BreadcrumbLevel.Error);
             // In the outcome banner, not only in the status line, which a landscape stream hides.
             // It replaces an earlier result, and a late save of that result cannot cover it.
-            ClearRecordingOutcome();
+            _result.Clear();
             RecordingOutcome = $"{failure} The stream continues.";
             Status = RecordingOutcome;
             return;
         }
 
-        ClearRecordingOutcome();
+        _result.Clear();
         _recordingStartedDuringStream = true;
         // The recording gave a channel that was renamed during the stream its new name.
         SignalLab.RefreshAlways();
@@ -2353,151 +2318,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopStorageMonitor();
         _recordingStartedDuringStream = false;
         IsRecording = false;
-        RecordingSaved = false;
-        RecordingEndedEarly = earlyEnd is not null;
-        IsSavingRecording = true;
-        RecordingOutcome = earlyEnd is null ? "Saving the recording…" : $"{earlyEnd} Saving the recording…";
-        var run = BackgroundActivityStatus.LatestRun;
-        if (earlyEnd is not null)
-        {
-            BackgroundActivityStatus.ReportRecordingEndedEarly(new(RecordingOutcome, Saving: true, run));
-        }
-        var stop = Recorder.StopAsync();
-        var generation = ++_recordingGeneration;
-        RecordingSaveTask = FinishRecordingAsync(stop, generation, earlyEnd, run);
+        _result.Save(Recorder, earlyEnd);
     }
 
-    private int _recordingGeneration;
-
-    /// <summary>
-    /// Raised on the UI thread when the recorder confirms that a stopped recording's samples are
-    /// committed to SQLite (review of PR #609).
-    /// </summary>
-    /// <remarks>
-    /// The user can open Logged Data while the banner still says "Saving the recording…", and that
-    /// visit reads its APP LOGS snapshot before the commit. The banner is on Live Graph, so nothing
-    /// told the open list to re-read: it showed no new recording until a manual Refresh or another
-    /// visit. <see cref="Mobile.StorageMobileView"/> listens while it is attached and re-reads the
-    /// list in place, without closing a session viewer the user opened meanwhile. Static because the
-    /// shell and the Storage pane are siblings that do not know each other; a committed session is an
-    /// app-wide fact. Subscribers must unsubscribe, as with <c>AbstractChannel.ScaleResultsRejected</c>.
-    /// </remarks>
-    internal static event Action? RecordingCommitted;
-
-    /// <summary>
-    /// Completes when the last stopped recording's outcome is on screen. Internal for tests.
-    /// </summary>
-    internal Task RecordingSaveTask { get; private set; } = Task.CompletedTask;
-
-    private async Task FinishRecordingAsync(
-        Task<RecordingResult> stop, int generation, string? earlyEnd, long run)
-    {
-        RecordingResult result;
-        try { result = await stop.ConfigureAwait(false); }
-        catch (Exception ex)
-        {
-            AppLogger.Instance.Error(ex, "Mobile: the recording stop failed");
-            result = new RecordingResult(null, 0, "an unexpected error occurred");
-        }
-
-        var done = new TaskCompletionSource();
-        PostToUiThread(() =>
-        {
-            try
-            {
-                // Before the generation check: a newer stream owns the banner, but this session is
-                // in SQLite all the same, and an APP LOGS list read before the commit must show it.
-                if (result.IsSaved) { RecordingCommitted?.Invoke(); }
-                // Also before it: the Notifications page keeps the result of each recording. The
-                // alert outside the app checks the run itself.
-                if (earlyEnd is not null)
-                {
-                    BackgroundActivityStatus.ReportRecordingEndedEarly(
-                        new(DescribeEarlyEnd(result, earlyEnd), Saving: false, run));
-                }
-                // A newer stream has started (or ended) since: its banner wins.
-                if (generation != _recordingGeneration) { return; }
-                ShowRecordingResult(result, earlyEnd);
-            }
-            finally { done.TrySetResult(); }
-        });
-        await done.Task.ConfigureAwait(false);
-    }
-
-    /// <summary>
-    /// The recording banner when a save is not confirmed and the stream still runs (review of PR
-    /// #1191). It holds in the banner's two lines at 1.3x text, with the next step.
-    /// </summary>
-    public const string UnconfirmedSaveWhileStreaming = "Save not confirmed. See Logged Data.";
-
-    /// <summary>
-    /// The banner of a recording that ended because the storage is almost full, while the stream goes on. The long
-    /// text was cut after its reason. It is in the notification and on the Notifications page.
-    /// </summary>
-    public const string StoppedForStorageWhileStreaming = "Storage full. See Logged Data.";
-
-    /// <summary>The same, when the save is not confirmed. A tap shows the long text.</summary>
-    public const string StorageStopNotConfirmedWhileStreaming = "Storage full. Save not confirmed.";
-
-    /// <summary>The same, when no sample came before the stop. A tap shows the long text.</summary>
-    public const string StorageStopWithoutSamplesWhileStreaming = "Storage full. No samples saved.";
-
-    /// <summary>
-    /// The banner, the notification and the Notifications page of a recording that the user did not
-    /// stop (#1283): first why it stopped, then what is saved.
-    /// </summary>
-    private static string DescribeEarlyEnd(RecordingResult result, string earlyEnd) =>
-        $"{earlyEnd} " + (result.IsSaved
-            ? $"The {result.CommittedSamples:N0} samples up to then are saved in Logged Data as {result.SessionName}."
-            : DescribeUnsaved(result));
-
-    private static string DescribeUnsaved(RecordingResult result) => result.Problem is { } problem
-        // With the next step, as every failure on the phone (#1177).
-        ? $"The recording could not be confirmed as saved: {problem}. To check it, open Logged Data, IN THIS APP."
-        : "No samples arrived, so no session was saved.";
-
-    private void ShowRecordingResult(RecordingResult result, string? earlyEnd)
-    {
-        IsSavingRecording = false;
-        RecordingSaved = result.IsSaved;
-        var storageStop = earlyEnd == StorageAlmostFull && IsStreaming
-            ? result switch
-            {
-                { IsSaved: true } => StoppedForStorageWhileStreaming,
-                { Problem: not null } => StorageStopNotConfirmedWhileStreaming,
-                _ => StorageStopWithoutSamplesWhileStreaming,
-            }
-            : null;
-        if (storageStop is not null && !result.IsSaved)
-        {
-            // No tap to Logged Data, because no recording is certain to be there. So a tap shows the whole text.
-            _recordingNotice = (storageStop, DescribeEarlyEnd(result, StorageAlmostFull));
-        }
-
-        RecordingOutcome = result switch
-        {
-            _ when storageStop is not null => storageStop,
-            _ when earlyEnd is not null => DescribeEarlyEnd(result, earlyEnd),
-            // REC ended the recording and the stream continues (#1144): the portrait banner then
-            // has two lines, and landscape a one-line pill. The long text below was cut there, and
-            // the cut removed where the session is (#1194). This text is whole in two lines on a
-            // 320 dp phone at 1.3x text; with the sample count it was not. A tap opens Logged Data.
-            { IsSaved: true } when IsStreaming =>
-                $"{result.SessionName} saved. Open Logged Data.",
-            { IsSaved: true } =>
-                $"{result.SessionName} saved: {result.CommittedSamples:N0} samples. To see it, open Logged Data, IN THIS APP.",
-            // Short while the stream runs: the banner has two lines then, and the next step was cut
-            // (review of PR #1191). The log has the problem.
-            { Problem: not null } when IsStreaming => UnconfirmedSaveWhileStreaming,
-            _ => DescribeUnsaved(result),
-        };
-        AppLogger.Instance.AddBreadcrumb(
-            "logging",
-            result.IsSaved
-                ? $"Mobile recording saved as {result.SessionName}, {result.CommittedSamples} samples"
-                : $"Mobile recording not confirmed: {result.Problem ?? "no samples"}",
-            result.Problem is null ? BreadcrumbLevel.Info : BreadcrumbLevel.Warning);
-    }
+    /// <inheritdoc cref="RecordingResultNotice.SaveTask"/>
+    internal Task RecordingSaveTask => _result.SaveTask;
 
     /// <summary>
     /// Re-arms the sample subscriptions on each active analog channel and judges the stream for
@@ -3034,9 +2859,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// </summary>
     internal bool RecordingStoppedByDispose { get; private set; }
 
-    /// <summary>The text in front of the outcome of a recording that stopped because the app closed.</summary>
-    internal const string AppClosedRecordingPrefix = "The app was closed, so the recording stopped.";
-
     /// <summary>
     /// Shows, on the shell that replaces <paramref name="previous"/>, why its recording stopped and
     /// what it saved (#1015).
@@ -3053,32 +2875,14 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     internal async Task ShowWhyTheRecordingStoppedAsync(MobileShellViewModel previous)
     {
         if (!previous.RecordingStoppedByDispose) { return; }
-        var generation = _recordingGeneration;
-        RecordingSaved = false;
-        RecordingEndedEarly = true;
-        IsSavingRecording = true;
-        RecordingOutcome = $"{AppClosedRecordingPrefix} Saving the recording…";
-
-        await previous.RecordingSaveTask;
-
-        // Each stream start advances the generation and clears the banner: that stream owns it now.
-        if (generation != _recordingGeneration) { return; }
-        IsSavingRecording = false;
-        RecordingSaved = previous.RecordingSaved;
-        RecordingOutcome = $"{AppClosedRecordingPrefix} {previous.RecordingOutcome}";
+        await _result.ShowResultOfClosedAppAsync(previous._result);
     }
 
     /// <summary>
     /// Shows that a recording stopped because the process ended (#1181), which left no view model to
     /// say so. A stream that the user started since then owns the banner.
     /// </summary>
-    internal void ShowCutRecording(string notice)
-    {
-        if (_recordingGeneration != 0 || IsSavingRecording) { return; }
-        RecordingEndedEarly = true;
-        RecordingSaved = true;
-        RecordingOutcome = notice;
-    }
+    internal void ShowCutRecording(string notice) => _result.ShowCutRecording(notice);
 
     public void Dispose()
     {

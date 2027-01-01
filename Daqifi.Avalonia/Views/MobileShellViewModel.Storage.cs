@@ -22,24 +22,14 @@ public partial class MobileShellViewModel
     /// <summary>The names of the channels that the recording stores as raw values, or an empty text.</summary>
     private string _rawChannels = "";
 
-    /// <summary>The notice that a recording started with, or that came during it, and all it has to say.</summary>
-    private (string Summary, string Details) _recordingNotice = ("", "");
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeDetails"/>
+    public string RecordingOutcomeDetails => _result.RecordingOutcomeDetails;
 
-    /// <summary>
-    /// The full text of the notice on screen, or an empty text for another result. A stream leaves two
-    /// lines for it, and one in landscape, so a tap on the notice shows this.
-    /// </summary>
-    public string RecordingOutcomeDetails =>
-        HasRecordingOutcome && RecordingOutcome == _recordingNotice.Summary ? _recordingNotice.Details : "";
+    /// <inheritdoc cref="RecordingResultNotice.CanTapRecordingOutcome"/>
+    public bool CanTapRecordingOutcome => _result.CanTapRecordingOutcome;
 
-    /// <summary>Whether a tap on the text of the banner does something: it opens Logged Data or the full text.</summary>
-    public bool CanTapRecordingOutcome => RecordingSaved || RecordingOutcomeDetails.Length > 0;
-
-    /// <summary>What the tap does, for a screen reader.</summary>
-    public string RecordingOutcomeTapHelp =>
-        RecordingSaved ? "Tap to open Logged Data"
-        : RecordingOutcomeDetails.Length > 0 ? "Tap to read the full message"
-        : "Tap to close the message";
+    /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeTapHelp"/>
+    public string RecordingOutcomeTapHelp => _result.RecordingOutcomeTapHelp;
 
     /// <summary>
     /// Opens the recording, unless the storage is almost full. Returns why it did not start, or null.
@@ -71,7 +61,7 @@ public partial class MobileShellViewModel
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
         notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : LoggingManager.RefusedScalingNotice(channels) ?? "";
-        if (!isStorageLow) { _recordingNotice = (notice, notice); }
+        if (!isStorageLow) { _result.SetNotice(notice, notice); }
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -89,14 +79,11 @@ public partial class MobileShellViewModel
             {
                 AppLogger.Instance.AddBreadcrumb(
                     "logging", $"Mobile recording stopped: {e.AvailableMegabytes} MB of storage free", BreadcrumbLevel.Warning);
-                StopRecordingKeepStreaming(StorageAlmostFull);
+                StopRecordingKeepStreaming(RecordingResultNotice.StorageAlmostFull);
             }
         });
         return null;
     }
-
-    /// <summary>Why the check ended a recording. The stream goes on.</summary>
-    private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
 
     /// <summary>
     /// Starts the checks. Called when <see cref="IsRecording"/> is set, because the first check comes at once.
@@ -118,10 +105,10 @@ public partial class MobileShellViewModel
     {
         const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
         var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
-        _recordingNotice = _rawChannels.Length == 0
-            ? (storage, storage)
-            : ($"{megabytes} MB free. Not scaled: {_rawChannels}.",
-                $"{storage}\n\n{LoggingManager.RefusedScalingText(_rawChannels)}");
-        return _recordingNotice.Summary;
+        if (_rawChannels.Length == 0) { return _result.SetNotice(storage, storage); }
+
+        return _result.SetNotice(
+            $"{megabytes} MB free. Not scaled: {_rawChannels}.",
+            $"{storage}\n\n{LoggingManager.RefusedScalingText(_rawChannels)}");
     }
 }

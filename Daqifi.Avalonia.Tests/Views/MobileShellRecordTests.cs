@@ -271,7 +271,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var shown = next.ShowWhyTheRecordingStoppedAsync(_shell);
 
         Assert.True(next.IsSavingRecording);
-        Assert.Equal($"{MobileShellViewModel.AppClosedRecordingPrefix} Saving the recording…", next.RecordingOutcome);
+        Assert.Equal($"{RecordingResultNotice.AppClosedRecordingPrefix} Saving the recording…", next.RecordingOutcome);
 
         _recorder.Complete(new RecordingResult("Session_32", 364_000, null));
         await shown.WaitAsync(SendTimeout);
@@ -280,7 +280,7 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.True(next.RecordingSaved);
         Assert.False(next.ShowRecordingSuccess, "The user did not stop this recording (#1283).");
         Assert.Equal(
-            $"{MobileShellViewModel.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, IN THIS APP.",
+            $"{RecordingResultNotice.AppClosedRecordingPrefix} Session_32 saved: {364_000:N0} samples. To see it, open Logged Data, IN THIS APP.",
             next.RecordingOutcome);
     }
 
@@ -424,7 +424,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var database = new CommittedSessions(new LoggingSession(6, "Session_6"));
         var appLogs = await OpenAppLogsAsync(database);
         Action refresh = appLogs.RefreshSessions;
-        MobileShellViewModel.RecordingCommitted += refresh;
+        RecordingResultNotice.RecordingCommitted += refresh;
         try
         {
             _shell.RecordStream = true;
@@ -451,7 +451,7 @@ public sealed class MobileShellRecordTests : IDisposable
         }
         finally
         {
-            MobileShellViewModel.RecordingCommitted -= refresh;
+            RecordingResultNotice.RecordingCommitted -= refresh;
         }
     }
 
@@ -466,7 +466,7 @@ public sealed class MobileShellRecordTests : IDisposable
         var database = new CommittedSessions();
         var appLogs = await OpenAppLogsAsync(database);
         Action refresh = appLogs.RefreshSessions;
-        MobileShellViewModel.RecordingCommitted += refresh;
+        RecordingResultNotice.RecordingCommitted += refresh;
         try
         {
             _shell.RecordStream = true;
@@ -490,7 +490,7 @@ public sealed class MobileShellRecordTests : IDisposable
         }
         finally
         {
-            MobileShellViewModel.RecordingCommitted -= refresh;
+            RecordingResultNotice.RecordingCommitted -= refresh;
         }
     }
 
@@ -505,8 +505,8 @@ public sealed class MobileShellRecordTests : IDisposable
     {
         var host = BindingFacts.CodeOnly(BindingFacts.Source("Daqifi.Avalonia/Views/Mobile/StorageMobileView.axaml.cs"));
 
-        Assert.Contains("MobileShellViewModel.RecordingCommitted += OnRecordingCommitted;", host, StringComparison.Ordinal);
-        Assert.Contains("MobileShellViewModel.RecordingCommitted -= OnRecordingCommitted;", host, StringComparison.Ordinal);
+        Assert.Contains("RecordingResultNotice.RecordingCommitted += OnRecordingCommitted;", host, StringComparison.Ordinal);
+        Assert.Contains("RecordingResultNotice.RecordingCommitted -= OnRecordingCommitted;", host, StringComparison.Ordinal);
         Assert.Contains("vm.RefreshSessions();", host, StringComparison.Ordinal);
     }
 
@@ -1812,7 +1812,7 @@ public sealed class MobileShellRecordTests : IDisposable
 
         Assert.True(_shell.IsStreaming);
         Assert.True(_shell.ShowRecordingWarning);
-        Assert.Equal(MobileShellViewModel.UnconfirmedSaveWhileStreaming, _shell.RecordingOutcome);
+        Assert.Equal(RecordingResultNotice.UnconfirmedSaveWhileStreaming, _shell.RecordingOutcome);
     }
 
     private void PollEvery50Ms(ManualClock clock, TimeSpan duration)

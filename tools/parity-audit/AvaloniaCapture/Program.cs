@@ -1557,12 +1557,12 @@ internal static partial class AvaloniaCapture
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
         // A save that is not confirmed while the stream runs gets the short text, which must hold
         // in the portrait banner's two lines (review of PR #1191).
-        new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
-        new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new("unconfirmed", Recording: false, Saving: false, Saved: false, RecordingResultNotice.UnconfirmedSaveWhileStreaming),
+        new(StorageStop, Recording: false, Saving: false, Saved: false, RecordingResultNotice.StoppedForStorageWhileStreaming),
         new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+            RecordingResultNotice.StorageStopNotConfirmedWhileStreaming),
         new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
+            RecordingResultNotice.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 
