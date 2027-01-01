@@ -100,7 +100,7 @@ public partial class ProfilesMobileView : UserControl
         // landscape→portrait rotation mid-EDIT would re-expose the header ADD. HeaderAddButton's
         // own !landscape gate still applies (inside the header) for the drawer-closed case.
         BottomBar.IsVisible = landscape && !drawerOpen;
-        HeaderAddButton.IsVisible = !landscape;
+        HeaderAddButton.IsVisible = HeaderSetupsButton.IsVisible = !landscape;
         // Header shows in portrait always, and in landscape only when populated (the desktop
         // empty-state has no top header — dropping it lets the centered empty-state own the space);
         // hidden while the drawer is open (see above) so its ADD can't re-fire over the form.

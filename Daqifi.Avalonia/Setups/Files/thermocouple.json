@@ -1,0 +1,213 @@
+{
+  "format": "daqifi-setup",
+  "version": 1,
+  "name": "Thermocouple logger",
+  "summary": "Records one to eight K-type thermocouples from 0 to 700 °C, for an oven, a kiln or a heat sink.",
+  "isStartingPoint": true,
+  "rate": 10,
+  "inputs": [
+    {
+      "terminal": "AI0",
+      "name": "Probe 1",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C"
+    },
+    {
+      "terminal": "AI1",
+      "name": "Probe 2",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C"
+    },
+    {
+      "terminal": "AI2",
+      "name": "Probe 3",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI3",
+      "name": "Probe 4",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI4",
+      "name": "Probe 5",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI5",
+      "name": "Probe 6",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI6",
+      "name": "Probe 7",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    },
+    {
+      "terminal": "AI7",
+      "name": "Probe 8",
+      "sensor": "K-type probe with an AD8495 amplifier",
+      "scale": "if(x < 3.26, (x - 1.25) * 200, 400 + (x - 3.26) * 192.6)",
+      "unit": "°C",
+      "isExtra": true
+    }
+  ],
+  "alarms": [
+    {
+      "input": "AI0",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 1 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI0",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 1 has no supply"
+    },
+    {
+      "input": "AI1",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 2 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI1",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 2 has no supply"
+    },
+    {
+      "input": "AI2",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 3 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI2",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 3 has no supply"
+    },
+    {
+      "input": "AI3",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 4 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI3",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 4 has no supply"
+    },
+    {
+      "input": "AI4",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 5 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI4",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 5 has no supply"
+    },
+    {
+      "input": "AI5",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 6 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI5",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 6 has no supply"
+    },
+    {
+      "input": "AI6",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 7 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI6",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 7 has no supply"
+    },
+    {
+      "input": "AI7",
+      "kind": "above",
+      "level": 250,
+      "back": 5,
+      "reason": "Probe 8 is too hot, or it was pulled out"
+    },
+    {
+      "input": "AI7",
+      "kind": "below",
+      "level": -20,
+      "back": 5,
+      "reason": "The amplifier of probe 8 has no supply"
+    }
+  ],
+  "wiring": [
+    {
+      "from": "Probe, yellow wire",
+      "to": "Ylw+ of its amplifier"
+    },
+    {
+      "from": "Probe, red wire",
+      "to": "Red− of its amplifier"
+    },
+    {
+      "from": "V+ of each amplifier",
+      "to": "5V"
+    },
+    {
+      "from": "GND of each amplifier",
+      "to": "GND"
+    },
+    {
+      "from": "OUT of each amplifier",
+      "to": "AI0 for probe 1, AI1 for probe 2, and so on"
+    }
+  ],
+  "notes": [
+    "Keep every probe away from mains voltage, such as the heating wire of a kiln. Use probes with an insulated tip.",
+    "With US colors, red is the minus of a K-type probe.",
+    "Check each probe in ice water first. It must show about 0 °C."
+  ]
+}

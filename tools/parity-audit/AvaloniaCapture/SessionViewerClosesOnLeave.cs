@@ -53,7 +53,13 @@ internal static partial class AvaloniaCapture
         Check("Profiles", closes: true, _ => NavClick(mobile, "NavProfiles"));
         Check("Logged Data again", closes: true, _ => NavClick(mobile, "NavStorage"));
         Check("ON THE SD CARD", closes: true, storage => PivotTo(storage, "DeviceLogsTab"));
-        Check("Back", closes: true, _ => host.RaiseEvent(new RoutedEventArgs(TopLevel.BackRequestedEvent)));
+        Check("Back", closes: true, _ =>
+        {
+            // A Back within 0.6 s of a popup that closed is for that popup (OpenPopups), and a check before this one
+            // may have closed one.
+            Thread.Sleep(700);
+            host.RaiseEvent(new RoutedEventArgs(TopLevel.BackRequestedEvent));
+        });
         Check("a close of the app that stopped a recording", closes: true,
             _ => mobile.FindControl<MobileShellView>("StreamView")!.RaiseEvent(new RoutedEventArgs(MobileShellView.RecordingStoppedByCloseEvent)));
         Check("the shell leaves the window", closes: true, _ =>
