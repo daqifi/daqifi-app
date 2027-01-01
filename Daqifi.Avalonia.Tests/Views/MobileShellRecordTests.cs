@@ -1492,10 +1492,39 @@ public sealed class MobileShellRecordTests : IDisposable
         _recorder.Tell(null);
         Assert.Equal("The recording is being saved again. Nothing was lost.", _shell.RecordingOutcome);
 
-        // The next recording has its own result.
+        // The stop has its own result.
         _shell.ToggleRecordingCommand.Execute(null);
         _recorder.Tell(new SavingFault(since, new IOException("The file is locked.")));
         Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+    }
+
+    /// <summary>The user must read both, whichever comes first, and what is still wrong stays when the other one ends.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void A_recording_that_is_not_saved_and_low_storage_do_not_hide_each_other(bool storageFirst)
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var fault = new SavingFault(new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
+
+        if (storageFirst) { _storage.RaiseLow(80 * Megabyte); }
+        _recorder.Tell(fault);
+        if (!storageFirst) { _storage.RaiseLow(80 * Megabyte); }
+
+        Assert.Equal($"Not saved since {fault.Since:t}. 80 MB free.", _shell.RecordingOutcome);
+        Assert.Contains("The file is locked.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+        Assert.Contains("The recording stops at 50 MB.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        _recorder.Tell(null);
+        Assert.Equal("Saved again. 80 MB free.", _shell.RecordingOutcome);
+        Assert.Contains("The recording stops at 50 MB.", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        // The next recording starts without the notices of this one.
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+        Assert.Equal("", _shell.RecordingOutcome);
     }
 
     private const long Megabyte = 1024 * 1024;

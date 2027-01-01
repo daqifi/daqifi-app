@@ -25,15 +25,17 @@ internal static partial class AvaloniaCapture
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         var shell = mobile.FindControl<MobileShellView>("StreamView");
         var channels = typeof(MobileShellViewModel).GetField("_rawChannels", hidden);
-        var lowStorage = typeof(MobileShellViewModel).GetMethod("LowStorageNotice", hidden);
-        if (shell?.DataContext is not MobileShellViewModel vm || channels is null || lowStorage is null)
+        var lowStorage = typeof(MobileShellViewModel).GetField("_lowStorage", hidden);
+        var compose = typeof(MobileShellViewModel).GetMethod("ComposeNotice", hidden);
+        if (shell?.DataContext is not MobileShellViewModel vm || channels is null || lowStorage is null || compose is null)
         {
             _failed = true;
-            Console.WriteLine($"[FAIL] {name}: no StreamView view model, _rawChannels or LowStorageNotice");
+            Console.WriteLine($"[FAIL] {name}: no StreamView view model, _rawChannels, _lowStorage or ComposeNotice");
             return;
         }
 
         var (savedWidth, savedHeight) = ((int)host.Width, (int)host.Height);
+        var saving = typeof(MobileShellViewModel).GetField("_saving", hidden)!;
         var savingFault = typeof(MobileShellViewModel).GetMethod("OnSavingFaultChanged", hidden)!;
         var fault = Activator.CreateInstance(savingFault.GetParameters()[0].ParameterType,
             new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
@@ -48,7 +50,8 @@ internal static partial class AvaloniaCapture
                 Resize(host, width, height);
                 var names = string.Join(", ", Enumerable.Range(count == 1 ? 3 : 0, count).Select(i => $"AI{i}"));
                 channels.SetValue(vm, names);
-                vm.RecordingOutcome = (string)lowStorage.Invoke(vm, [300L])!;
+                lowStorage.SetValue(vm, 300L);
+                vm.RecordingOutcome = (string)compose.Invoke(vm, [])!;
                 Pump();
 
                 var notice = shell.GetVisualDescendants().OfType<TextBlock>()
@@ -78,8 +81,7 @@ internal static partial class AvaloniaCapture
                                   $"@{scale.ToString("0.0", CultureInfo.InvariantCulture)}x, {count} channel(s): drawn '{drawn}', " +
                                   $"tap {(opens ? "shows" : "does NOT show")} the full text");
 
-                // A recording that is not saved: what is wrong and since when must be drawn, and the tap gives the rest.
-                if (count > 1) { continue; }
+                // A recording that is not saved as well: what is wrong and since when must be drawn, and the tap gives the rest.
                 savingFault.Invoke(vm, [fault]);
                 Pump();
                 Pump();
@@ -88,6 +90,7 @@ internal static partial class AvaloniaCapture
                 var seen = line is null ? "" : string.Concat(line.TextLayout.TextLines.SelectMany(l => l.TextRuns).Select(run => run.Text.ToString()));
                 var tells = seen.StartsWith($"Not saved since {new DateTime(2027, 1, 1, 23, 15, 0):t}", StringComparison.Ordinal);
                 if (!tells) { _failed = true; }
+                saving.SetValue(vm, null);
                 Console.WriteLine($"[{(tells ? "OK" : "FAIL")}]{(tells ? "  " : "")} {name} {width}x{height} "
                                   + $"@{scale.ToString("0.0", CultureInfo.InvariantCulture)}x, not saved: drawn '{seen}'");
             }
@@ -96,6 +99,7 @@ internal static partial class AvaloniaCapture
         {
             FontScale.ApplyToApplication(FontScale.Min);
             channels.SetValue(vm, "");
+            lowStorage.SetValue(vm, null);
             vm.RecordingOutcome = "";
             vm.IsRecording = vm.IsStreaming = vm.IsConnected = false;
             Resize(host, savedWidth, savedHeight);

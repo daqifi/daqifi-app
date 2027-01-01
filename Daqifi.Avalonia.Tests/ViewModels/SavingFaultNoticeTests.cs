@@ -44,7 +44,7 @@ public sealed class SavingFaultNoticeTests : IDisposable
     [InlineData(false, "The disk on this computer is full.")]
     [InlineData(true, "The storage of this phone is full.")]
     public void A_full_disk_is_named(bool onPhone, string expected) =>
-        Assert.Contains(expected, new SavingFault(DateTime.Now, new SqliteException("full", 13)).Describe(onPhone), StringComparison.Ordinal);
+        Assert.Contains(expected, SavingFaultText.Describe(new SavingFault(DateTime.Now, new SqliteException("full", 13)), onPhone), StringComparison.Ordinal);
 
     /// <summary>Records each message box instead of a window.</summary>
     private sealed class MessageBoxes : IMessageBoxService

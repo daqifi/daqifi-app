@@ -1984,7 +1984,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     internal void ShowSavingFault(SavingFault? fault)
     {
         _savingFaultNotice ??= _notificationCenter.NewSlot();
-        var message = fault?.Describe(onPhone: false);
+        var message = fault is null ? null : SavingFaultText.Describe(fault, onPhone: false);
         _savingFaultNotice.Show(message is null ? null : new Notifications { Message = message });
         if (message is not null) { _ = ShowLoggingProblem("Recording Is Not Being Saved", message); }
     }

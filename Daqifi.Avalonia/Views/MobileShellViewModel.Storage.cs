@@ -2,6 +2,7 @@ using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.DiskSpace;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 
 namespace Daqifi.Avalonia.Views;
@@ -21,6 +22,15 @@ public partial class MobileShellViewModel
 
     /// <summary>The names of the channels that the recording stores as raw values, or an empty text.</summary>
     private string _rawChannels = "";
+
+    /// <summary>The free storage in MB when it became low in this recording, or null.</summary>
+    private long? _lowStorage;
+
+    /// <summary>
+    /// Why this recording is not being saved, or that it is again: the short form beside other notices, the one
+    /// alone, and the full text. Null when nothing was wrong.
+    /// </summary>
+    private (string Short, string Alone, string Details)? _saving;
 
     /// <summary>The notice that a recording started with, or that came during it, and all it has to say.</summary>
     private (string Summary, string Details) _recordingNotice = ("", "");
@@ -71,9 +81,10 @@ public partial class MobileShellViewModel
         Recorder.SavingFaultChanged -= OnSavingFaultChanged;
         Recorder.SavingFaultChanged += OnSavingFaultChanged;
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
+        _saving = null;
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
-        notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : LoggingManager.RefusedScalingNotice(channels) ?? "";
-        if (!isStorageLow) { _recordingNotice = (notice, notice); }
+        _lowStorage = isStorageLow ? check.AvailableMegabytes : null;
+        notice = ComposeNotice();
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -82,7 +93,8 @@ public partial class MobileShellViewModel
         {
             if (IsRecording && ReferenceEquals(_storageMonitor, monitor))
             {
-                RecordingOutcome = LowStorageNotice(e.AvailableMegabytes);
+                _lowStorage = e.AvailableMegabytes;
+                RecordingOutcome = ComposeNotice();
             }
         });
         monitor.CriticalSpaceReached += (_, e) => PostToUiThread(() =>
@@ -103,13 +115,12 @@ public partial class MobileShellViewModel
     private void OnSavingFaultChanged(SavingFault? fault) => PostToUiThread(() =>
     {
         if (!IsRecording) { return; }
-        _recordingNotice = fault is null
-            ? (SavesAgain, SavesAgain)
-            : ($"Not saved since {fault.Since:t}. Tap to read more.", fault.Describe(onPhone: true));
-        RecordingOutcome = _recordingNotice.Summary;
+        const string again = "The recording is being saved again. Nothing was lost.";
+        _saving = fault is null
+            ? ("Saved again.", again, again)
+            : ($"Not saved since {fault.Since:t}.", $"Not saved since {fault.Since:t}. Tap to read more.", SavingFaultText.Describe(fault, onPhone: true));
+        RecordingOutcome = ComposeNotice();
     });
-
-    private const string SavesAgain = "The recording is being saved again. Nothing was lost.";
 
     /// <summary>Why the check ended a recording. The stream goes on.</summary>
     private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
@@ -127,17 +138,36 @@ public partial class MobileShellViewModel
     }
 
     /// <summary>
-    /// Low storage, and the channels that are not scaled: one must not hide the other. With both, the
-    /// notice starts with a short form of each, which one line in landscape has room for.
+    /// All that the user must know about the recording now: one notice must not hide the other. With more than one, the
+    /// text starts with a short form of each, which one line in landscape has room for. The worst comes first.
     /// </summary>
-    private string LowStorageNotice(long megabytes)
+    private string ComposeNotice()
     {
-        const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
-        var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
-        _recordingNotice = _rawChannels.Length == 0
-            ? (storage, storage)
-            : ($"{megabytes} MB free. Not scaled: {_rawChannels}.",
-                $"{storage}\n\n{LoggingManager.RefusedScalingText(_rawChannels)}");
+        var all = new List<(string Short, string Alone, string Details)>();
+        if (_saving is { } saving) { all.Add(saving); }
+        if (_lowStorage is { } megabytes)
+        {
+            const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
+            var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
+            all.Add(($"{megabytes} MB free.", storage, storage));
+        }
+
+        if (_rawChannels.Length > 0)
+        {
+            var raw = LoggingManager.RefusedScalingText(_rawChannels);
+            all.Add(($"Not scaled: {_rawChannels}.", raw, raw));
+        }
+
+        _recordingNotice = all.Count switch
+        {
+            0 => ("", ""),
+            1 => (all[0].Alone, all[0].Details),
+            _ => (string.Join(" ", all.Select(n => n.Short)), string.Join("\n\n", all.Select(n => n.Details))),
+        };
         return _recordingNotice.Summary;
     }
+
+    /// <summary>A message about a board must not hide that the recording is not being saved.</summary>
+    private (string Summary, string Details) WithSavingNotice(string summary, string details) =>
+        IsRecording && _saving is { } saving ? ($"{saving.Short} {summary}", $"{saving.Details}\n\n{details}") : (summary, details);
 }
