@@ -290,17 +290,20 @@ public sealed class TakeOverAtConnectTests
     /// with "Another program gets data from this board" the user ended the own recording.
     /// </summary>
     [Theory]
-    [InlineData("0", null, true, false, true)] // not known which board it is
-    [InlineData("0", "511", true, false, true)]
-    [InlineData("0", "512", true, false, false)] // another board
-    [InlineData("0", null, false, false, false)] // the own board is idle
-    [InlineData("2", null, true, false, false)] // the own one streams, and this one records to its card
-    [InlineData("2", null, false, true, true)]
+    [InlineData("0", null, null, true, false, true)] // not known which board it is
+    [InlineData("0", "0", null, true, false, true)] // discovery got no serial number
+    [InlineData("0", null, "00:1E:C0:00:00:07", true, false, true)] // and nothing that both boards say
+    [InlineData("0", "511", null, true, false, true)]
+    [InlineData("0", "512", null, true, false, false)] // another board
+    [InlineData("0", null, null, false, false, false)] // the own board is idle
+    [InlineData("2", null, null, true, false, false)] // the own one streams, and this one records to its card
+    [InlineData("2", null, null, false, true, true)]
     public async Task The_question_says_that_it_can_be_the_board_of_this_app(
-        string streamsTo, string? serial, bool streams, bool records, bool says)
+        string streamsTo, string? serial, string? mac, bool streams, bool records, bool says)
     {
         using var board = new BoardInUse(ConnectionType.Wifi, streamsTo);
         board.Device.DeviceSerialNo = serial!;
+        board.Device.MacAddress = mac!;
         var own = new Views.ShellTestDevice("Nq1") { DeviceSerialNo = "511", FriendlyName = "Kiln rig", IsStreaming = streams };
         typeof(AbstractStreamingDevice).GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!.SetValue(own, records);
         string? asked = null;

@@ -1,5 +1,6 @@
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Core.Device;
+using Daqifi.Desktop.Device.WiFiDevice;
 using CoreStreamingDevice = Daqifi.Core.Device.DaqifiStreamingDevice;
 
 namespace Daqifi.Desktop.Device;
@@ -189,15 +190,15 @@ public sealed record TakeOverQuestion(OtherProgramUse Use, string Board)
     /// <summary>
     /// <see cref="Text"/>, and a line for a board that this app gets data from now and that can be the same one over
     /// another link. To the new connection, the app itself is the other program then. The serial number tells the
-    /// two apart, but a connect to a typed address or to a USB port does not know it before the question.
+    /// two apart, but a connect to a typed address or to a USB port does not know it before the question. So only a
+    /// board that is certainly another one gets no line.
     /// </summary>
     /// <param name="connected">The devices that the app is connected to.</param>
     public string TextBeside(IEnumerable<IStreamingDevice> connected)
     {
-        var identity = DeviceIdentity.Create(Device?.DeviceSerialNo, Device?.MacAddress);
         var own = connected.OfType<AbstractStreamingDevice>()
             .Where(d => Use == OtherProgramUse.SdCard ? d.IsLoggingToSdCard : d.IsStreaming)
-            .Where(d => identity.IsEmpty || DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(identity))
+            .Where(d => Device is null || WifiIdentity.SameBoard(d, Device) != false)
             .Select(d => DeviceLabels.For(d))
             .ToList();
         return own.Count == 0 ? Text : $"{Text}\nThis app uses {string.Join(" and ", own)} now. If this is the same board, you end your own stream or recording.";

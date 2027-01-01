@@ -191,6 +191,18 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(2, _shell.Boards.Count);
     }
 
+    /// <summary>A serial number of 0 is none, so two boards can have it.</summary>
+    [Fact]
+    public void Two_boards_without_a_serial_number_are_not_the_same_board()
+    {
+        _kiln.Device.DeviceSerialNo = "0";
+        using var old = new Board("Old", "0", "192.168.4.12");
+
+        Add(old);
+
+        Assert.Equal(["Kiln", "Pump", "Old"], _shell.Boards.Select(b => b.Name));
+    }
+
     [Fact]
     public void The_same_board_over_another_link_is_let_go()
     {
