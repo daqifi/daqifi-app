@@ -10,6 +10,9 @@ internal interface IResearchFile : IDisposable
     /// <summary>The rows of one block. Only the last block of a table can have fewer.</summary>
     int BlockRows { get; }
 
+    /// <summary>True for a format with one table: the channels of all devices are then the columns of table 0.</summary>
+    bool IsOneTable => false;
+
     /// <summary>Writes the next rows of a table of the recording.</summary>
     /// <param name="ticks">The clock reading of each row.</param>
     /// <param name="columns">The values of each channel of the table. NaN where a channel has no value at that time.</param>
@@ -62,8 +65,11 @@ internal sealed class ResearchExporter(IDbContextFactory<LoggingContext> context
         progress?.Report(0);
 
         using var file = create(output, recording);
-        var tables = recording.Tables.Select((t, i) => new TableRows(file, i, t.Channels.Count, window)).ToList();
-        var places = recording.Tables.SelectMany((t, i) => t.Channels.Select((c, column) => (c.Key, Table: tables[i], Column: column)))
+        List<List<ResearchChannel>> channels = file.IsOneTable
+            ? [[.. recording.Tables.SelectMany(t => t.Channels)]]
+            : [.. recording.Tables.Select(t => t.Channels.ToList())];
+        var tables = channels.Select((c, i) => new TableRows(file, i, c.Count, window)).ToList();
+        var places = channels.SelectMany((t, i) => t.Select((c, column) => (c.Key, Table: tables[i], Column: column)))
             .ToDictionary(p => p.Key, p => (p.Table, p.Column), StringComparer.Ordinal);
         long last = 0;
         long samples = 0;
