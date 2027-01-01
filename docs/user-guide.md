@@ -385,7 +385,7 @@ Use a lower rate or fewer channels, and USB instead of WiFi.
 
 Measure the voltage at the input with a multimeter and compare it with the channel without scaling. If the two agree, the wiring is good and the numbers in the sensor setup are wrong. If not, check the ground: the sensor and the device need a common one.
 
-A thermistor with a broken wire shows a temperature far too cold, or no value. A 4-20 mA transmitter with one shows less than its value at 4 mA. An alarm for "too hot" stays silent then, so add one for "too cold" as well.
+A thermistor with a broken wire shows a temperature far too cold, or no value. An alarm for "too hot" stays silent then, so add one for "too cold" as well. A 4-20 mA transmitter with a broken wire reads as 0 mA. If 4 mA is 0 bar and 20 mA is 100 bar, that is -25 bar, so an alarm below 0 bar finds it.
 
 ### The device refuses the SD card
 

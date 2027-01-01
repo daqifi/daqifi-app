@@ -64,7 +64,7 @@ public sealed record SensorKind
         {
             Name = "4-20 mA transmitter",
             Help = "Connect a resistor from the input to GND and lead the current of the transmitter through it. 250 ohm gives 1 to 5 V. "
-                + "A broken wire gives a value below the one at 4 mA: set an alarm for it.",
+                + "A broken wire reads as 0 mA. That is a value beyond the one at 4 mA: set an alarm for it.",
             Fields =
             [
                 new("r", "Resistor", "Ω", 250, IsPositive: true),

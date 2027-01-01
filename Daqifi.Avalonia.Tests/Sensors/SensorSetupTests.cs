@@ -39,7 +39,7 @@ public class SensorSetupTests
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
     }
 
-    /// <summary>The help of these sensors says that an alarm for a low value finds a broken wire. The input then has no voltage, or the supply's.</summary>
+    /// <summary>The help of these sensors says how a broken wire reads, and to set an alarm for it. The input then has no voltage, or the supply's.</summary>
     [Theory]
     [InlineData("4-20 mA transmitter", 0, -25)]
     [InlineData("NTC thermistor to the supply", 0, -273.15)]
@@ -55,6 +55,21 @@ public class SensorSetupTests
 
         Assert.Equal(expected, channel.ActiveSample.Value, 3);
         Assert.Contains("broken wire", setup.Kind.Help);
+    }
+
+    /// <summary>With a scale that falls, no current is a value above the one at 4 mA, not below it.</summary>
+    [Fact]
+    public void A_broken_wire_of_a_falling_scale_gives_a_value_too_high()
+    {
+        var setup = Setup("4-20 mA transmitter", out var channel);
+        setup.Fields.Single(field => field.Field.Key == "low").Text = "100";
+        setup.Fields.Single(field => field.Field.Key == "high").Text = "0";
+
+        setup.ApplyCommand.Execute(null);
+        channel.ActiveSample = new DataSample { Value = 0 };
+
+        Assert.Equal(125, channel.ActiveSample.Value, 3);
+        Assert.Contains("beyond the one at 4 mA", setup.Kind.Help);
     }
 
     /// <summary>
