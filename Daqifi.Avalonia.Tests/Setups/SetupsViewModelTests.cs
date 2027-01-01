@@ -139,6 +139,28 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.Equal(notice, _pane.Notice);
     }
 
+    /// <summary>The board lacks one channel of the profile. The others are on, so their alarms count.</summary>
+    [Fact]
+    public async Task AProfileThatFitsInPart_SaysWhatIsMissing_AndWhichAlarmsAreOff()
+    {
+        Connect();
+        Choose("Freezer monitor");
+        Apply();
+        var profile = _pane.Profiles.Single(p => p.Name == "Freezer monitor");
+        Choose("Water flow meter");
+        Apply();
+        var entry = profile.Devices[0].Channels[0];
+        profile.Devices[0].Channels.Add(new ProfileChannel { Name = "AI99", Type = entry.Type, IsChannelActive = true, SerialNo = entry.SerialNo });
+        _lab.Alarms.TurnOff([.. _lab.Alarms.Alarms.Take(3)]);
+
+        var change = _pane.ActivateProfileCommand.ExecuteAsync(profile);
+        _pane.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        await change;
+
+        Assert.Contains("AI99", _pane.DrawerError, StringComparison.Ordinal);
+        Assert.StartsWith("Freezer monitor is on. 3 of your alarms on its inputs are off.", _pane.Notice, StringComparison.Ordinal);
+    }
+
     [Fact]
     public void Fahrenheit_ChangesScaleLevelAndWayBack()
     {
