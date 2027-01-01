@@ -756,6 +756,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             if (anyActive != null) DeactivateProfile(anyActive);
             notApplied = ApplyProfileToDevices(profile, newMatches);
+            if (notApplied == null) Notice = Setups.AlarmsOffNotice(profile.Name, newMatches.Values);
         });
         if (notApplied != null) ShowError(profile, notApplied);
     }
