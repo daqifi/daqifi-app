@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.SignalLab.Views;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -97,6 +98,28 @@ internal static partial class HeadlessBench
         Step(1, "DEMO", "phone-math-deleted", shell.Series.All(s => s.Name != "Sum (V)"), "its trace goes with it", null);
     }
 
+    /// <summary>A water meter is of use only if the phone shows the flow.</summary>
+    private static void CheckPhoneSetup(Window host, MobileMainView view, MobileShellViewModel shell)
+    {
+        Click(host, view.FindControl<Button>("NavProfiles")!);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var pane = view.GetVisualDescendants().OfType<ProfilesMobileView>().First().DataContext as ProfilesPaneViewModel;
+        pane!.Setups.OpenCommand.Execute(null);
+        pane.Setups.SelectCommand.Execute(pane.Setups.Entries.First(e => e.Setup.Name == "Water flow meter"));
+        PumpFor(TimeSpan.FromMilliseconds(300));
+        pane.Setups.ApplyCommand.Execute(null);
+        PumpFor(TimeSpan.FromMilliseconds(500));
+        var notice = pane.Notice;
+        Capture(host, "demo-7-phone-setup");
+        Click(host, view.FindControl<Button>("NavStream")!);
+        int Values() => shell.Series.FirstOrDefault(t => t.Name == "Flow (L/min)") is { } trace
+            ? trace.CopyTo(new double[trace.Capacity], new double[trace.Capacity]) : 0;
+        PumpUntil(() => Values() > 0, TimeSpan.FromSeconds(15));
+        PumpFor(TimeSpan.FromSeconds(2));
+        Step(1, "DEMO", "phone-setup", Values() > 0 && notice == "Water flow meter is on.", $"{notice} {Values()} values of the flow",
+            Capture(host, "demo-8-phone-flow"));
+    }
+
     private static void CheckPhoneDemo()
     {
         var view = new MobileMainView();
@@ -115,6 +138,7 @@ internal static partial class HeadlessBench
             PumpFor(TimeSpan.FromSeconds(4));
             Step(1, "DEMO", "phone-live", isLive, $"connected: {shell.Status}", Capture(host, "demo-4-phone-live"));
             CheckPhoneMath(host, stream, shell);
+            CheckPhoneSetup(host, view, shell);
             shell.StreamToggleCommand.Execute(null);
             PumpFor(TimeSpan.FromSeconds(1));
             shell.DisconnectCommand.Execute(null);

@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Globalization;
 using System.Text.RegularExpressions;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
@@ -77,7 +78,7 @@ public sealed partial class MathChannelViewModel(MathDefinition definition) : Ob
 /// </summary>
 public sealed partial class MathChannelsViewModel : ObservableObject
 {
-    private const int LongestName = 24;
+    internal const int LongestName = 24;
 
     private static readonly string[] Palette = ["#FFFFD54F", "#FFF5F5F7", "#FF80DEEA", "#FFF48FB1", "#FFAED581", "#FFB39DDB"];
 
@@ -263,8 +264,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         var output = new SignalKey(inputs[0].DeviceSerialNo, EditName.Trim());
         if (channel is null)
         {
-            var color = Palette.OrderBy(c => Channels.Count(m => m.Definition.Color == c)).First();
-            channel = new MathChannelViewModel(new MathDefinition(output.Name, EditFormula.Trim(), color, Device: output.DeviceSerial));
+            channel = new MathChannelViewModel(new MathDefinition(output.Name, EditFormula.Trim(), NextColor(), Device: output.DeviceSerial));
             Channels.Add(channel);
         }
         else
@@ -281,6 +281,46 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         Restart(channel);
         OnPropertyChanged(nameof(CanShow));
         Changed?.Invoke();
+    }
+
+    private string NextColor() => Palette.OrderBy(c => Channels.Count(m => m.Definition.Color == c)).First();
+
+    /// <summary>
+    /// Adds a channel that no editor made. It waits until its inputs are on. The same one again is not added, but shown, and
+    /// a name that is in use gets a number.
+    /// </summary>
+    internal void Put(string name, string formula, string device)
+    {
+        if (Channels.FirstOrDefault(c => IsPut(c, name, formula, device)) is { } known)
+        {
+            if (!known.IsVisible) { ToggleVisible(known); }
+            return;
+        }
+
+        var free = Enumerable.Range(1, int.MaxValue)
+            .Select(n => n == 1 ? name : $"{NumberedStem(name)}{n}")
+            .First(n => NameError(n, null) is null);
+        var channel = new MathChannelViewModel(new MathDefinition(free, formula, NextColor(), Device: device));
+        Channels.Add(channel);
+        Restart(channel);
+        OnPropertyChanged(nameof(CanShow));
+        Changed?.Invoke();
+    }
+
+    private static string NumberedStem(string name) => $"{name[..Math.Min(name.Length, LongestName - 4)]} ";
+
+    /// <summary>
+    /// Whether <paramref name="channel"/> is the one that <see cref="Put"/> adds for this, with a number or without. The
+    /// formula alone is not enough: the same one can be another measurement with another unit in its name.
+    /// </summary>
+    internal static bool IsPut(MathChannelViewModel channel, string name, string formula, string device) =>
+        channel.Formula == formula && channel.Definition.Device == device
+        && (channel.Name == name || (channel.Name.StartsWith(NumberedStem(name), StringComparison.Ordinal)
+            && int.TryParse(channel.Name.AsSpan(NumberedStem(name).Length), NumberStyles.None, CultureInfo.InvariantCulture, out _)));
+
+    internal void Hide(IReadOnlyCollection<MathChannelViewModel> channels)
+    {
+        foreach (var channel in channels.Where(c => c.IsVisible)) { ToggleVisible(channel); }
     }
 
     private static SignalKey KeyOf(MathChannelViewModel channel) =>

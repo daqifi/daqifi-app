@@ -97,12 +97,27 @@ public partial class DaqifiViewModel
     /// What the desktop's notice and the phone's status line say when the log on the card is, or can
     /// be, shorter than the recording. The time is at most what the log holds: the device waits 60 s
     /// for a card that it can write to, and counts that time too. It has an "if", because the device
-    /// does not say whose log it counted. See <see cref="SdLogRun"/>.
+    /// does not say whose log it counted. A log with gaps gets its own sentence. See <see cref="SdLogRun"/>.
     /// </summary>
     /// <param name="device">Its name, when more than one device logged.</param>
     internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null)
     {
         const string where = "open Logged Data, DAQiFi SD CARD.";
+        if (log.Loss is { } loss)
+        {
+            const string next = "If this happens again, record with Stream to App.";
+            var card = device is null ? "the SD card" : $"the SD card of {device}";
+            if (loss.IsAll) { return $"The log is not on {card}: the device could not write to it. {next} To check the card, {where}"; }
+
+            var part = loss.Share switch
+            {
+                null => "all of it",
+                < 0.01 => "less than 1 % of it",
+                { } share => $"about {Math.Min(99, Math.Round(share * 100))} % of it"
+            };
+            return $"A part of the log on {card} is missing: the device could not write {part}. {next} To get the rest, {where}";
+        }
+
         return log.AtMost is { } atMost
             ? $"The log on the SD card of {device ?? "the device"} ended before the stop. If no other program used the device, " +
               $"the log holds at most the first {LoggingSession.FormatDuration(atMost)}: check that the card is in the device and has " +
@@ -133,7 +148,9 @@ public partial class DaqifiViewModel
                 shortest = devices.Zip(logs)
                     .Where(pair => pair.Second is not null)
                     .Select(pair => ((IStreamingDevice Device, ShortSdLog Log)?)(pair.First, pair.Second!.Value))
-                    .MinBy(pair => pair!.Value.Log.AtMost ?? TimeSpan.Zero);
+                    .OrderBy(pair => pair!.Value.Log.AtMost ?? (pair.Value.Log.Loss is null ? TimeSpan.Zero : TimeSpan.MaxValue))
+                    .ThenByDescending(pair => pair!.Value.Log.Loss is { } loss ? loss.IsAll ? 1 : loss.Share ?? 0 : 0)
+                    .FirstOrDefault();
             }
         }
         catch (Exception)

@@ -18,6 +18,13 @@ public interface IMessageBoxService
     /// </summary>
     Task<MessageBoxResult> ShowWithActionAsync(string messageBoxText, string caption, string actionLabel, MessageBoxImage icon)
         => ShowAsync(messageBoxText, caption, MessageBoxButton.OK, icon);
+
+    /// <summary>
+    /// Shows a question with two actions, <paramref name="yesLabel"/> and <paramref name="noLabel"/>, and Cancel.
+    /// Return and Escape cancel. Downstream addition.
+    /// </summary>
+    Task<MessageBoxResult> ShowChoiceAsync(string messageBoxText, string caption, string yesLabel, string noLabel, MessageBoxImage icon)
+        => ShowAsync(messageBoxText, caption, MessageBoxButton.YesNoCancel, icon);
 }
 
 // Upstream WpfMessageBoxService → AvaloniaMessageBoxService (recorded rename).
@@ -39,6 +46,18 @@ public class AvaloniaMessageBoxService : IMessageBoxService
         if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main })
         {
             var dialog = new MessageDialog(messageBoxText, caption, button, icon, okLabel);
+            return await dialog.ShowDialog<MessageBoxResult>(main);
+        }
+
+        // No desktop lifetime (headless run) — nothing can own a dialog.
+        return MessageBoxResult.None;
+    }
+
+    public async Task<MessageBoxResult> ShowChoiceAsync(string messageBoxText, string caption, string yesLabel, string noLabel, MessageBoxImage icon)
+    {
+        if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime { MainWindow: { } main })
+        {
+            var dialog = new MessageDialog(messageBoxText, caption, MessageBoxButton.YesNoCancel, icon, yesLabel: yesLabel, noLabel: noLabel);
             return await dialog.ShowDialog<MessageBoxResult>(main);
         }
 

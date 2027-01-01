@@ -82,6 +82,27 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Same(device, vm.SelectedDevice);
     }
 
+    /// <summary>A board split the recording: the CSV of its first log is not all of it.</summary>
+    [Fact]
+    public async Task The_CSV_of_one_part_names_the_other_logs_of_the_recording()
+    {
+        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
+        Usb();
+        var vm = await OpenPane();
+        vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = "P001/" + part });
+        var destination = Path.Combine(_directory, "picked.csv");
+        File.WriteAllText(destination, string.Empty);
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => null;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == TheFile));
+
+        Assert.EndsWith(
+            $"This recording has 1 more log on the SD card. Each log needs its own CSV:\n  • {part} (P001)",
+            vm.ImportOutcomeMessage, StringComparison.Ordinal);
+        Assert.Equal("Export Complete", Assert.Single(_dialogs.Shown).Caption);
+    }
+
     /// <summary>
     /// Review of PR #1416: the list goes stale while the save dialog is open. The listing waits for the
     /// export, so the two do not share the busy cover. It also runs when the user picks no file.

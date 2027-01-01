@@ -66,6 +66,8 @@ internal static partial class HeadlessBench
             RunSimulatedBoardRow),
         new("sensor-setup", "SENSOR", "the sensor setup gives a channel its scale and its unit, on the desktop and on the phone",
             RunSensorSetupRow),
+        new("setups", "SETUPS", "a ready-made setup gives the board its inputs, scales, rate and alarms, on the desktop and on the phone",
+            RunSetupsRow),
         new("demo-board", "DEMO", "TRY THE DEMO shows live signals after one click, on the desktop and on the phone",
             RunDemoBoardRow),
         new("assistant", "ASSISTANT", "an AI assistant reads, records and switches an output, with the yes of the person, and STOP ends it",

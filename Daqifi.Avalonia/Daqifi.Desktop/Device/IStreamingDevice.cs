@@ -72,7 +72,7 @@ public interface IStreamingDevice : IDevice
 
     /// <summary>
     /// After <see cref="ConfirmSdCardLoggingStoppedAsync"/>: asks the device if the log is, or can be,
-    /// shorter than the recording. The device ends a log by itself (a full card, or a card that failed
+    /// shorter than the recording, or has gaps. The device ends a log by itself (a full card, or a card that failed
     /// or was taken out), and another program that connects ends it too. Null when nothing shows that,
     /// or when the device does not say. Never throws. Downstream addition.
     /// </summary>

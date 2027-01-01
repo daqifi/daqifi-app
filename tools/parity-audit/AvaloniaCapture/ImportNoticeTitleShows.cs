@@ -45,7 +45,7 @@ internal static partial class AvaloniaCapture
                     var problems = new List<string>();
                     foreach (var title in new[]
                              {
-                                 "Import Stopped", "Import Cancelled", "Import Complete", "Partial Import",
+                                 "Import Stopped", "Import Cancelled", "Import Complete", "More Logs to Import", "Partial Import",
                                  "Incomplete Recordings", "Import Failed", "Nothing to Import", "Import Not Finished",
                                  "No Files Imported",
                                  "No CSV Written",

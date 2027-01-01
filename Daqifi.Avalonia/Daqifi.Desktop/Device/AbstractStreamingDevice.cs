@@ -903,8 +903,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
+    /// <summary>
+    /// Set before <see cref="Disconnect"/>, when the user chose to let the device go on with its log on the SD card.
+    /// Otherwise the disconnect ends the log, because Core ends it with the stream.
+    /// </summary>
+    internal bool KeepsSdCardLogOnDisconnect { get; set; }
+
     private void StopStreamingBeforeTeardown()
     {
+        if (KeepsSdCardLogOnDisconnect && IsLoggingToSdCard)
+        {
+            AppLogger.Information($"Device {DeviceSerialNo} goes on with its SD card log after the disconnect.");
+            return;
+        }
+
         try
         {
             StopStreaming();
@@ -2233,12 +2245,14 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             limit.CancelAfter(SdStopConfirmationLimit);
             var stats = await GetConnectedCoreDevice(CoreDeviceForSd).GetStreamStatsAsync(limit.Token).ConfigureAwait(false);
             ulong? cardBytes = stats.Values.TryGetValue("SdBytesWritten", out var bytes) ? bytes : null;
-            var shortLog = run.FindShortLog(stats.TimerIsrCalls, cardBytes, SdLogClock.GetElapsedTime(run.AskedAt));
+            var shortLog = run.FindShortLog(
+                stats.TimerIsrCalls, cardBytes, stats.SdDroppedBytes, stats.TotalBytesStreamed, SdLogClock.GetElapsedTime(run.AskedAt));
             if (shortLog is not null)
             {
                 AppLogger.Warning(
-                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording: {run.Elapsed} at {run.RateHz} Hz, " +
-                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card.");
+                    $"The SD card log of device {DeviceSerialNo} can be shorter than its recording, or have gaps: {run.Elapsed} at {run.RateHz} Hz, " +
+                    $"but since its last start the device counted {stats.TimerIsrCalls} sample times and wrote {cardBytes} bytes to the card. " +
+                    $"It lost {stats.SdDroppedBytes} of {stats.TotalBytesStreamed} bytes, with {stats.SdWriteErrors} write errors.");
             }
 
             return shortLog;

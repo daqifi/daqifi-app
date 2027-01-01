@@ -353,8 +353,9 @@ public sealed class MobileDeviceSheetTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(startSent.Wait(ReleaseTimeout), _shell.Status);
 
-        _shell.DisconnectCommand.Execute(null);
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
         goOn.Set();
+        await disconnect.WaitAsync(TimeSpan.FromSeconds(60));
         await _shell.PendingRelease(MobileShellViewModel.EndpointKey(device)).WaitAsync(TimeSpan.FromSeconds(60));
 
         Assert.False(_shell.IsConnected);
