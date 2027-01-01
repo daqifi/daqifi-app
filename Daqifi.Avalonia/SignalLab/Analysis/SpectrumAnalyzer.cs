@@ -104,6 +104,9 @@ public sealed class SpectrumAnalyzer
     /// <summary>The bins of the newest frame alone, without an average. The next frame changes them.</summary>
     public ReadOnlySpan<double> NewestPower => _newest;
 
+    /// <summary>The power of a band is the sum of its bins divided by this.</summary>
+    internal double NoiseBandwidthBins => _window.NoiseBandwidthBins;
+
     /// <summary>Makes <see cref="NewestPower"/> of <paramref name="samples"/>, and nothing else.</summary>
     /// <returns>The mean, with the weights of the window.</returns>
     public double Transform(ReadOnlySpan<double> samples)

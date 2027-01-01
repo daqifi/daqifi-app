@@ -4,23 +4,12 @@
 #
 # WHY THIS EXISTS
 #
-# Dependabot cannot do it. Its NuGet updater rewrites the lock file only in the
-# directory whose manifest it edited, and every head's lock file records the SHARED
-# library's full transitive closure — Sentry, NLog, EF Core, Daqifi.Core and the rest
-# all appear as `Transitive` entries in Desktop, Android, iOS, AvaloniaCapture and the
-# test project. So a one-line bump in Daqifi.Avalonia/Daqifi.Avalonia.csproj invalidates
-# SIX lock files and Dependabot refreshes one, leaving five stale. Locked mode then fails
-# the other five with:
-#
-#     error NU1004: The project references daqifi.avalonia whose dependencies has
-#     changed. The packages lock file is inconsistent with the project dependencies
-#     so restore can't be run in locked mode.
-#
-# That is not hypothetical: it is what PR #130 and #96 are failing with right now, on
-# the Android and iOS heads both. Any Dependabot PR touching /Daqifi.Avalonia — 23 of
-# the 28 packages managed here — needs a commit from this script before it can go
-# green. See "Why a Dependabot PR that touches /Daqifi.Avalonia needs a lock-file
-# commit" in .github/dependency-updates/README.md.
+# Every project records the whole graph of the shared library: Sentry, NLog, EF Core,
+# Daqifi.Core and the rest are `Transitive` entries in Desktop, Android, iOS, AvaloniaCapture
+# and the test project. So a one-line change in Daqifi.Avalonia/Daqifi.Avalonia.csproj makes
+# all their lock files old, and CI, which restores in locked mode, fails with NU1004. Dependabot
+# refreshes only the lock file of the project that it edits, so its security updates need
+# a commit from this script too.
 #
 # TWO FLAGS ARE LOAD-BEARING, AND ONE IS FORBIDDEN
 #
@@ -109,8 +98,7 @@ echo "SDK ${pinned} via ${DOTNET_BIN}"
 
 # Restoring a net10.0-android36.0 or net10.0-ios project needs its workload, and
 # WITHOUT it restore fails NETSDK1147 rather than degrading — so the lock file simply
-# cannot be regenerated. This is also the reason Dependabot's own updater cannot
-# refresh the Android head's lock file: its image installs SDKs and no workloads.
+# cannot be regenerated.
 # Assert both up front so the failure names the missing workload instead of surfacing
 # 200 lines into a restore.
 missing=()

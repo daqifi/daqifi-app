@@ -306,7 +306,7 @@ This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, s
 
 ![The start page, and a recording that runs](images/user-guide/phone-live.png)
 
-Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
+Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet.
 
 Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
 

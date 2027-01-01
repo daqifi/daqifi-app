@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Input;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.SignalLab;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
@@ -60,6 +61,8 @@ public sealed class MobileShellPlotFeedTests : IDisposable
 
     public void Dispose()
     {
+        // The lab keeps its math channels in the settings that the next test reads.
+        _shell.SignalLab.Math.DeleteAll();
         _shell.Dispose();
         _transport.CloseStream();
         _core.Dispose();
@@ -204,6 +207,45 @@ public sealed class MobileShellPlotFeedTests : IDisposable
         Assert.True(lab.Spectrum.IsFilling);
     }
 
+    /// <summary>The water meter of the ready-made setups showed only its pulses on the phone, and never the flow.</summary>
+    [Fact]
+    public void A_math_channel_has_a_trace_at_the_times_of_its_input()
+    {
+        _shell.SignalLab.Math.Load([new("Double", "AI0 * 2", "#FFFFD54F")]);
+        Assert.Equal(["AI0", "Double"], _shell.Series.Select(s => s.Name));
+        for (var i = 0; i < 50; i++) { Publish(i); }
+        Assert.True(SpinWait.SpinUntil(() => Read(_shell.Series[1]).Count == 50, TimeSpan.FromSeconds(10)));
+        var (input, math) = (Read(_shell.Series[0]), Read(_shell.Series[1]));
+        Assert.Equal(input.Times[..50], math.Times[..50]);
+        Assert.Equal(input.Values[..50].Select(v => v * 2), math.Values[..50]);
+
+        // Hidden, it goes on, so that it has no hole when it shows again.
+        var channel = Assert.Single(_shell.SignalLab.Math.Channels);
+        _shell.SignalLab.Math.ToggleVisibleCommand.Execute(channel);
+        Assert.Equal(["AI0"], _shell.Series.Select(s => s.Name));
+        for (var i = 50; i < 80; i++) { Publish(i); }
+        _shell.SignalLab.Math.ToggleVisibleCommand.Execute(channel);
+        Assert.True(SpinWait.SpinUntil(() => Read(_shell.Series[1]).Count == 80, TimeSpan.FromSeconds(10)));
+
+        // The traces stay after the stop, and the next run starts at zero.
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Equal(2, _shell.Series.Count);
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Equal(["AI0", "Double"], _shell.Series.Select(s => s.Name));
+        Assert.Equal(0, Read(_shell.Series[1]).Count);
+        for (var i = 1000; i < 1010; i++) { Publish(i); }
+        Assert.True(SpinWait.SpinUntil(() => Read(_shell.Series[1]).Count == 10, TimeSpan.FromSeconds(10)));
+        Assert.Equal(0, Read(_shell.Series[1]).Times[0]);
+    }
+
+    /// <summary>A formula with an input that is off waits. It must not have an empty trace.</summary>
+    [Fact]
+    public void A_math_channel_without_its_input_has_no_trace()
+    {
+        _shell.SignalLab.Math.Load([new("Difference", "AI0 - AI1", "#FFFFD54F")]);
+        Assert.Equal(["AI0"], _shell.Series.Select(s => s.Name));
+    }
+
     private void Publish(int sampleNumber) =>
         Analog(0).ActiveSample = new DataSample
         {
@@ -216,9 +258,10 @@ public sealed class MobileShellPlotFeedTests : IDisposable
     private IChannel Analog(int index) =>
         _device.DataChannels.Single(c => c.Type == ChannelType.Analog && c.Index == index);
 
-    private (double[] Values, double[] Times, int Count) Snapshot()
+    private (double[] Values, double[] Times, int Count) Snapshot() => Read(Assert.Single(_shell.Series));
+
+    private static (double[] Values, double[] Times, int Count) Read(ChannelSeries series)
     {
-        ChannelSeries series = Assert.Single(_shell.Series);
         var values = new double[series.Capacity];
         var times = new double[series.Capacity];
         var count = series.CopyTo(values, times);

@@ -30,7 +30,7 @@ public sealed record MathDefinition(string Name, string Formula, string Color, b
 public sealed partial class MathChannelViewModel(MathDefinition definition) : ObservableObject
 {
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Name), nameof(Formula), nameof(Color), nameof(IsVisible), nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(Formula), nameof(Color), nameof(IsVisible), nameof(ToolTipText), nameof(PhoneRowName))]
     private MathDefinition _definition = definition;
 
     /// <summary>The newest value, or a dash.</summary>
@@ -55,6 +55,9 @@ public sealed partial class MathChannelViewModel(MathDefinition definition) : Ob
     public bool HasProblem => Problem.Length > 0;
 
     public string ToolTipText => $"{Name} = {Formula}\n{(HasProblem ? Problem : "Computed live. It is not in the recording.")}\n{Daqifi.Desktop.ViewModels.LegendChannelViewModel.ToggleHint}";
+
+    /// <summary>What a screen reader says for the row on the phone.</summary>
+    public string PhoneRowName => $"{Name}, {Formula}. {(IsVisible ? "On the graph. Hide it" : "Hidden. Show it")}";
 
     /// <summary>The computation, or null while the channel waits for one of its inputs.</summary>
     public MathTask? Task { get; internal set; }

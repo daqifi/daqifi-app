@@ -1,0 +1,68 @@
+"""Compares an exported data file with the CSV export of the same recording, with the libraries that labs use.
+
+    python3 -m pip install h5py scipy
+    python3 check_export.py recording.csv recording.h5
+
+The CSV file must have relative times, commas and all samples. ResearchExporterTests runs this with the Python of
+DAQIFI_PYTHON, also for a recording of two devices.
+"""
+import csv
+import sys
+
+import numpy as np
+
+
+def read_csv(path):
+    """The seconds, and each channel by its column header, with NaN for an empty cell."""
+    with open(path, encoding="utf-8-sig", newline="") as f:
+        header = next(csv.reader(f))
+        data = np.genfromtxt(f, delimiter=",", ndmin=2)
+    return data[:, 0], dict(zip(header[1:], data[:, 1:].T))
+
+
+def read_hdf5(path):
+    """(seconds, values, unit) of each channel, and the text that describes the recording."""
+    import h5py
+
+    channels = []
+    with h5py.File(path, "r") as f:
+        for group in [f] if "time" in f else list(f.values()):
+            for name, column in group.items():
+                if name == "time":
+                    assert column.is_scale
+                    continue
+                assert column.dims[0][0].name == group["time"].name
+                assert column.attrs["kind"] in ("analog", "digital")
+                channels.append((group["time"][:], column[:], column.attrs.get("units")))
+        return channels, dict(f.attrs)
+
+
+def read_matlab(path):
+    from scipy.io import loadmat
+
+    data = loadmat(path, squeeze_me=True, struct_as_record=False)
+    channels = [(np.atleast_1d(data[c.time]), np.atleast_1d(data[c.variable]), c.unit if len(c.unit) else None)
+                for c in np.atleast_1d(data["channels"])]
+    return channels, {name: getattr(data["recording"], name) for name in data["recording"]._fieldnames}
+
+
+READERS = {"h5": read_hdf5, "mat": read_matlab}
+
+
+def main(csv_path, path):
+    seconds, columns = read_csv(csv_path)
+    channels, about = READERS[path.rsplit(".", 1)[1]](path)
+    assert len(channels) == len(columns), (len(channels), len(columns))
+    left = dict(columns)
+    for time, values, unit in channels:
+        has = ~np.isnan(values)
+        match = next((h for h, c in left.items()
+                      if np.array_equal(seconds[~np.isnan(c)], time[has]) and np.array_equal(c[~np.isnan(c)], values[has])), None)
+        assert match, f"no column of the CSV file has the values of a channel with unit {unit}"
+        assert match.endswith(f"({unit})" if unit else "(0/1)"), (match, unit)
+        del left[match]
+    print(f"OK: {len(channels)} channels, {sum(len(v) for _, v, _ in channels)} values, {about}")
+
+
+if __name__ == "__main__":
+    main(*sys.argv[1:])
