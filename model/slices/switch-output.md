@@ -18,7 +18,7 @@ only obeys. So when the app or the connection is gone, nobody looks after the ou
 - INV-OUT-2 — An alarm switches only while the app streams, and only for samples of this stream. Alarms of one output get their samples in the order of time, so the later one wins.
 - INV-OUT-3 — The person chooses the level for the time when nobody looks: LOW, HIGH or keep. It is LOW if the person does not choose. The board gets it before the app ends the stream or the connection, and when the alarm or its channel goes off.
 - INV-OUT-4 — When no sample comes for 5 seconds, the output gets the same level. The next sample starts the alarm again.
-- INV-OUT-5 — When the connection is lost, the board keeps the last level. The app names the output that can still be on. It does not say "off" about an output that it could not reach.
+- INV-OUT-5 — When the connection is lost, the board keeps the last level. The app names the output that can still be on. It does not say "off" about an output that it could not reach, and a board that sends nothing counts as not reached: the app then names the output when it stops looking, or 5 seconds after the first switch that the board did not confirm, and shows its level as unknown until the board sends again.
 - INV-OUT-6 — The alarm says in the list what it does, or why it does not.
 - INV-OUT-7 — An alarm switches an output at most two times in a second.
 
@@ -36,6 +36,7 @@ Check a change against each entry.
 | An alarm gives HIGH above 3 V and switches back | The signal passes 3 V, and comes back | Give HIGH, and then LOW. |
 | The output is HIGH because of an alarm | The person presses STOP or DISCONNECT, or quits | Give the chosen level first. Then end. |
 | The output is HIGH because of an alarm | The cable comes out | Say that the output can still be HIGH. |
+| The output is HIGH because of an alarm, and the board sends nothing for more than a second | The person presses STOP or DISCONNECT | Give LOW. Say that the output can still be HIGH. |
 | The output is HIGH because of an alarm | The app crashes, and the person starts a stream later | The board kept HIGH. The first sample of the new stream corrects it. |
 | The person set the pin to input after the alarm was made | The signal passes the limit | Send nothing. Say that the pin is an input. |
 | One alarm gives LOW above 3 V, another one HIGH below 2 V, on one output | Samples of both come at one time | The later sample decides. |

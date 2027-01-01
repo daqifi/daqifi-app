@@ -29,6 +29,9 @@ internal sealed class OutputRuleTask(
     /// <summary>The time stamp before which no level comes out.</summary>
     private long _heldUntil;
 
+    /// <summary>The time stamp just before the last samples were looked at.</summary>
+    private long _seenAt;
+
     /// <summary>
     /// No sample came since the last level for silence. The link is possibly dead, so nobody knows if the board got it.
     /// </summary>
@@ -40,6 +43,7 @@ internal sealed class OutputRuleTask(
         lock (_gate)
         {
             foreach (var source in _sources) { source.Position = engine.RingOf(source.Signal).Written; }
+            _seenAt = Stopwatch.GetTimestamp();
             _run = new OutputRuleSet(rules.Select(r => r.Rule), silence);
             _level = null;
             IsSilent = false;
@@ -79,7 +83,9 @@ internal sealed class OutputRuleTask(
         lock (_gate)
         {
             if (_run is not { } run) { return; }
+            var before = Stopwatch.GetTimestamp();
             var hasSamples = AddSamples(engine, run);
+            if (hasSamples) { _seenAt = before; }
             KeepWorkerAwake();
             var now = Stopwatch.GetTimestamp();
             if (hasSamples && IsSilent)
@@ -93,7 +99,8 @@ internal sealed class OutputRuleTask(
             if (now < _heldUntil) { return; }
             if (run.TakeLevel() is not { } level) { return; }
             _level = level;
-            IsSilent = !hasSamples;
+            // A level can also come out between two samples, when the minimum time between two switches held it back.
+            IsSilent = !hasSamples && Stopwatch.GetElapsedTime(_seenAt) >= silence;
         }
 
         changed();
