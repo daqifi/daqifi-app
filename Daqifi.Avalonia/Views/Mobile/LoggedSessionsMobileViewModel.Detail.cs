@@ -28,15 +28,17 @@ public partial class LoggedSessionsMobileViewModel
 
     private void ForgetViewerDetail()
     {
-        if (_viewerDetailCts is { } running)
-        {
-            running.Cancel();
-            _viewerDetailCts = null;
-            IsViewerRefining = false;
-        }
-
+        StopViewerDetailRead();
         _viewerDetail = null;
         _wholeLines = null;
+    }
+
+    private void StopViewerDetailRead()
+    {
+        if (_viewerDetailCts is not { } running) { return; }
+        running.Cancel();
+        _viewerDetailCts = null;
+        IsViewerRefining = false;
     }
 
     /// <summary>The app has read the whole session.</summary>
@@ -67,15 +69,16 @@ public partial class LoggedSessionsMobileViewModel
     {
         // Without the means, the app still reads the whole session for the plot. It comes back here after that.
         if (_viewerIsExact || _viewerMeans is null || _viewedSession is not { } session || _viewerOrigin is not { } origin || Repo() is not { } repository
-            || ((IComparedPlot)this).OpenTime is not { } all || (_viewerDetail is { } old && old.From == from && old.To == to))
+            || ((IComparedPlot)this).OpenTime is not { } all)
         {
             return;
         }
 
+        // First, because back at the range that the lines have, the read of another one must not replace it.
+        StopViewerDetailRead();
+        if (_viewerDetail is { } old && old.From == from && old.To == to) { return; }
+
         _wholeLines ??= ViewerChannels.ToDictionary(item => (item.DeviceSerialNo, item.ChannelName), item => PointsOf(item).ToList());
-        _viewerDetailCts?.Cancel();
-        _viewerDetailCts = null;
-        IsViewerRefining = false;
         if (!((to - from) / (all.To - all.From) * VIEWER_PARTS < VIEWER_DETAIL_PARTS / 2) || to < all.From || from > all.To)
         {
             if (_viewerDetail is not null) { DrawWith(null); }

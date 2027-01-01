@@ -142,6 +142,33 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         }
     }
 
+    /// <summary>The user zooms elsewhere and comes back before the read of the other range ends.</summary>
+    [Fact]
+    public async Task A_late_read_on_the_phone_does_not_replace_the_range_that_shows_again()
+    {
+        using var contexts = new HeldContexts(session.Database);
+        contexts.LetGo();
+        var (viewer, readEverySample) = OpenPhoneViewer(session.Database, contexts);
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.ShowEverySample(readEverySample());
+        await viewer.ViewerDetailRead;
+
+        contexts.Hold();
+        ZoomPhone(viewer, 200_000, 200_050);
+        viewer.OnViewerSettled();
+        var late = viewer.ViewerDetailRead;
+        Assert.True(viewer.IsViewerRefining);
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.OnViewerSettled();
+        Assert.False(viewer.IsViewerRefining);
+        contexts.LetGo();
+        await late;
+
+        var line = viewer.ViewerChannels.First(channel => channel.ChannelName == "AI0").ActualSeries;
+        Assert.Equal(51, Drawn(line).Count(point => point.X is >= 100_000 and <= 100_050));
+        Assert.False(viewer.IsViewerRefining);
+    }
+
     [Fact]
     public async Task A_zoom_on_the_phone_shows_every_sample_of_the_compared_session_too()
     {
@@ -193,9 +220,10 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         static List<DataPoint> Fix(List<DataPoint> points) => points.FindAll(point => point.X != 50);
     }
 
-    private static (LoggedSessionsMobileViewModel Viewer, Func<LoggedSessionsMobileViewModel.EverySample> ReadEverySample) OpenPhoneViewer(string path)
+    private static (LoggedSessionsMobileViewModel Viewer, Func<LoggedSessionsMobileViewModel.EverySample> ReadEverySample) OpenPhoneViewer(
+        string path, IDbContextFactory<LoggingContext>? contexts = null)
     {
-        var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
+        var repository = new SessionDataRepository(contexts ?? TestDatabase.Contexts(path), new RecordingAppLogger());
         var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
         typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
         var opened = Stored(path);
