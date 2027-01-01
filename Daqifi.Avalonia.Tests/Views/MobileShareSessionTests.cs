@@ -260,6 +260,35 @@ public sealed class MobileShareSessionTests : IDisposable
     }
 
     [Theory]
+    [InlineData("csv")]
+    [InlineData("xlsx")]
+    [InlineData("h5")]
+    public async Task Share_WhenTheStorageIsFull_SaysSoAndDoesNotSendTheUserToExport(string extension)
+    {
+        var session = Seed(1, "Session_1", timestamps: 3);
+        var full = new FullStorage();
+        var appLogs = await OpenAsync();
+        appLogs.NewExporter = () => new OptimizedLoggingSessionExporter(full);
+        appLogs.NewWorkbookExporter = () => new WorkbookExporter(full);
+        appLogs.NewResearchExporter = () => new ResearchExporter(full);
+        appLogs.FileTypeResolver = _ => Task.FromResult<ExportFileType?>(ExportFileType.All.Single(type => type.Extension == extension));
+
+        await (extension == "xlsx" ? appLogs.OpenInSpreadsheetCommand : appLogs.ShareSessionCommand).ExecuteAsync(session);
+
+        Assert.Empty(_sharer.Shares);
+        Assert.Empty(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
+        Assert.Equal("There isn't enough free storage for this file, so nothing was shared. Free some storage, and try again.", appLogs.StatusMessage);
+        Assert.False(appLogs.IsBusy);
+    }
+
+    /// <summary>Fails as a write to a full storage does, in the middle of the work of an exporter.</summary>
+    private sealed class FullStorage : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() =>
+            throw new IOException("No space left on device", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+    }
+
+    [Theory]
     [InlineData(false, "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.")]
     [InlineData(true, "Couldn't make the spreadsheet. Try again, or use Export.")]
     public async Task Share_WhenThePlatformGivesNoFolder_SaysSoAndIsNoLongerBusy(bool asWorkbook, string message)
