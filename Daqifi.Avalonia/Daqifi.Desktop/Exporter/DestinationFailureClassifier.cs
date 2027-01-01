@@ -72,6 +72,43 @@ internal static class DestinationFailureClassifier
     }
 
     /// <summary>
+    /// What to tell the user when the file became longer than its drive allows, or null for another failure. Most USB sticks
+    /// and memory cards are FAT32, which takes no file over 4 GB. A recording of a few hours can be longer as a file.
+    /// </summary>
+    /// <remarks>
+    /// On macOS and Linux .NET raises an <see cref="ArgumentOutOfRangeException"/> for this (measured with a limit on the file
+    /// size). Windows calls it a full disk, also when much space is free; that is from its documentation and is not measured.
+    /// </remarks>
+    /// <param name="driveOf">Gives the format and the free bytes of the drive that has the folder. A test gives its own.</param>
+    internal static string? DescribeTooLong(Exception ex, string filepath, Func<string, (string Format, long FreeBytes)>? driveOf = null)
+    {
+        const long longestFile = 1L << 32;
+        const int ERROR_FILE_TOO_LARGE = unchecked((int)0x800700DF);
+        var isFull = IsDiskFull(ex);
+        if (!isFull && ex is not ArgumentOutOfRangeException && !(OperatingSystem.IsWindows() && ex.HResult == ERROR_FILE_TOO_LARGE)) { return null; }
+
+        try
+        {
+            var (format, free) = (driveOf ?? DriveOf)(Path.GetDirectoryName(Path.GetFullPath(filepath))!);
+            // The part of the file that was written is deleted by now. So a drive that was full has less space than that.
+            if (format.ToUpperInvariant() is not ("FAT" or "FAT32" or "VFAT" or "MSDOS") || (isFull && free < longestFile)) { return null; }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException)
+        {
+            return null;
+        }
+
+        return $"Could not write '{Path.GetFileName(filepath)}' — this drive takes no file over 4 GB, because its format is FAT32. "
+               + "Choose another drive, or export averages to make the file smaller.";
+    }
+
+    private static (string Format, long FreeBytes) DriveOf(string folder)
+    {
+        var drive = new DriveInfo(folder);
+        return (drive.DriveFormat, drive.AvailableFreeSpace);
+    }
+
+    /// <summary>
     /// Turns a file-access failure into a message that tells the user what to do about it.
     /// </summary>
     /// <param name="ex">The failure to describe.</param>

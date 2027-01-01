@@ -91,6 +91,28 @@ public sealed class DestinationFailureClassifierTests
             message);
     }
 
+    /// <summary>A USB stick with FAT32 can have much space and still refuse a file over 4 GB.</summary>
+    [Theory]
+    [InlineData("FAT32", 50, true, true)]
+    [InlineData("msdos", 50, false, true)]
+    [InlineData("vfat", 1, false, true)]
+    [InlineData("FAT32", 1, true, false)]
+    [InlineData("exFAT", 50, true, false)]
+    [InlineData("NTFS", 50, false, false)]
+    public void A_file_that_is_too_long_for_FAT32_is_not_a_full_disk(string format, int freeGigabytes, bool isCalledFull, bool isTooLong)
+    {
+        // The second one is what .NET raises on macOS and Linux.
+        Exception failure = isCalledFull ? DiskFull() : new ArgumentOutOfRangeException("value", "Specified file length was too large for the file system.");
+        var file = Path.Combine(Path.GetTempPath(), "Big B.csv");
+        var message = DestinationFailureClassifier.DescribeTooLong(failure, file, _ => (format, freeGigabytes * (1L << 30)));
+        Assert.Equal(
+            isTooLong
+                ? "Could not write 'Big B.csv' — this drive takes no file over 4 GB, because its format is FAT32. Choose another drive, or export averages to make the file smaller."
+                : null,
+            message);
+        Assert.Null(DestinationFailureClassifier.DescribeTooLong(new IOException("Input/output error"), file, _ => ("FAT32", long.MaxValue)));
+    }
+
     /// <summary>What the runtime raises for a write to a full disk on this host.</summary>
     private static IOException DiskFull() =>
         new("No space left on device", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
