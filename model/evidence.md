@@ -36,7 +36,7 @@ fix changes this file only, and never the text that a person approved.
 | INV-OUT-2 | Yes | `AlarmOutputTests.WithoutAStream_NothingIsSent`, `AlarmOutputTests.TwoAlarmsOnOneOutput_SeeTheSamplesInTheOrderOfTime` |
 | INV-OUT-3 | Yes | `AlarmOutputTests.StreamStops_TheOutputGetsItsLevelForThat_AndNothingComesAfterIt`, `AlarmOutputTests.AlarmThatStopsLooking_LetsTheOutputGo`. Phone: a test with the simulated board, `OnThePhone_TheBoardGetsTheLastLevel_BeforeTheConnectionEnds`. Several boards on the phone: `MobileShellSeveralDevicesTests.An_alarm_switches_the_output_of_each_device_and_lets_it_go_at_the_end`. |
 | INV-OUT-4 | Yes | `AlarmOutputTests.SilentStream_SwitchesTheOutputOff_AndTheNextSampleStartsAgain` |
-| INV-OUT-5 | Yes | `AlarmOutputTests.LostConnection_TellsThatTheOutputCanBeOn`, `AlarmOutputTests.SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample` |
+| INV-OUT-5 | Yes | `AlarmOutputTests.LostConnection_TellsThatTheOutputCanBeOn`, `AlarmOutputTests.SilenceBeforeTheLostConnection_TellsItToo_ButNotAfterANewSample`. A silent board: `AlarmOutputTests.BoardThatIsSilentAtTheEnd_TellsThatTheOutputCanBeOn`, `AlarmOutputTests.LevelForSilence_IsToldAtOnceAndShownAsUnknown_UntilTheBoardSendsAgain`, `AlarmOutputTests.AlarmThatSwitchesBackOnASilentBoard_TellsItAfterSomeSeconds`, `AlarmOutputTests.AlarmThatGoesOnSwitchingASilentBoard_TellsItOneTime_AndTheLevelThatCanStayOnAtTheEnd`, `AlarmOutputTests.ConnectionLostBeforeTheNextFrame_TellsThatTheOutputCanBeOn`, `AlarmOutputTests.BoardThatSends_IsNotCalledStillOn`. A link that died less than a second before the stop is not seen. |
 | INV-OUT-6 | Yes | `AlarmOutputTests.Alarm_SwitchesTheOutput_AndBack`, `AlarmOutputTests.Input_IsNeverMadeAnOutput_AndTheRowSaysWhy` |
 | INV-OUT-7 | Partly | daqifi-core keeps it (`OutputRuleSet`) and tests it there. |
 | INV-IMP-1 | Yes | `SdCardImportDeviceDisconnectTests.An_import_never_deletes_the_log_on_the_card` |
@@ -64,6 +64,17 @@ fix changes this file only, and never the text that a person approved.
 | INV-UPD-6 | Yes | `FirmwareUpdateOutcomeTests.The_success_dialog_names_the_version_from_the_post_restart_reply`, `FirmwareUpdateOutcomeTests.The_success_dialog_says_unknown_when_the_reply_has_no_version` |
 | INV-UPD-7 | Yes | `FirmwareUpdateOutcomeTests.Erased_settings_are_named_in_the_dialog_and_the_notification`, `FirmwareUpdateOutcomeTests.On_factory_wifi_an_erased_calibration_or_name_is_said`, `FirmwareUpdateOutcomeTests.Unknown_settings_give_the_cautious_text` |
 | INV-UPD-8 | Yes | `QuitDuringRunTests.Cancel_keeps_a_firmware_update_running`, `QuitDuringRunTests.Stop_and_quit_ends_a_firmware_update_first_and_then_disconnects_its_device`, `QuitDuringRunTests.An_update_that_does_not_end_cannot_block_the_quit` |
+| INV-AI-1 | No | Not built yet. The document is a proposal. |
+| INV-AI-2 | No | Not built yet. The document is a proposal. |
+| INV-AI-3 | No | Not built yet. The document is a proposal. |
+| INV-AI-4 | No | Not built yet. The document is a proposal. |
+| INV-AI-5 | No | Not built yet. The document is a proposal. |
+| INV-AI-6 | No | Not built yet. The document is a proposal. |
+| INV-AI-7 | No | Not built yet. The document is a proposal. |
+| INV-AI-8 | No | Not built yet. The document is a proposal. |
+| INV-AI-9 | No | Not built yet. The document is a proposal. |
+| INV-AI-10 | No | Not built yet. The document is a proposal. |
+| INV-AI-11 | No | Not built yet. The document is a proposal. |
 
 ## Findings
 

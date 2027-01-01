@@ -633,11 +633,11 @@
 				        HorizontalAlignment="Left" MinHeight="44" Padding="14,0" Margin="0,8,0,8"
 				        FontSize="{DynamicResource FontSizeSmall}"
 				        AutomationProperties.Name="{Binding ConnectedDeviceName, StringFormat='Back to {0}'}">
-					<StackPanel Orientation="Horizontal" Spacing="6">
-						<i:Icon Value="mdi-arrow-left" FontSize="16" VerticalAlignment="Center" />
+					<DockPanel>
+						<i:Icon DockPanel.Dock="Left" Value="mdi-arrow-left" FontSize="16" VerticalAlignment="Center" Margin="0,0,6,0" />
 						<TextBlock Text="{Binding ConnectedDeviceName, StringFormat='Back to {0}'}" VerticalAlignment="Center"
 						           TextTrimming="CharacterEllipsis" />
-					</StackPanel>
+					</DockPanel>
 				</Button>
 
 				<!-- Scan only while disconnected. While connected the device list is hidden, so a scan

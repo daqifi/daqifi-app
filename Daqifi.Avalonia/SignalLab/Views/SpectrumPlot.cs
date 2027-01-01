@@ -18,7 +18,7 @@ public sealed class SpectrumPlot : LabPlot
 {
     public static readonly StyledProperty<SpectrumFrame?> FrameProperty = AvaloniaProperty.Register<SpectrumPlot, SpectrumFrame?>(nameof(Frame));
     public static readonly StyledProperty<bool> IsDecibelsProperty = AvaloniaProperty.Register<SpectrumPlot, bool>(nameof(IsDecibels), true);
-    public static readonly StyledProperty<bool> IsLogFrequencyProperty = AvaloniaProperty.Register<SpectrumPlot, bool>(nameof(IsLogFrequency));
+    public static readonly StyledProperty<FrequencyRange> RangeProperty = AvaloniaProperty.Register<SpectrumPlot, FrequencyRange>(nameof(Range));
 
     private const int MostPeakLabels = 5;
 
@@ -31,16 +31,25 @@ public sealed class SpectrumPlot : LabPlot
 
     static SpectrumPlot()
     {
-        AffectsRender<SpectrumPlot>(FrameProperty, IsDecibelsProperty, IsLogFrequencyProperty);
+        AffectsRender<SpectrumPlot>(FrameProperty, IsDecibelsProperty, RangeProperty);
         IsDecibelsProperty.Changed.AddClassHandler<SpectrumPlot>((plot, _) => plot._range.Reset());
         TraceProperty.Changed.AddClassHandler<SpectrumPlot>((plot, _) => plot._range.Reset());
+        RangeProperty.Changed.AddClassHandler<SpectrumPlot>((plot, _) => plot._range.Reset());
     }
 
     public SpectrumFrame? Frame { get => GetValue(FrameProperty); set => SetValue(FrameProperty, value); }
 
     public bool IsDecibels { get => GetValue(IsDecibelsProperty); set => SetValue(IsDecibelsProperty, value); }
 
-    public bool IsLogFrequency { get => GetValue(IsLogFrequencyProperty); set => SetValue(IsLogFrequencyProperty, value); }
+    /// <summary>The frequencies to show.</summary>
+    public FrequencyRange Range { get => GetValue(RangeProperty); set => SetValue(RangeProperty, value); }
+
+    private bool IsLogFrequency => Range.IsLog;
+
+    /// <summary>The bins that the axis has, without 0 Hz on a logarithmic one, and one more at each end so that the curve goes to the edges.</summary>
+    private static (int First, int Last) BinsOf(SpectrumFrame frame, FrequencyScale axis) => (
+        Math.Max(axis.IsLog ? 1 : 0, (int)Math.Floor(axis.FromHz / frame.BinWidthHz)),
+        Math.Min(frame.Power.Count - 1, (int)Math.Ceiling(axis.ToHz / frame.BinWidthHz)));
 
     protected override void Draw(DrawingContext context)
     {
@@ -59,7 +68,8 @@ public sealed class SpectrumPlot : LabPlot
     private void FitRange(SpectrumFrame frame)
     {
         var highest = 0.0;
-        for (var i = 1; i < frame.Power.Count; i++) { highest = Math.Max(highest, frame.Power[i]); }
+        var (first, last) = BinsOf(frame, AxisOf(frame));
+        for (var i = Math.Max(1, first); i <= last; i++) { highest = Math.Max(highest, frame.Power[i]); }
         double low = 0, high;
         if (IsDecibels)
         {
@@ -79,6 +89,8 @@ public sealed class SpectrumPlot : LabPlot
         _range.Fit(low, high, NowSeconds);
     }
 
+    private FrequencyScale AxisOf(SpectrumFrame frame) => Range.Of(frame.MaximumHz, frame.BinWidthHz);
+
     private string DecibelUnit => $"dB{Unit}";
 
     private void DrawGrid(DrawingContext context, SpectrumFrame frame, Map map)
@@ -94,12 +106,12 @@ public sealed class SpectrumPlot : LabPlot
             DrawValueLine(context, map.Area, map.YOfAxis(value), name, withLine: value > _range.Low);
         }
 
-        DrawPlaces(context, map.Area, FrequencyLines(frame, map).Select(line => (map.X(line.Hz), ShortFrequency(line.Hz), line.IsStrong)));
+        DrawPlaces(context, map.Area, FrequencyLines(map).Select(line => (map.X(line.Hz), ShortFrequency(line.Hz), line.IsStrong)));
     }
 
-    private IEnumerable<(double Hz, bool IsStrong)> FrequencyLines(SpectrumFrame frame, Map map) => IsLogFrequency
-        ? AxisScale.LogLines(frame.BinWidthHz, frame.MaximumHz)
-        : AxisScale.Lines(0, frame.MaximumHz, AxisScale.Step(frame.MaximumHz, (int)(map.Area.Width / 90))).Select(hz => (hz, false));
+    private IEnumerable<(double Hz, bool IsStrong)> FrequencyLines(Map map) => IsLogFrequency
+        ? AxisScale.LogLines(map.Axis.FromHz, map.Axis.ToHz)
+        : AxisScale.Lines(map.Axis.FromHz, map.Axis.ToHz, AxisScale.Step(map.Axis.ToHz - map.Axis.FromHz, (int)(map.Area.Width / 90))).Select(hz => (hz, false));
 
     internal static string ShortFrequency(double hz) => hz >= 1000
         ? $"{(hz / 1000).ToString("0.###", CultureInfo.CurrentCulture)} kHz"
@@ -110,7 +122,8 @@ public sealed class SpectrumPlot : LabPlot
         // The bins of one pixel column become its highest one.
         _points.Clear();
         var column = double.NaN;
-        for (var bin = IsLogFrequency ? 1 : 0; bin < frame.Power.Count; bin++)
+        var (first, last) = BinsOf(frame, map.Axis);
+        for (var bin = first; bin <= last; bin++)
         {
             var point = new Point(map.X(bin * frame.BinWidthHz), map.Y(frame.Power[bin]));
             var itsColumn = Math.Floor(point.X);
@@ -151,7 +164,7 @@ public sealed class SpectrumPlot : LabPlot
         foreach (var peak in frame.Peaks)
         {
             if (shown == MostPeakLabels) { return; }
-            if (IsLogFrequency && peak.FrequencyHz < frame.BinWidthHz) { continue; }
+            if (peak.FrequencyHz < map.Axis.FromHz || peak.FrequencyHz > map.Axis.ToHz) { continue; }
             var at = new Point(map.X(peak.FrequencyHz), Math.Clamp(map.Y(peak.Rms * peak.Rms), map.Area.Top, map.Area.Bottom));
             var label = Layout(PeakLine.FrequencyOf(peak, frame), LabelFontSize, TextBrush);
             var chip = ChipFor(label, new Point(at.X - label.Width / 2 - 6, at.Y - label.Height - 13), map.Area);
@@ -166,8 +179,9 @@ public sealed class SpectrumPlot : LabPlot
     private void DrawReadout(DrawingContext context, SpectrumFrame frame, Map map, Point pointer, List<Rect> taken)
     {
         // The highest bin close to the pointer, so the user need not hit a peak exactly.
-        var from = Math.Max(IsLogFrequency ? 1 : 0, (int)Math.Floor(map.Hz(pointer.X - 6) / frame.BinWidthHz));
-        var to = Math.Min(frame.Power.Count - 1, (int)Math.Ceiling(map.Hz(pointer.X + 6) / frame.BinWidthHz));
+        var (first, last) = BinsOf(frame, map.Axis);
+        var from = Math.Max(first, (int)Math.Floor(map.Hz(pointer.X - 6) / frame.BinWidthHz));
+        var to = Math.Min(last, (int)Math.Ceiling(map.Hz(pointer.X + 6) / frame.BinWidthHz));
         if (from > to) { return; }
         var bin = from;
         for (var i = from; i <= to; i++) { if (frame.Power[i] > frame.Power[bin]) { bin = i; } }
@@ -190,18 +204,13 @@ public sealed class SpectrumPlot : LabPlot
     {
         private readonly double _low;
         private readonly double _high;
-        private readonly double _fromHz;
-        private readonly double _toHz;
         private readonly bool _isDecibels;
-        private readonly bool _isLog;
 
         public Map(SpectrumPlot plot, SpectrumFrame frame)
         {
             _isDecibels = plot.IsDecibels;
-            _isLog = plot.IsLogFrequency;
+            Axis = plot.AxisOf(frame);
             (_low, _high) = (plot._range.Low, plot._range.High);
-            _fromHz = _isLog ? frame.BinWidthHz : 0;
-            _toHz = frame.MaximumHz;
             var widest = _isDecibels ? "-140" : LabFormat.Value(_high * 0.888, plot.Unit);
             var brush = plot.AxisBrush;
             var width = plot.Layout(widest, AxisFontSize, brush).Width;
@@ -212,13 +221,11 @@ public sealed class SpectrumPlot : LabPlot
 
         public Rect Area { get; }
 
-        public double X(double hz) => Area.Left + Area.Width * (_isLog ? Math.Log(hz / _fromHz) / Math.Log(_toHz / _fromHz) : hz / _toHz);
+        public FrequencyScale Axis { get; }
 
-        public double Hz(double x)
-        {
-            var part = (x - Area.Left) / Area.Width;
-            return _isLog ? _fromHz * Math.Pow(_toHz / _fromHz, part) : part * _toHz;
-        }
+        public double X(double hz) => Area.Left + Area.Width * Axis.PartOf(hz);
+
+        public double Hz(double x) => Axis.Hz((x - Area.Left) / Area.Width);
 
         /// <summary>The place of a power (rms²). It can be outside the area.</summary>
         public double Y(double power) => YOfAxis(_isDecibels

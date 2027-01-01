@@ -202,6 +202,7 @@ internal static partial class AvaloniaCapture
                 CheckFirmwareBusyCover(); // BusyCoverBlocksInput.cs (#1404)
                 // After the dialogs, so that no screen above is downstream of the posed notice.
                 CheckRecordingNoticeFits(desktop.MainWindow);
+                CheckNoticeTextWraps(desktop.MainWindow); // NoticeTextWraps.cs
                 CheckRecordingShowsOnEveryPane(desktop.MainWindow);
                 CheckDesktopQuestions(desktop.MainWindow); // QuestionsHoldInput.cs (#1425)
                 CheckDesktopToolTips(desktop.MainWindow); // ToolTipsClearOfPointer.cs (#1460)
@@ -667,7 +668,7 @@ internal static partial class AvaloniaCapture
     // only grows while one series list is shown. Then it streams one digital input with no analog one,
     // which was an empty grey box (#1313), and sets of digital inputs with gaps in their numbers: each
     // must have its name in the legend or at its lane (review of PR #1338, LivePlot.NamedLanes). Each
-    // analog input must have its name in the legend too, or be counted as "+N more" in a low window (#1351). It
+    // analog input must have its name in the legend too, or be counted as "+N more" in a low window or on a phone on its side (#1351). It
     // saves no screen, and it puts the view model, the text size and the window size back.
     private static void CheckLegendKeepsTraces(MobileMainView mobile, Window host)
     {
@@ -728,7 +729,7 @@ internal static partial class AvaloniaCapture
                     for (var k = 0; k < 5; k++) { redraw.Invoke(shell, [true]); Pump(); Encode(host); }
                     // In a low window the legend says how many analog names it leaves out (#1351).
                     ok &= plot.NamedAnalogInputs + plot.UnnamedAnalogInputs == analog && (analog == 0 || plot.NamedAnalogInputs > 0)
-                        && (height < 300 || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
+                        && (height < 300 || width > height || plot.UnnamedAnalogInputs == 0) && plot.TracesHeight >= 1 && (plot.TooNarrow
                         ? width <= 240
                         : plot.NamedLanes == digital && plot.TracesWidth >= 39);
                     seen.Add(string.Create(CultureInfo.InvariantCulture,
@@ -1272,8 +1273,9 @@ internal static partial class AvaloniaCapture
         vm.StallWarning = stallWarning;
         vm.Status = stallWarning;
         // A long sample count: a notice drawn beside it would cover it.
-        var totalSamples = typeof(MobileShellViewModel).GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
-        totalSamples.SetValue(vm, 9_625_280L);
+        var counter = typeof(MobileShellViewModel).GetField("_samples", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(vm)!;
+        var totalSamples = counter.GetType().GetField("_totalSamples", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        totalSamples.SetValue(counter, 9_625_280L);
         for (var channel = 0; channel < 16; channel++)
         {
             var series = new Daqifi.Avalonia.Services.ChannelSeries($"AI{channel}", 0xFF3B82F6u, 600);
@@ -1516,7 +1518,7 @@ internal static partial class AvaloniaCapture
             vm.RateNotice = "";
             vm.StallWarning = "";
             vm.Status = savedStatus;
-            totalSamples.SetValue(vm, 0L);
+            totalSamples.SetValue(counter, 0L);
             showRateOnPicker.Invoke(vm, [pickedRate]);
             vm.IsRecording = false;
             vm.IsStreaming = false;
@@ -1557,12 +1559,12 @@ internal static partial class AvaloniaCapture
             "Recording could not start: the app could not write to its logged-data database. Free some storage space and try again. The stream continues."),
         // A save that is not confirmed while the stream runs gets the short text, which must hold
         // in the portrait banner's two lines (review of PR #1191).
-        new("unconfirmed", Recording: false, Saving: false, Saved: false, MobileShellViewModel.UnconfirmedSaveWhileStreaming),
-        new(StorageStop, Recording: false, Saving: false, Saved: false, MobileShellViewModel.StoppedForStorageWhileStreaming),
+        new("unconfirmed", Recording: false, Saving: false, Saved: false, RecordingResultNotice.UnconfirmedSaveWhileStreaming),
+        new(StorageStop, Recording: false, Saving: false, Saved: false, RecordingResultNotice.StoppedForStorageWhileStreaming),
         new(StorageStop + ", unconfirmed", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopNotConfirmedWhileStreaming),
+            RecordingResultNotice.StorageStopNotConfirmedWhileStreaming),
         new(StorageStop + ", no samples", Recording: false, Saving: false, Saved: false,
-            MobileShellViewModel.StorageStopWithoutSamplesWhileStreaming),
+            RecordingResultNotice.StorageStopWithoutSamplesWhileStreaming),
         new("no recording", Recording: false, Saving: false, Saved: false, ""),
     ];
 

@@ -29,6 +29,8 @@ device, the button is there when you have kept captures. The button with the bel
 | Which frequencies are in the signal? Is there hum of 50 or 60 Hz? | Spectrum |
 | How pure is this sine? | Spectrum: THD and SNR |
 | When did this frequency come, and does it move? | Spectrum: TIME |
+| How strong is the vibration or the sound from 10 to 100 Hz? | Bands, in Logged Data |
+| Does this peak move or grow, and was it there last month? | Peaks, in Logged Data |
 | How much noise is there? What is the mean and the RMS value? | Histogram |
 | What did the signal do when it went through a level? | Capture |
 | How long is it from here to there? What is the difference? | Cursors |
@@ -52,6 +54,8 @@ device, the button is there when you have kept captures. The button with the bel
 - `TIME` shows how the spectrum changes: the time to the right, the frequency up, and a bright colour for a high level. It has the
   last 30 seconds of a live signal, or the part of a recording that the plot above shows. An empty strip means that samples are
   missing. On a phone, press `dB` two times.
+- **FROM** and **TO** in the settings show a part of the frequencies. Use them with `TIME` to see two tones that are near to each other,
+  for example 100 to 140 Hz, and use more samples in a frame too.
 - Point at the curve to read one place. For the height of a peak use the list: it is more exact than the pointer.
 
 The window is in the settings of the spectrum:
@@ -112,6 +116,10 @@ Press **+** beside **MATH** and write a formula with the names of the channels, 
   `AI0 - AI4`: at 1,000 Hz, 50 Hz leaves up to 31 % of the signal, 5 Hz leaves 3 %, and a slow temperature leaves nothing that
   you can see. Two of the other inputs are at most 0.14 ms apart. The editor says it when a formula mixes the two groups. See
   [how exact the numbers are](signal-lab-accuracy.md#the-moment-of-a-sample).
+- `freq(AI0, 1, 2)` gives the frequency in Hz of the pulses on AI0. A pulse counts when the signal comes from below 1 and
+  goes above 2. Use it for a flow meter, a fan or a speed sensor: a water meter with 7.5 Hz for each liter a minute is
+  `freq(AI0, 1, 2.3) / 7.5`. The value is the mean of the last second, and 0 after ten seconds with no pulse. Sample at
+  least four times as fast as the pulses come. With fewer than three samples for a pulse there is no result.
 - A recording has the channels, and not the result.
 - When you delete a math channel, its alarms go too. The app asks first.
 
@@ -151,6 +159,7 @@ For a heater, make two alarms on one sensor, both with **Keep it** after the ala
 Open a recording and press the same button above its plot. The lab looks at the part that the plot shows. Zoom in,
 and the numbers are of what you see. With cursors, they are of the part between them.
 
+- **BANDS** shows the level in octaves, third-octaves or your own bands. See [below](#bands).
 - **CAPTURE** finds each trigger of the recording. The two arrows go from one to the next.
 - **LIMITS** lists each time that the signal was past a level: when, for how long, and how far. Click on a
   row to see the place on the plot. On a phone, then press **PLOT**, which closes the lab. Open it again for the next row.
@@ -167,6 +176,55 @@ recording. The app keeps your tests, and the next recording gets the one that yo
 ![A recording that does not pass a test](images/signal-lab/test.png)
 
 The lab shows a recording again as you left it.
+
+### Bands
+
+A machine or a sound has many frequencies that come and go. A band puts those that are near to each other into one number, which is
+easier to follow than each peak.
+
+1. Select **BANDS**. Each bar is the mean level of one band in the part that the plot shows. The white line above it is the
+   highest level that the band had.
+2. Click on a bar or a row. The lower graph shows how the level of that band changes with time.
+3. In the settings, choose **Octave**, **Third-octave** or **My bands**. Write your bands with a semicolon between them, for
+   example `10-100; 100-400`.
+4. `LINEAR` shows the RMS value in the unit of the channel. `dB` needs a value that is 0 dB. It is 1 until you write another one
+   in the settings. For a microphone that is set up in Pa, use 0.00002.
+
+**EXPORT CSV** in the settings writes the table to a file. The line **ALL** is the whole signal without its mean value.
+
+- A slow band needs a longer part of the recording. At 1,000 Hz the lowest third-octave is 0.63 Hz, and it needs more than a
+  minute without a gap. Zoom out when a band is missing.
+- The highest band ends below half of the sample rate: at 1,000 Hz, that is the third-octave of 400 Hz and the octave of 250 Hz.
+- Something faster than half of the sample rate shows in a wrong, lower band. See [false peaks](#spectrum).
+- The highest level is over one frame, and the line above the lower graph says how long that is. A knock that is shorter shows lower
+  than it was.
+- This is not a certified sound level meter, and no standard was tested. There is no A weighting. The numbers are as good as
+  your sensor and its setup in the app.
+
+### Peaks
+
+A peak that grows or moves can be the first sign of a worn bearing or a loose part. This tool follows each peak through the recording, and
+compares it with an earlier recording.
+
+1. Select **PEAKS**. Each line in the upper graph is the frequency of one peak. The table has the strongest peak first.
+   Its frequency there is the mean one. **LEVEL** is its RMS value while it is there, and **THERE** is the part of the time that it is there.
+2. Click on a line or a row. The lower graph shows how the level of that peak changes, and the text above it says between which
+   frequencies it moved.
+3. To compare, press the compare button of an earlier recording in the list, as you do for the plot. On a phone, choose it in the session
+   viewer, and then open the lab again. The peaks of the earlier recording are dashed.
+4. **CHANGE** says how much the level of the same peak changed: +6 dB is two times as high. **new** is a peak that the earlier
+   recording does not have. **gone** is a peak that only the earlier one has.
+
+**EXPORT CSV** in the settings writes the table to a file, with the numbers of both recordings.
+
+- The lab compares the same part of the time of both recordings, as the plot shows them. Move the earlier one in the plot when its machine
+  started at another time.
+- Two peaks are the same one when they are less than three bins or 3 % apart. So when a machine runs at another speed, its peaks can be
+  **new** and **gone**. Compare recordings at the same speed and load, with the sensor at the same place.
+- At each time the app follows the eight strongest peaks that are 13 dB or more above the noise. **gone** can also mean that the peak is now below that.
+- In a long recording each point is the mean of some seconds, and the lab says how many. Zoom in to follow a fast change.
+- Something faster than half of the sample rate shows as a false peak. See [false peaks](#spectrum).
+- The app shows what changed. It doesn't know if that is good or bad for your machine.
 
 ## How exact is it?
 

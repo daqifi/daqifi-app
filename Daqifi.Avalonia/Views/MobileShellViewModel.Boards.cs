@@ -48,17 +48,6 @@ public sealed partial class MobileConnectedBoard : ObservableObject
     private void Select() => _shell.SelectBoard(this);
 }
 
-/// <summary>The part of one device in a stream: how its samples are counted, plotted and watched.</summary>
-internal sealed record BoardRun(
-    StreamSilenceWatchdog Watchdog,
-    EventHandler SampleHandler,
-    OnChannelUpdatedHandler PlotHandler,
-    IReadOnlyDictionary<(Daqifi.Core.Channel.ChannelType Type, int Index), ChannelSeries> SeriesByInput,
-    string LegendSuffix)
-{
-    public IEnumerable<ChannelSeries> Series => SeriesByInput.Values;
-}
-
 // More than one device on the phone (#761). One device is selected: the device bar, the channel
 // picker, the rate and the Device sheet are of that device. A stream runs on all of them.
 public partial class MobileShellViewModel
@@ -201,17 +190,10 @@ public partial class MobileShellViewModel
     private void LeaveRun(MobileConnectedBoard board)
     {
         if (board.Run is not { } run) { return; }
-        lock (_countedChannels)
-        {
-            board.Run = null;
-            run.Watchdog.Stop();
-            foreach (var channel in _countedChannels.Where(c => ReferenceEquals(c.Value, run)).Select(c => c.Key).ToList())
-            {
-                Uncount(channel, run);
-                _countedChannels.Remove(channel);
-            }
-        }
+        _samples.Leave(board);
 
+        // Without samples, an alarm of this device would say until the stop that its signal is past the limit.
+        SignalLab.Alarms.EndRunOf(board.Device.DeviceSerialNo);
         foreach (var series in run.Series) { Series.Remove(series); }
         _runChannelCount = Math.Max(0, _runChannelCount - run.SeriesByInput.Count);
     }
@@ -327,7 +309,7 @@ public partial class MobileShellViewModel
         Status = $"{what}. {goesOn} goes on without it.";
         // Over the plot too: in landscape the status is hidden during a stream.
         RecordingSaved = false;
-        _recordingNotice = (Status, details);
-        RecordingOutcome = Status;
+        var (summary, all) = WithSavingNotice(Status, details);
+        RecordingOutcome = _result.SetNotice(summary, all);
     }
 }

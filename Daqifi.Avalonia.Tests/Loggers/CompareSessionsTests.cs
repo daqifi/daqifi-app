@@ -4,6 +4,7 @@ using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.SignalLab;
 using Microsoft.EntityFrameworkCore;
 using OxyPlot;
 using OxyPlot.Series;
@@ -391,6 +392,31 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.False(_logger.Comparison.IsReadingComparison);
     }
 
+    /// <summary>The lab looks at the same part of the other recording as the plot shows, also when it is of another board and moved.</summary>
+    [Fact]
+    public async Task The_lab_has_the_compared_recording_too()
+    {
+        var open = Session(1, "After", Start + TimeSpan.TicksPerDay, ("S1", "AI0", 1), ("S1", "AI1", 2));
+        var other = Session(2, "Before", Start, ("S2", "AI0", 5));
+        _logger.DisplayLoggingSession(open);
+        Assert.Null(_logger.Lab.Compared);
+
+        await _logger.Comparison.CompareCommand.ExecuteAsync(other);
+
+        var compared = _logger.Lab.Compared!;
+        Assert.Equal(("Before", Start), (compared.Name, compared.FirstTicks));
+        var signal = Assert.Single(compared.Signals);
+        Assert.Equal((new SignalKey("S1", "AI0"), new SignalKey("S2", "AI0")), (signal.Key, signal.Value));
+        Assert.Equal([5, 6, 7], compared.Recording.Read(signal.Value, Start, long.MaxValue, 100, CancellationToken.None)!.Values);
+
+        // The other one goes 1.5 s to the right, so its sample at 0 of the plot is an earlier one.
+        _logger.Comparison.ComparisonShiftText = "1.5";
+        Assert.Equal(Start - 15_000_000, _logger.Lab.Compared!.FirstTicks);
+
+        _logger.Comparison.StopComparingCommand.Execute(null);
+        Assert.Null(_logger.Lab.Compared);
+    }
+
     /// <summary>The session viewer of the phone draws the whole line, and its legend chips have the changes.</summary>
     [Fact]
     public async Task The_phone_compares_too()
@@ -400,6 +426,7 @@ public sealed class CompareSessionsTests : IDisposable
         var viewer = new LoggedSessionsMobileViewModel(() => [open, other], static action => { action(); return Task.CompletedTask; });
         var repository = new SessionDataRepository(_contexts, new RecordingAppLogger());
         typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
+        typeof(LoggedSessionsMobileViewModel).GetField("_factory", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, _contexts);
         var built = viewer.BuildSessionPlot(repository, open, CancellationToken.None)!.Value;
         foreach (var channel in built.channels) { viewer.ViewerChannels.Add(channel); }
         viewer.SessionPlotModel = built.model;
@@ -411,6 +438,8 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal("+500.00 mV", item.Change!.MeanText);
         var line = built.model.Series.OfType<ChannelLineSeries>().Single(series => series.Under == item.ActualSeries);
         Assert.Equal([(0, 1), (1000, 2), (2000, 3)], Points(line));
+
+        Assert.Equal("Before", viewer.Lab.Compared!.Name);
 
         // A tap on the chip hides both lines, and a shift moves the numbers.
         viewer.ToggleViewerChannelCommand.Execute(item);
@@ -428,6 +457,7 @@ public sealed class CompareSessionsTests : IDisposable
         viewer.CloseViewerCommand.Execute(null);
         Assert.False(viewer.Comparison.IsComparing);
         Assert.False(viewer.IsPickingComparison);
+        Assert.Null(viewer.Lab.Compared);
         Assert.Equal(2, built.model.Series.Count);
     }
 

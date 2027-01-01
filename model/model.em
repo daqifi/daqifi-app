@@ -3,9 +3,11 @@
 model "DAQiFi app"
 
 persona Experimenter
+persona Assistant
 
 context Board
 context Recording
+context Assistant Access
 
 storyline "Connect a board" {
   slice "Connect Board" {
@@ -382,5 +384,122 @@ storyline "Update the firmware" after "Connect a board" {
       "next step" derived
     }
     ui Update Result Dialog @Experimenter
+  }
+}
+
+storyline "Let an assistant work" after "Record a session" {
+  slice "Connect Assistant" {
+    ui Assistant Program @Assistant
+    command Connect Assistant note "slices/connect-assistant.md" {
+      name
+    }
+    oneof {
+      event Assistant Connected @Assistant Access {
+        name
+      }
+      event Assistant Refused @Assistant Access {
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Assistant" {
+    view Assistant State from "Assistant Connected", "Assistant Refused" note "slices/connect-assistant.md" {
+      name
+      reason
+    }
+    ui Assistant Bar @Experimenter
+  }
+
+  slice "Ask For Work" {
+    ui Assistant Program @Assistant
+    command Ask For Work note "slices/connect-assistant.md" {
+      steps
+      limits
+    }
+    oneof {
+      event Work Asked @Assistant Access {
+        steps
+        limits
+        "needs a yes" assigned
+      }
+      event Work Refused @Assistant Access {
+        reason assigned
+      }
+    }
+  }
+
+  slice "Show Assistant Question" {
+    view Assistant Question from "Work Asked" note "slices/connect-assistant.md" {
+      steps
+      limits
+      "needs a yes"
+    }
+    ui Assistant Question Card @Experimenter
+  }
+
+  slice "Answer Assistant" {
+    ui Assistant Question Card @Experimenter
+    command Answer Assistant note "slices/connect-assistant.md" {
+      answer
+    }
+    oneof {
+      event Work Allowed @Assistant Access {
+        answer
+      }
+      event Work Declined @Assistant Access {
+        answer
+      }
+    }
+  }
+
+  slice "Show Allowed Work" {
+    view Allowed Work from "Work Asked", "Work Allowed" note "slices/connect-assistant.md" {
+      steps
+      limits
+    }
+  }
+
+  slice "Do Assistant Work" {
+    processor Assistant Worker from "Allowed Work"
+    command Do Work note "slices/connect-assistant.md" {
+      steps
+      limits
+    }
+    oneof {
+      event Work Done @Assistant Access {
+        recording assigned
+        result assigned
+      }
+      event Work Failed @Assistant Access {
+        reason assigned
+        "outputs that can be on" assigned
+      }
+    }
+  }
+
+  slice "Show Work Result" {
+    view Work Result from "Work Refused", "Work Declined", "Work Done", "Work Failed" note "slices/connect-assistant.md" {
+      recording
+      result
+      reason
+      "outputs that can be on"
+    }
+    ui Assistant Program @Assistant
+  }
+
+  slice "Stop Assistant" {
+    ui Assistant Bar @Experimenter
+    command Stop Assistant note "slices/connect-assistant.md"
+    event Assistant Stopped @Assistant Access {
+      "outputs that can be on" assigned
+    }
+  }
+
+  slice "Show Assistant End" {
+    view Assistant End from "Assistant Stopped" note "slices/connect-assistant.md" {
+      "outputs that can be on"
+    }
+    ui Assistant Bar @Experimenter
   }
 }

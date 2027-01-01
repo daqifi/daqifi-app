@@ -53,6 +53,9 @@ Five rules hold the design together:
   the average. A frame is at the time of its middle, so with 4,096 samples at 1 kHz the newest column is 2 s old. A live signal
   gets at most 20 frames in a second: at a high rate with a short frame, what is between two frames does not show. A recording
   has no such holes.
+- The user can give the lowest and the highest frequency. The 256 rows of the picture then share that range, so two tones that
+  are in one row of the whole picture can be two lines. The frames decide how near two tones can be: a range shows no more detail
+  than the bins have. The curve has the same range. The numbers and the list of peaks are of all frequencies.
 
 **Lost samples.** On a weak WiFi link, some frames of the stream do not come. The simulated board lost a part of the frames, each
 one by chance, and the bench counted the pictures (state `signal-lab-link`, 4,096 samples in a frame, 40 s at 1,000 Hz and 240 s at 100 Hz):
@@ -138,17 +141,41 @@ groups, the spectrum works better than this at the same percentage.
 
 ### A recording
 
-- The lab below the plot of a recording has the spectrum, the histogram, the triggers, the limits and a test. It
+- The lab below the plot of a recording has the spectrum, the bands, the histogram, the triggers, the limits and a test. It
   looks at the part that the plot shows, or at the part between the cursors.
-- It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
+- It reads each sample of that part from the database. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
   those has frequencies that are not in the signal.
+- The spectrum has no longest part. It looks at the samples in blocks: one time for the gaps, which decide the length of a frame
+  (`SampleParts`), and one time for the frames (`FrameCutter`). Up to 4,194,304 samples (70 minutes at 1 kHz, 67 MB) stay in
+  the memory, so the second time and each other setting need no read. The histogram has the first 4,194,304.
 - The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
   across a gap. When the parts between the gaps are too short, the frames are shorter, so that at least 80 % of the
   samples are in the spectrum. A line in the lab says how many are not. The last frame of a part ends with
   its last sample.
 - With the highest values and not the mean, AC RMS is still that of the signal. The highest values of the bins are of
   many times, and no signal has them all.
+- **The bands** (`RecordedBands`) have the level in octaves, in third-octaves, or in the bands that the user wrote, for each part of a
+  recording. The places of the octaves are those of IEC 61260-1 with its base-10 system: the middles are 1000 Hz × 10^(n/10). The
+  level is the sum of the bins of the band, with a Hann window and frames that overlap by a half. A bin at the end of a band gives the
+  share that is inside, so bands that touch have all of the power between them, one time.
+- Each band has 8 bins or more, and its slowest tone has three cycles in a frame. So a slow band needs a long frame, and in a long frame
+  a fast band would lose its time. There are at most five lengths of a frame, each four times the one before it, and a band
+  has the shortest one that is enough. All the bands are of the same samples. One pass over the samples makes all of them.
+- These are not the filters of IEC 61260. The ends of a band are sharp, and the response was not tested against that standard. There is no
+  weighting (A or C), and the sensor and the amplifier are in the numbers. So the app says that it is not a certified sound level meter.
+- A band that does not fit is not there. For the bands of the user, a line says which ones and why.
+- **The peaks over time** (`PeakTracks`) are those of the spectrum, with the same window and length of a frame. The part is cut into at most
+  400 moments of the same time. Each one has the mean spectrum of its frames, and the peaks of that by the rules above. Then each peak
+  is joined to the peak of the moment before it that is nearest, with the nearest pairs first. It can move by three bins or by 3 % of
+  its frequency. A peak that moved is expected to go on as it did, for up to eight moments, so two lines that cross
+  are not taken for each other. A peak that was away for longer goes on at the place where it was. A peak that is in fewer than three moments or in less than 2 % of
+  the recorded time is noise, and is left out. A moment counts by its samples, so a short part between two gaps counts as long as it is.
+- A recording to compare with is the one of the plot (`ComparedPart`, from `RecordingComparison`): the same channels by the same rules, and
+  the same part of the time with the shift that the user gave. Its peaks are joined to those here by their mean frequency, with the same
+  limit. The table has 12 peaks of each recording, but the search uses all of them, so that a weak one is not called new. The levels are
+  RMS values of sines, which do not depend on the length of a frame, so two sample rates can be compared. A line says when the widths of
+  the bins differ.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the
   plot showed.
 - The triggered capture finds **all** the triggers of the part, and two buttons go from one to the next. The
@@ -201,7 +228,7 @@ always in the picture. It has no serial number unless the user checks the box fo
 The box is off again after each saved report. A name in Chinese or Japanese makes the file about 10 MB, because the whole font of the system goes into it.
 
 In `SignalLabRecordings.json` the tool is the limits, with a mark that it was the test: an older app would take a name that
-it does not know for a damaged file.
+it does not know for a damaged file. For the bands it is the spectrum, with a mark of its own.
 
 ### What stays, and what the app says
 
@@ -230,6 +257,8 @@ it does not know for a damaged file.
   between them would look correct and be wrong.
 - A math channel stays on its device while that one has a channel on. The editor has a box for the device
   when there are two or more.
+- `freq(channel, low, high)` is the one function that looks back: `PulseFrequency` changes the samples of that input to a
+  frequency before the formula gets them, so the formula itself stays a function of one frame.
 - **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
   math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
 
