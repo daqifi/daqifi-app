@@ -851,6 +851,13 @@
                                 <TextBlock Text="OUTPUT STATE"
                                            Classes="sectionLabel"
                                            Margin="0,22,0,8"/>
+                                <TextBlock Text="The board did not say which level this output has. Choose one to set it."
+                                           IsVisible="{Binding SelectedChannel.IsLevelUnknown}"
+                                           AutomationProperties.AutomationId="OutputLevelUnknownText"
+                                           FontSize="12"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,0,8"/>
                                 <Border Background="{DynamicResource Surface}"
                                         BorderBrush="{DynamicResource BorderDim}"
                                         BorderThickness="1"
@@ -860,12 +867,12 @@
                                         <RadioButton Grid.Column="0"
                                                      Content="LOW"
                                                      AutomationProperties.AutomationId="OutputStateLowRadio"
-                                                     IsChecked="{Binding !SelectedChannel.IsDigitalOn}"
+                                                     IsChecked="{Binding SelectedChannel.IsLevelLow}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                         <RadioButton Grid.Column="1"
                                                      Content="HIGH"
                                                      AutomationProperties.AutomationId="OutputStateHighRadio"
-                                                     IsChecked="{Binding SelectedChannel.IsDigitalOn}"
+                                                     IsChecked="{Binding SelectedChannel.IsLevelHigh}"
                                                      Theme="{StaticResource SegmentedToggle}"/>
                                     </Grid>
                                 </Border>

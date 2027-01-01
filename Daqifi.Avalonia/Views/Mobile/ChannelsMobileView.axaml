@@ -640,6 +640,12 @@
               </MultiBinding>
             </StackPanel.IsVisible>
             <TextBlock Text="OUTPUT STATE" Classes="sectionLabel" />
+            <TextBlock Text="The board did not say which level this output has. Choose one to set it."
+                       IsVisible="{Binding SelectedChannel.IsLevelUnknown}"
+                       AutomationProperties.AutomationId="OutputLevelUnknownText"
+                       FontSize="{DynamicResource FontSizeSmall}"
+                       Foreground="{DynamicResource TextSecondary}"
+                       TextWrapping="Wrap" />
             <Border Background="{DynamicResource Surface}"
                     BorderBrush="{DynamicResource BorderDim}"
                     BorderThickness="1"
@@ -652,14 +658,14 @@
                              Content="LOW"
                              MinHeight="44"
                              AutomationProperties.AutomationId="OutputStateLowRadio"
-                             IsChecked="{Binding !SelectedChannel.IsDigitalOn}" />
+                             IsChecked="{Binding SelectedChannel.IsLevelLow}" />
                 <RadioButton Grid.Column="1"
                              GroupName="outputstate"
                              Theme="{StaticResource SegmentedToggle}"
                              Content="HIGH"
                              MinHeight="44"
                              AutomationProperties.AutomationId="OutputStateHighRadio"
-                             IsChecked="{Binding SelectedChannel.IsDigitalOn}" />
+                             IsChecked="{Binding SelectedChannel.IsLevelHigh}" />
               </Grid>
             </Border>
           </StackPanel>
