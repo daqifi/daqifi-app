@@ -1889,7 +1889,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ReportMissing(
             $"{string.Join(", ", boards.Select(board => board.Name))} did not start.",
             $"The {run} runs without {(boards.Count > 1 ? "them" : "it")}.",
-            string.Join(" ", new[] { WhyNotStarted(refusals), $"To try again, stop the {run} and start it again." }
+            string.Join(" ", new[] { WhyRefused(refusals), $"To try again, stop the {run} and start it again." }
                 .Where(text => text.Length > 0)));
     }
 
