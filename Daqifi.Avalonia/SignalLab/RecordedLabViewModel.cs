@@ -17,6 +17,7 @@ public enum RecordedTool
     Capture,
     Limits,
     Test,
+    Bands,
 }
 
 /// <summary>A tool in the list of the phone.</summary>
@@ -32,8 +33,11 @@ public sealed record RecordedToolChoice(RecordedTool Tool, string Name, string I
 /// </summary>
 public sealed partial class RecordedLabViewModel : ObservableObject
 {
-    /// <summary>The most samples that are read: 17 minutes at 1 kHz.</summary>
-    internal const int MostSamples = 1 << 20;
+    /// <summary>
+    /// The most samples that stay in the memory: 70 minutes at 1 kHz, in 67 MB. The spectrum of more samples reads them again
+    /// for another setting. The histogram has the first ones only.
+    /// </summary>
+    internal const int MostSamples = 1 << 22;
 
     /// <summary>The columns of the spectrum over time: more than most plots have pixels for would only cost time.</summary>
     private const int ColumnsOverTime = 600;
@@ -45,7 +49,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private IRecording? _recording;
     private (long From, long To) _part;
     private CancellationTokenSource? _work;
-    private (Part Part, RecordedSamples Samples)? _last;
+    private (Part Part, RecordedPart Samples)? _last;
+    private (Part Part, SpectrumSettings Settings, FrequencyRange Range, RecordedSpectrum Spectrum)? _lastSpectrum;
 
     /// <summary>One signal in one part of a recording.</summary>
     private sealed record Part(IRecording Recording, SignalKey Signal, long From, long To);
@@ -65,6 +70,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Histogram = new HistogramViewModel(null, new SignalLabSettings(), static () => 0);
         Capture = new CaptureViewModel(null, new SignalLabSettings(), static () => 0, () => Signals, library ?? CaptureLibrary.CreateDefault());
         Spectrum.Changed += Compute;
+        Bands.Changed += Compute;
         Capture.Changed += Compute;
         Limits = new LimitsViewModel(alarmOf ?? KeptAlarmOf);
         Limits.Changed += Compute;
@@ -80,6 +86,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public static IReadOnlyList<RecordedToolChoice> ToolChoices { get; } =
     [
         new(RecordedTool.Spectrum, "Spectrum", "mdi-chart-bell-curve"),
+        new(RecordedTool.Bands, "Frequency bands", "mdi-chart-bar"),
         new(RecordedTool.Histogram, "Histogram", "mdi-chart-histogram"),
         new(RecordedTool.Capture, "Triggered capture", "mdi-pulse"),
         new(RecordedTool.Limits, "Limits", "mdi-format-vertical-align-top"),
@@ -87,6 +94,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     ];
 
     public SpectrumViewModel Spectrum { get; }
+
+    public BandsViewModel Bands { get; } = new();
 
     public HistogramViewModel Histogram { get; }
 
@@ -108,7 +117,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private bool _isOpen;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace), nameof(HasBoxes))]
+    [NotifyPropertyChangedFor(nameof(SelectedTool), nameof(IsSpectrum), nameof(IsBands), nameof(IsHistogram), nameof(IsCapture), nameof(IsLimits), nameof(IsTest), nameof(HasPlace), nameof(HasBoxes))]
     private RecordedTool _tool;
 
     public RecordedToolChoice SelectedTool
@@ -137,6 +146,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     /// <summary>For the buttons that change the tool. A button that goes off changes nothing: another one goes on.</summary>
     public bool IsSpectrum { get => Tool == RecordedTool.Spectrum; set => Choose(RecordedTool.Spectrum, value); }
+
+    public bool IsBands { get => Tool == RecordedTool.Bands; set => Choose(RecordedTool.Bands, value); }
 
     public bool IsHistogram { get => Tool == RecordedTool.Histogram; set => Choose(RecordedTool.Histogram, value); }
 
@@ -178,6 +189,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         _wanted = SelectedSignal?.Identity ?? _wanted;
         _recording = recording;
         _last = null;
+        _lastSpectrum = null;
+        _lastBands = null;
         _lastStatistics = null;
         _foundLimits = null;
         _foundTest = null;
@@ -240,6 +253,8 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         {
             Unmark();
             KeepNow();
+            // The user often comes back to the lab, but not so often that this much memory can wait for that.
+            if (_last is { Samples.Parts.Count: > MostSamples / 4 }) { _last = null; }
         }
 
         Compute();
@@ -260,6 +275,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     partial void OnSelectedSignalChanged(LabSignal? value)
     {
         Spectrum.Show(value);
+        Bands.Show(value);
         Histogram.Show(value);
         Capture.Show(value);
         Limits.Show(value);
@@ -309,20 +325,44 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             return;
         }
 
-        var known = _last is { } last && last.Part == part ? last.Samples : null;
-        var settings = Spectrum.Settings;
-        var columns = Spectrum.IsOverTime ? ColumnsOverTime : 0;
-        var isSpectrum = IsSpectrum;
-        Run(isFast: known is not null, token =>
+        if (Tool == RecordedTool.Spectrum) { FindSpectrum(part); }
+        else if (Tool == RecordedTool.Bands) { FindBands(part); }
+        else { FindHistogram(part); }
+    }
+
+    private void FindSpectrum(Part part)
+    {
+        var (settings, range, isOverTime) = (Spectrum.Settings, Spectrum.Range, Spectrum.IsOverTime);
+        var read = _last is { } last && last.Part == part ? last.Samples : null;
+        // To change between decibels and volts computes nothing. Only the picture over time depends on the range.
+        var known = _lastSpectrum is { } found && found.Part == part && found.Settings == settings
+            && (!isOverTime || (found.Spectrum.OverTime is not null && found.Range == range)) ? found.Spectrum : null;
+        Run(isFast: read is not null, token =>
         {
-            if ((known ?? recording.Read(part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
-            var spectrum = isSpectrum ? RecordedSpectrum.Of(samples.Values, samples.Ticks, settings, token, columns) : null;
-            var histogram = isSpectrum ? null : Analysis.Histogram.Build(samples.Values);
+            if ((read ?? RecordedPart.Read(part.Recording, part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
+            // When a second look needs a second read, this one makes both pictures.
+            var columns = isOverTime || samples.Samples is null ? ColumnsOverTime : 0;
+            var isGone = false;
+            var spectrum = known ?? samples.Spectrum(settings, columns, range, out isGone, token);
+            if (isGone) { return ShowGone; }
             return () =>
             {
                 _last = (part, samples);
-                ShowResult(samples, spectrum, histogram, isSpectrum);
+                // A known one keeps the range that its picture was made with, which can be another one than the curve shows now.
+                if (known is null) { _lastSpectrum = spectrum is null ? null : (part, settings, range, spectrum); }
+                ShowSpectrum(samples.Parts, spectrum);
             };
+        });
+    }
+
+    private void FindHistogram(Part part)
+    {
+        var known = _last is { } last && last.Part == part ? last.Samples.Samples : null;
+        Run(isFast: known is not null, token =>
+        {
+            if ((known ?? part.Recording.Read(part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
+            var histogram = Analysis.Histogram.Build(samples.Values);
+            return () => ShowHistogram(samples, histogram);
         });
     }
 
@@ -363,41 +403,62 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     private void ShowGone() => ShowNothing("This recording is not in the app any more.");
 
-    private void ShowResult(RecordedSamples samples, RecordedSpectrum? spectrum, Histogram? histogram, bool isSpectrum)
+    private void ShowSpectrum(SampleParts samples, RecordedSpectrum? spectrum)
     {
-        if (isSpectrum ? spectrum is null : histogram is null)
+        if (spectrum is null)
         {
-            ShowNothing(samples.Values.Length switch
-            {
-                0 => "This part of the recording has no samples.",
-                < RecordedSpectrum.ShortestFrame => $"The spectrum needs {RecordedSpectrum.ShortestFrame} samples without a gap. Zoom out to see it.",
-                _ => $"Too many samples are missing in this part. The spectrum needs {RecordedSpectrum.ShortestFrame} in a row.",
-            });
+            ShowNothing(WhyNoFrame(samples, "The spectrum needs"));
             return;
         }
 
-        if (isSpectrum) { Spectrum.ShowRecorded(spectrum!.Frame, overTime: spectrum.OverTime, origin: _origin); }
-        else { Histogram.ShowRecorded(histogram!); }
-        var seconds = (samples.Ticks[^1] - samples.Ticks[0]) / (double)TimeSpan.TicksPerSecond;
-        Range = RangeOf(samples.Values.Length, samples.Ticks[0], samples.Ticks[^1]);
-        RangeHint = spectrum is null ? string.Empty
-            : $"{(Spectrum.IsPeakHold ? "The highest values" : "Mean")} of {spectrum.Frames.ToString("N0", CultureInfo.CurrentCulture)} frames";
+        Spectrum.ShowRecorded(spectrum.Frame, overTime: spectrum.OverTime, origin: _origin);
+        Range = RangeOf(samples.Count, samples.FirstTicks, samples.LastTicks);
+        RangeHint = $"{(Spectrum.IsPeakHold ? "The highest values" : "Mean")} of {spectrum.Frames.ToString("N0", CultureInfo.CurrentCulture)} frames";
+        Warning = LeftOut(samples, spectrum.Used, spectrum.AtOtherRates, "their spectrum");
+    }
+
+    private static string WhyNoFrame(SampleParts samples, string needs) => samples.Count switch
+    {
+        0 => NoSamples,
+        < RecordedSpectrum.ShortestFrame => $"{needs} {RecordedSpectrum.ShortestFrame} samples without a gap. Zoom out to see it.",
+        _ => $"Too many samples are missing in this part. {needs} {RecordedSpectrum.ShortestFrame} in a row.",
+    };
+
+    /// <summary>Which samples are in no frame, or an empty text.</summary>
+    private static string LeftOut(SampleParts samples, long used, long atOtherRates, string what)
+    {
         var warnings = new List<string>();
-        if (samples.IsCut) { warnings.Add($"This is only the first {LabFormat.Duration(seconds)} of the part. Zoom in on the rest to include it."); }
-        if (spectrum is { AtOtherRates: > 0 and var others })
+        if (atOtherRates > 0)
         {
-            warnings.Add($"Without {others.ToString("N0", CultureInfo.CurrentCulture)} samples that are at another sample rate. Zoom in on them to see their spectrum.");
+            warnings.Add($"Without {atOtherRates.ToString("N0", CultureInfo.CurrentCulture)} samples that are at another sample rate. Zoom in on them to see {what}.");
         }
 
         // The end of a part between two gaps is always left out when it is short. That is worth no word when it is little.
-        var leftOut = spectrum is null ? 0 : samples.Values.Length - spectrum.Used - spectrum.AtOtherRates;
-        if (leftOut > samples.Values.Length / 100)
+        var leftOut = samples.Count - used - atOtherRates;
+        if (leftOut > samples.Count / 100)
         {
             warnings.Add($"Without {leftOut.ToString("N0", CultureInfo.CurrentCulture)} samples between gaps that are too near to each other for a frame.");
         }
 
-        Warning = string.Join(' ', warnings);
+        return string.Join(' ', warnings);
     }
+
+    private void ShowHistogram(RecordedSamples samples, Histogram? histogram)
+    {
+        if (histogram is null)
+        {
+            ShowNothing(NoSamples);
+            return;
+        }
+
+        Histogram.ShowRecorded(histogram);
+        Range = RangeOf(samples.Values.Length, samples.Ticks[0], samples.Ticks[^1]);
+        RangeHint = string.Empty;
+        var seconds = (samples.Ticks[^1] - samples.Ticks[0]) / (double)TimeSpan.TicksPerSecond;
+        Warning = samples.IsCut ? $"This is only the first {LabFormat.Duration(seconds)} of the part. Zoom in on the rest to include it." : string.Empty;
+    }
+
+    private const string NoSamples = "This part of the recording has no samples.";
 
     private static string RangeOf(long count, long firstTicks, long lastTicks) =>
         $"{count.ToString("N0", CultureInfo.CurrentCulture)} · {LabFormat.Duration((lastTicks - firstTicks) / (double)TimeSpan.TicksPerSecond)}";
@@ -406,6 +467,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     {
         Range = RangeHint = Warning = string.Empty;
         Spectrum.ShowRecorded(null, message);
+        Bands.ShowNothing(message);
         Histogram.ShowRecorded(null, message);
         Capture.ShowRecorded(null, message);
         Limits.ShowNothing(message);

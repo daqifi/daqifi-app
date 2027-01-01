@@ -65,24 +65,10 @@ internal static class MobileFailureText
     internal static (string Status, string LogEntry) ExplainFailedConnect(DaqifiStreamingDevice device, string label)
     {
         var error = device.LastConnectError;
-        if (WifiNoAnswer.IsConnectFailure(device))
+        if (WifiNoAnswer.Explain(device) is { } reached)
         {
-            // Only switching the board off and on helps.
-            return ($"Could not connect to {label}. {WifiNoAnswer.Problem} {WifiNoAnswer.Recovery}",
-                $"Connect to {label}: accepted, no answer");
-        }
-
-        if (WifiNoAnswer.ClosedAtOnce(device))
-        {
-            // Another app holds the board's one connection, or its console stopped answering.
-            return ($"Could not connect to {label}. {WifiNoAnswer.ClosedRecovery}",
-                $"Connect to {label}: accepted, closed at once");
-        }
-
-        if (WifiNoAnswer.AnsweredProblem(error) is { } problem)
-        {
-            return ($"Could not connect to {label}. {problem} {WifiNoAnswer.AnsweredRecovery}",
-                $"Connect to {label}: answered, setup failed ({error?.GetType().Name})");
+            return ($"Could not connect to {label}. {reached}",
+                $"Connect to {label}: reached, then failed ({error?.GetType().Name})");
         }
 
         var detail = error is SocketException socket

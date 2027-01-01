@@ -53,6 +53,14 @@ source pinned at a commit is the safer supply chain.
   `DrawLineBalanced` is left in place (unused) to keep the diff from upstream
   small; set the property above 0 to bring it back.
 
+### Only the files that the app uses
+
+The app makes its plots in code (`PlotModel` and the series and axes of the `OxyPlot.Core` package) and shows them with
+`PlotView`. Upstream also has controls to write a plot in XAML. Nothing here used them, so their files are deleted:
+`Annotations/`, `Axes/`, `Legends/`, `Series/`, `Plot.cs`, `Plot.Properties.cs`, `IPlot.cs`, `MoreColors.cs`,
+`Converters/OxyColorConverter.cs`, `Extensions/`, the exporters (`PngExporter.cs`, `SvgExporter.cs`, `PlotBase.Export.cs`), and the style
+of `Plot` in `Themes/Default.axaml`. Take a file back from the commit above if the app needs it.
+
 ### Avalonia 12 support (applied 2026-07-28, port issue #71)
 
 Upstream has no Avalonia 12 release, but

@@ -25,6 +25,7 @@ days, and the experimenter is often not there. When they come back, the app must
 | Experimenter | Connects, records, looks at the result and exports it. Uses a computer, a phone, or both. |
 | Board | Has one stream and one set of channels for all programs. Can write a log to its SD card with no program connected. |
 | Other client | Another program on the same board: this app on another device, a script, or the MCP server. |
+| Assistant | The AI assistant that the experimenter chose. It works in the running app, asks for what it wants, and the app asks the experimenter. |
 | The app, alone | Connects again after a drop, stops at a full disk, and saves when it closes. Nobody is there to answer a question. |
 | Operating system | Can suspend or end the app at any time, mainly on a phone. |
 
@@ -41,4 +42,5 @@ The app adds these words:
 | Recording | Samples that the app stores in its own database. The code calls it a logging session. | A **log**, which the board writes to its SD card. |
 | Live view | A live stream that the app draws and does not store. The code calls it a preview. | A recording. |
 | Import | Copies a log, or a file from the disk, into the database as a new session. | It never moves or deletes the source. |
+| Access | The permission for an assistant to connect to the running app. The experimenter turns it on and off. | A connection to a board. |
 | Session | One row in Logged Data. It comes from a recording or from an import. | A connection. |

@@ -192,6 +192,8 @@ public partial class MobileShellViewModel
         if (board.Run is not { } run) { return; }
         _samples.Leave(board);
 
+        // Without samples, an alarm of this device would say until the stop that its signal is past the limit.
+        SignalLab.Alarms.EndRunOf(board.Device.DeviceSerialNo);
         foreach (var series in run.Series) { Series.Remove(series); }
         _runChannelCount = Math.Max(0, _runChannelCount - run.SeriesByInput.Count);
     }
@@ -304,14 +306,18 @@ public partial class MobileShellViewModel
         var goesOn = IsRecording ? "The recording" : "The stream";
         var details = "To use it again, stop, " +
             (drop ? "connect it with Add device, and start again." : "and start again.");
-        ShowRunNotice($"{what}. {goesOn} goes on without it.", details);
+        ReportMissing($"{what}.", $"{goesOn} goes on without it.", details);
     }
 
-    /// <summary>Shows <paramref name="text"/> in the status line and over the plot: in landscape the status is hidden during a stream.</summary>
-    private void ShowRunNotice(string text, string details)
+    /// <summary>
+    /// Tells that the run goes on without a device, in the status line and over the plot: in landscape the status is
+    /// hidden during a stream. What the notice already tells about the recording stays in it.
+    /// </summary>
+    private void ReportMissing(string what, string goesOn, string details)
     {
-        Status = text;
+        Status = $"{what} {goesOn}";
+        _missingBoards.Add((what, Status, $"{Status} {details}"));
         RecordingSaved = false;
-        RecordingOutcome = _result.SetNotice(text, $"{text} {details}");
+        RecordingOutcome = ComposeNotice(IsRecording);
     }
 }

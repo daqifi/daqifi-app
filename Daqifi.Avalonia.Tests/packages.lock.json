@@ -2,6 +2,12 @@
   "version": 1,
   "dependencies": {
     "net10.0": {
+      "MatFileHandler": {
+        "type": "Direct",
+        "requested": "[1.3.0, )",
+        "resolved": "1.3.0",
+        "contentHash": "SDqzrPRWmpKWWGc1qi7VJgNw22YNECe1iCpsis0WUyKNqcH3XlRhVzZdNw+A/QMzDW9oWoVdZs5pbUjUeK7IOA=="
+      },
       "Microsoft.NET.Test.Sdk": {
         "type": "Direct",
         "requested": "[18.12.0, )",
@@ -11,6 +17,12 @@
           "Microsoft.CodeCoverage": "18.12.0",
           "Microsoft.TestPlatform.TestHost": "18.12.0"
         }
+      },
+      "PureHDF": {
+        "type": "Direct",
+        "requested": "[2.2.0, )",
+        "resolved": "2.2.0",
+        "contentHash": "hevzHJfMNquPaUThPvr5tbBJruhQRgdyqh4V4QjochIGkqLnJGWpX/Va7/pvaUMRQMZOH+VIAv/9ENdo6TkpNQ=="
       },
       "SkiaSharp.NativeAssets.Linux": {
         "type": "Direct",

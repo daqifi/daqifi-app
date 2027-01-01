@@ -1,4 +1,5 @@
 using Daqifi.Desktop.Channel;
+using Daqifi.SignalLab.Analysis;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.SignalLab;
@@ -38,7 +39,7 @@ public sealed class MathTask : LabTask
         Output = output;
         Color = color;
         _expression = expression;
-        _inputs = [.. inputs.Select(key => new Input(key))];
+        _inputs = [.. inputs.Zip(expression.Pulses, (key, pulses) => new Input(key, pulses))];
         _row = new double[_inputs.Length];
     }
 
@@ -161,8 +162,9 @@ public sealed class MathTask : LabTask
     }
 
     /// <summary>One input, read in blocks.</summary>
-    private sealed class Input(SignalKey key)
+    private sealed class Input(SignalKey key, PulseLevels? pulses)
     {
+        private PulseFrequency? _frequency = NewFrequency(pulses);
         private readonly double[] _values = new double[BlockSize];
         private readonly long[] _ticks = new long[BlockSize];
         private long _position;
@@ -177,6 +179,7 @@ public sealed class MathTask : LabTask
         {
             _position = engine.RingOf(key).Written;
             _at = _count = 0;
+            _frequency = NewFrequency(pulses);
         }
 
         public bool Fill(SignalLabEngine engine)
@@ -184,6 +187,7 @@ public sealed class MathTask : LabTask
             if (_at < _count) { return true; }
             _count = engine.RingOf(key).ReadFrom(ref _position, _values, _ticks);
             _at = 0;
+            for (var i = 0; _frequency is not null && i < _count; i++) { _values[i] = _frequency.Next(_ticks[i], _values[i]); }
             return _count > 0;
         }
 
@@ -195,5 +199,7 @@ public sealed class MathTask : LabTask
         }
 
         public bool Advance() => ++_at < _count;
+
+        private static PulseFrequency? NewFrequency(PulseLevels? pulses) => pulses is { } levels ? new PulseFrequency(levels) : null;
     }
 }

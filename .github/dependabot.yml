@@ -1,61 +1,15 @@
 version: 2
 
 updates:
+  # Security updates only: a limit of 0 stops the weekly version updates, and GitHub does not
+  # apply it to security updates. A person takes new versions before each release, all at one
+  # time: docs/RUNBOOK-release.md, step 0. A weekly pull request could not pass CI, because
+  # Dependabot refreshes one of the lock files that a change needs (CONTRIBUTING.md, "Lock
+  # files are a gate, not a cache"). A security update needs that refresh too.
+  #
+  # Not listed: third_party/oxyplot-avalonia, whose versions follow the app, and
+  # Daqifi.Avalonia.iOS, because Dependabot has no iOS workload.
   - package-ecosystem: nuget
-    # READ THIS BEFORE MERGING A DEPENDABOT PR THAT TOUCHES /Daqifi.Avalonia.
-    # It needs a lock-file commit that Dependabot cannot supply, and this is NOT
-    # the workload problem described below — it hits every head, including ones
-    # whose own pins nothing touched. Four of the five app lock files reach their
-    # packages through a ProjectReference to Daqifi.Avalonia and record its FULL
-    # transitive closure, and Dependabot rewrites the lock file only in the
-    # directory whose manifest it edited. So a one-line bump in Daqifi.Avalonia
-    # leaves four lock files stale, and the locked-mode restore in
-    # Directory.Build.props fails those heads with NU1004. Not a forecast: #130
-    # and #96 are red on exactly this now, and check_avalonia_versions.py cannot
-    # catch it because avalonia-graph is SKIPPED when the heads it needs fail.
-    # The fix is one command committed onto the branch:
-    #
-    #     .github/scripts/refresh_lock_files.sh
-    #
-    # This is most PRs — 23 of the 28 packages managed here live in that
-    # directory. A PR confined to a leaf head (Avalonia.Desktop,
-    # Avalonia.Android, Avalonia.Headless, Avalonia.Skia, Avalonia.HarfBuzz)
-    # stales nothing downstream and needs no refresh. See "Why a Dependabot PR
-    # that touches /Daqifi.Avalonia needs a lock-file commit" in
-    # .github/dependency-updates/README.md.
-    #
-    # Explicit list rather than "/" so two directories stay out of scope:
-    #   third_party/oxyplot-avalonia — vendored fork; its Avalonia/OxyPlot.Core
-    #     versions are pinned to the app's on purpose (see its VENDORED.md).
-    #   Daqifi.Avalonia.iOS — Dependabot's updater image installs SDKs and NO
-    #     workloads (see nuget/Dockerfile in dependabot/dependabot-core), and this
-    #     head targets net10.0-ios. That stops the updater twice over; both were
-    #     reproduced against the SDK 10.0.302 this repo pins, using a workload the
-    #     test machine lacks:
-    #       * DISCOVERY — dependabot-core's DependencyDiscovery.props sets
-    #         DesignTimeBuild=true, which suppresses the NETSDK1147 the missing
-    #         workload would raise, and TargetPlatformVersion=0.0. A TFM that does
-    #         not spell its platform version out then fails NU1012, "Platform
-    #         version is not present for one or more target frameworks".
-    #         net10.0-ios does not spell it out — the workload supplies 26.5, which
-    #         is why packages.lock.json here is keyed net10.0-ios26.5 while the
-    #         csproj just says net10.0-ios.
-    #       * LOCK FILE — LockFileUpdater.cs runs a plain `dotnet restore
-    #         --force-evaluate` with no DesignTimeBuild, so NETSDK1147 fires there
-    #         no matter what the TFM says. It logs the failure and returns instead
-    #         of aborting the update, so the visible result would be a PR carrying
-    #         a bumped csproj and an untouched packages.lock.json — NU1004 under
-    #         the locked-mode restore in Directory.Build.props, every time.
-    #     Pinning this head's TFM to net10.0-ios26.5 (the shape the Android head
-    #     uses) clears the first stop and not the second, so it is not the fix it
-    #     looks like.
-    #     What covers this head instead: .github/scripts/check_avalonia_versions.py
-    #     runs over every head's uploaded graph and FAILS the build when they
-    #     split, so an iOS head left behind by a bump landing elsewhere is loud
-    #     rather than silent. That holds only while every package here is
-    #     Avalonia-prefixed (today: Avalonia.iOS, Avalonia.Fonts.Inter). A
-    #     non-Avalonia package added to this head falls outside that guard — bump
-    #     it by hand, and record it here.
     directories:
       - /Daqifi.Avalonia
       - /Daqifi.Avalonia.Desktop
@@ -63,32 +17,10 @@ updates:
       - /tools/parity-audit/AvaloniaCapture
     schedule:
       interval: weekly
-      day: monday
-      time: "06:00"
-      timezone: America/Los_Angeles
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 0
     commit-message:
       prefix: "chore(deps)"
       include: scope
-    groups:
-      minor-and-patch:
-        applies-to: version-updates
-        update-types:
-          - minor
-          - patch
-        # Daqifi.Core is the package this app wraps, and it is the one dependency whose
-        # updates a human always wants to see by name. Inside the group it was invisible:
-        # a grouped PR is titled "Bump the minor-and-patch group with N updates" (or, for
-        # small groups, after whichever member sorts first), so Core never appeared in a
-        # PR title even when the PR did bump it. #93 carried 1.3.0 -> 1.4.0 and #95 carried
-        # 1.3.0 -> 1.5.0; both read as Avalonia/SQLite chores and were auto-closed unread,
-        # and #130 went further and announced 1.3.0 -> 1.7.0 in its body while never
-        # touching the csproj. Ungrouped, Core gets its own "Bump Daqifi.Core from X to Y"
-        # PR every time, which cannot be mistaken for someone else's chore and cannot be
-        # dropped from a group whose other members moved. See .github/dependency-updates/
-        # README.md for the full history, and #132.
-        exclude-patterns:
-          - "Daqifi.Core"
 
   # The workflows name each action by commit, with its version in a comment. A tag can be
   # moved to other code, and release.yml holds the signing keys. Without this entry nobody

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Computes what the signal lab must show, from textbook definitions, with numpy only.
+"""Computes what the signal lab must show, from textbook definitions, with numpy and SciPy.
 
 The result is Daqifi.Avalonia.Tests/SignalLab/Reference/reference.json, which ReferenceTests.cs reads.
 Nothing here is a copy of the C# code. The order of preference for a reference value is:
@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import scipy.signal
 
 TICKS = 10_000_000  # The device time counts 100 ns.
 OUT = Path(__file__).resolve().parents[2] / "Daqifi.Avalonia.Tests/SignalLab/Reference/reference.json"
@@ -452,7 +453,131 @@ def over_time():
     checks.append(check("empty", 1, 0, "the samples are missing", 63))
     checks.append(check("empty", 0, 0, "there are samples", 58))
     runs.append(dict(name="tone that rises", signal="chirp", window="Hann", length=length, columns=columns, checks=checks))
+
+    # The user chose a range. The frames are from SciPy, so this also compares two programs that were not written together.
+    for name, low, high, is_log, length in [("60 to 130 Hz", 60, 130, False, 4096), ("20 to 400 Hz, logarithmic", 20, 400, True, 2048)]:
+        cells = {}
+        hop = min(length // 2, int(width / TICKS * 1000))
+        for first, end in [(0, 60_000), (60_000, 95_000)]:
+            hz, _, power = scipy.signal.spectrogram(
+                x[first:end], 1000.0, scipy.signal.get_window("hann", length), noverlap=length - hop, detrend="constant", scaling="spectrum", mode="psd")
+            edges = (np.geomspace if is_log else np.linspace)(low, high, rows + 1)
+            for n in range(power.shape[1]):
+                column = ticks[first + n * hop + length // 2] // width
+                best = np.zeros(rows)
+                for row in range(rows):
+                    inside = (hz >= edges[row]) & (hz < edges[row + 1])
+                    middle = (np.sqrt(edges[row] * edges[row + 1]) if is_log else (edges[row] + edges[row + 1]) / 2)
+                    best[row] = power[inside, n].max() if inside.any() else power[np.argmin(np.abs(hz - middle)), n]
+                cells[column] = np.maximum(cells.get(column, 0), best)
+        checks = []
+        for at in [8, 20, 35, 70, 90]:
+            column = last - columns + 1 + at
+            top = int(np.argmax(cells[column]))
+            for row in {3, max(4, top), 200, rows - 1}:
+                checks.append(check("cell", 10 * math.log10(cells[column][row]), 1e-4, "scipy.signal.spectrogram, kept with 7 digits", at * rows + row))
+            hz = 50 + 2 * ((column + 0.5) * width - ticks[0]) / TICKS
+            if low < hz < high:
+                checks.append(check("ridge", hz, edges[top + 1] - edges[top] + 2 * width / TICKS / 2,
+                                    "the frequency of the tone then: a row, and half of what it moves in a column", at))
+        runs.append(dict(name=name, signal="chirp", window="Hann", length=length, columns=columns, fromHz=low, toHz=high, isLog=is_log, checks=checks))
     OUTPUT["overTime"] = runs
+
+
+def bands():
+    """The RMS value in bands of frequencies. The numbers that the signal was made with come first, then SciPy."""
+    runs = []
+    rate = 1000.0
+
+    def run(name, sig, kind, checks, own=()):
+        runs.append(dict(name=name, signal=sig, kind=kind, own=[list(b) for b in own], checks=checks))
+
+    def places(per_octave, count=200):
+        """IEC 61260-1, base 10: the middles are 1000 * G^(x / b), and a band reaches G^(1 / 2b) to each side, with G = 10^0.3."""
+        g = 10 ** 0.3
+        return [(1000 * g ** ((2 * x - 1) / (2 * per_octave)), 1000 * g ** ((2 * x + 1) / (2 * per_octave))) for x in range(-count, count)]
+
+    def measurable(per_octave, longest):
+        return [(a, b) for a, b in places(per_octave) if b <= rate / 2 and max(8 / (b - a), 3 / a) * rate <= longest]
+
+    def index(found, hz):
+        return next(i for i, (a, b) in enumerate(found) if a <= hz < b)
+
+    def inside(f, edges, width):
+        """The share of each bin that is in the band: a bin is as wide as the space to the next one."""
+        a, b = edges
+        return np.clip((np.minimum(f + width / 2, b) - np.maximum(f - width / 2, a)) / width, 0, 1)
+
+    def leak(bins):
+        """How high the Hann window is, at the most, farther than this from a tone: the RMS value of all those bins together."""
+        n = 4096
+        w = window("Hann", n)
+        worst = 0
+        for offset in np.arange(0, 1, 0.1):
+            power = np.abs(np.fft.fft(w * np.exp(2j * np.pi * (1000 + offset) * np.arange(n) / n)) / w.sum()) ** 2
+            away = np.arange(n) - 1000 - offset
+            worst = max(worst, power[(away > bins - 0.5) & (away < n / 4)].sum() / noise_bandwidth("Hann", n))
+        return math.sqrt(worst)
+
+    # Tones in the middle of their bands. What is in each band is known, and nothing is in the others.
+    tones = [(2, 1.0), (16, 0.2), (31.6, 0.05), (125.9, 0.5), (251.2, 0.01)]
+    SIGNALS["tones in bands"] = signal(300_000, *[sine(a, f, 0.1 * i) for i, (f, a) in enumerate(tones)], dc=1.5)
+    for per_octave, kind in [(3, "ThirdOctave"), (1, "Octave")]:
+        found = measurable(per_octave, 65536)
+        level = [math.sqrt(sum(a * a / 2 for f, a in tones if low <= f < high)) for low, high in found]
+        checks = [check("count", len(found), 0, "counted, from the definition of the places")]
+        checks += [check("from", a, 1e-9 * a, "IEC 61260-1, base 10", i) for i, (a, _) in enumerate(found)]
+        checks += [check("to", b, 1e-9 * b, "IEC 61260-1, base 10", i) for i, (_, b) in enumerate(found)]
+        for f, _ in tones:
+            i = index(found, f)
+            checks.append(check("rms", level[i], 0.001 * level[i], "the tones that the signal was made with: 0.1 %", i))
+            checks.append(check("highest", level[i], 0.002 * level[i], "a steady tone has the same level in each frame: 0.2 %", i))
+        for i in range(len(found)):
+            if level[i] == 0:
+                # A band has 8 bins or more, which tells how many bins a tone is away from its nearer end.
+                bins = [8 / (found[i][1] - found[i][0]) * max(found[i][0] - f, f - found[i][1]) for f, _ in tones]
+                limit = math.sqrt(sum(a * a / 2 * leak(d) ** 2 for d, (_, a) in zip(bins, tones)))
+                checks.append(check("rms", 0, limit, "nothing is there: only the side lobes of the Hann window from the tones in other bands", i))
+        checks.append(check("acRms", math.sqrt(sum(a * a / 2 for _, a in tones)), 1e-5, "the sum of the tones"))
+        run(f"tones, {kind}", "tones in bands", kind, checks)
+
+    # Noise. One transform of the whole signal gives the power that is in a band, with no window and no frames (Parseval).
+    count = 65536 * 8
+    SIGNALS["noise in bands"] = signal(count, noise(1, 21), sine(0.5, 200.3))
+    x, _ = make("noise in bands")
+    whole = np.abs(np.fft.rfft(x)) ** 2 / count**2
+    whole[1:-1] *= 2
+    f = np.arange(len(whole)) * rate / count
+    found = measurable(3, 65536)
+    checks = []
+    for i, (a, b) in enumerate(found):
+        level = math.sqrt(whole[(f >= a) & (f < b)].sum())
+        # The window gives less weight to some samples. The two are estimates from B T values: 4 standard errors of their RMS values.
+        doubt = 4 * level / (2 * math.sqrt((b - a) * count / rate))
+        checks.append(check("rms", level, doubt, "numpy.fft of the whole signal: 4 standard errors for the noise in this band", i))
+    # A chain of filters, as in an instrument. Its ends are not sharp, and for noise that is as much outside as inside.
+    for i, (a, b) in enumerate(found):
+        if a < 20:
+            continue
+        sos = scipy.signal.butter(8, [a, b], "bandpass", fs=rate, output="sos")
+        level = math.sqrt(np.mean(scipy.signal.sosfilt(sos, x)[20_000:] ** 2))
+        checks.append(check("rms", level, 0.02 * level + 4 * level / (2 * math.sqrt((b - a) * count / rate)),
+                            "scipy.signal.butter of order 8: 2 % for its ends, and 4 standard errors", i))
+    run("noise, third-octaves", "noise in bands", "ThirdOctave", checks)
+
+    # The bands of a user, in frames of the same length, against scipy.signal.welch. No band of these needs more than 1024 samples.
+    own = [(10, 40), (100, 200.3), (150.5, 260.25), (100, 500)]
+    lengths = [1024, 256, 256, 256]
+    checks = [check("count", 4, 0, "all of them")]
+    for i, ((a, b), length) in enumerate(zip(own, lengths)):
+        hz, density = scipy.signal.welch(x, rate, "hann", length, detrend=False)
+        density[-1] *= 1 if b >= rate / 2 else 0
+        share = inside(hz, (a, b), rate / length)
+        if b >= rate / 2:
+            share[-1] = 1
+        checks.append(check("rms", math.sqrt((density * share).sum() * rate / length), 1e-6, "scipy.signal.welch: the same frames", i))
+    run("bands of a user", "noise in bands", "Own", checks, own)
+    OUTPUT["bands"] = runs
 
 
 def timings():
@@ -682,7 +807,7 @@ def formulas():
 
 def main():
     with np.errstate(all="ignore"):
-        for group in [spectra, purity, sweeps, recorded, over_time, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
+        for group in [spectra, purity, sweeps, recorded, over_time, bands, timings, statistics, histograms, cycles, triggers, limits, cursors, captures, formulas]:
             group()
     text = json.dumps(dict(signals=SIGNALS, **OUTPUT), indent=None, separators=(",", ":"), allow_nan=False)
     # One run on a line, so that a change shows in a diff.

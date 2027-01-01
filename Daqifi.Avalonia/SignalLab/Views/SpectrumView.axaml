@@ -21,7 +21,7 @@
                                Grid="{DynamicResource BorderDim}"
                                Chip="{DynamicResource SurfaceActive}"
                                IsDecibels="{Binding IsDecibels}"
-                               IsLogFrequency="{Binding IsLogFrequency}"
+                               Range="{Binding Range}"
                                IsVisible="{Binding !IsOverTime}"/>
         <labviews:SpectrogramPlot Spectrogram="{Binding OverTime}"
                                   Frame="{Binding Frame}"

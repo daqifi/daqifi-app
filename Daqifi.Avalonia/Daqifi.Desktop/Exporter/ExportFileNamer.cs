@@ -252,17 +252,6 @@ internal sealed class ExportFileNamer
     private static bool IsNoncharacter(int codePoint) =>
         (codePoint & 0xFFFE) == 0xFFFE || codePoint is >= 0xFDD0 and <= 0xFDEF;
 
-    /// <summary>The extensions a typed name keeps. Any other text after a dot is part of the name.</summary>
-    private static readonly string[] TextExtensions = ["." + CsvExtension, ".txt", ".tsv"];
-
-    /// <summary>The extension of an export as a web page.</summary>
-    internal const string PageExtension = "html";
-
-    /// <summary>The extension of an export as an Excel workbook.</summary>
-    internal const string WorkbookExtension = "xlsx";
-
-    private static readonly string[] PageExtensions = ["." + PageExtension, ".htm"];
-
     /// <summary>
     /// <paramref name="text"/> as a path: without the quotation marks that Windows "Copy as path"
     /// adds, and with <c>~/</c> as the home folder on macOS and Linux. It can be a relative path.
@@ -284,8 +273,8 @@ internal sealed class ExportFileNamer
     internal static string TypedFolder(string text) => Path.IsPathFullyQualified(text) ? text : TypedPath(text);
 
     /// <summary>
-    /// The file a one-file export means by <paramref name="text"/>: its <see cref="TypedPath"/>, with
-    /// <c>.csv</c> unless it already ends in one of <see cref="TextExtensions"/> (issue #1280).
+    /// The file a one-file export means by <paramref name="text"/>: its <see cref="TypedPath"/>, with the extension of
+    /// <paramref name="type"/> unless it already ends in one of its extensions (issue #1280).
     /// </summary>
     /// <remarks>
     /// The extensions are a list because users type names such as <c>run 1.5</c> and
@@ -293,21 +282,13 @@ internal sealed class ExportFileNamer
     /// ends in a separator names no file and stays as it is. This reads the text only: it runs for
     /// each change in the path box, and a folder on a network share can take seconds to answer.
     /// </remarks>
-    internal static string CompleteCsvPath(string text) => CompletePath(text, TextExtensions, CsvExtension);
-
-    /// <summary>As <see cref="CompleteCsvPath"/>, for an export as a web page.</summary>
-    internal static string CompletePagePath(string text) => CompletePath(text, PageExtensions, PageExtension);
-
-    /// <summary>As <see cref="CompleteCsvPath"/>, for an export as an Excel workbook.</summary>
-    internal static string CompleteWorkbookPath(string text) => CompletePath(text, ["." + WorkbookExtension], WorkbookExtension);
-
-    private static string CompletePath(string text, string[] extensions, string extension)
+    internal static string CompletePath(string text, ExportFileType type)
     {
         var path = TypedPath(text);
         return Path.GetFileName(path).Trim(' ', '.').Length == 0
-            || extensions.Any(e => path.EndsWith(e, StringComparison.OrdinalIgnoreCase))
+            || type.Extensions.Any(e => path.EndsWith("." + e, StringComparison.OrdinalIgnoreCase))
             ? path
-            : $"{path.TrimEnd(' ', '.')}.{extension}";
+            : $"{path.TrimEnd(' ', '.')}.{type.Extension}";
     }
 
     /// <summary>

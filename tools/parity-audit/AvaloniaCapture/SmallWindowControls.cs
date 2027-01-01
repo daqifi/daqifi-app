@@ -249,7 +249,9 @@ internal static partial class AvaloniaCapture
     // REC does not depend on the number of channels. A pop-up window of 220 x 220 shows only about
     // 100 px of the page, and the plot fits there without its axis labels. At 384 x 405 and 406 and at
     // 560 x 334 the plot almost fits below the controls, and must not take that place with traces of
-    // 16 px (review of PR #1357). 384 x 800 and 820 x 360 are a normal phone.
+    // 16 px (review of PR #1357). 384 x 800 and 820 x 360 are a normal phone. More than 16 channels are two
+    // boards. On its side, with them or with large text, the legend counts some channels there too: the names of
+    // all left the traces 0 to 22 px.
     private static void CheckSmallWindowLegend(MobileMainView mobile, Window host)
     {
         const string name = "small-window-legend";
@@ -277,7 +279,7 @@ internal static partial class AvaloniaCapture
         try
         {
             // A long custom name must leave room for the count of the others (review of PR #1357).
-            foreach (var (count, first) in new[] { (1, "AI0"), (2, "AI0"), (4, "AI0"), (16, "AI0"), (4, "Motor temperature"), (16, "Motor temperature") })
+            foreach (var (count, first) in new[] { (1, "AI0"), (2, "AI0"), (4, "AI0"), (16, "AI0"), (4, "Motor temperature"), (16, "Motor temperature"), (19, "AI0 E898"), (32, "AI0 E898") })
             {
                 foreach (var (width, height) in new[] { (220, 220), (221, 220), (240, 220), (240, 240), (320, 300), (326, 235), (250, 360), (384, 405), (384, 406), (560, 334), (384, 800), (820, 360) })
                 {
@@ -286,7 +288,7 @@ internal static partial class AvaloniaCapture
                         vm.Series.Clear();
                         for (var i = 0; i < count; i++)
                         {
-                            var series = new ChannelSeries(i == 0 ? first : $"AI{i}", 0xFF1976D2, 100);
+                            var series = new ChannelSeries(i == 0 ? first : count > 16 ? $"AI{i % 16} {(i < 16 ? "E898" : "Demo board")}" : $"AI{i}", 0xFF1976D2, 100);
                             for (var k = 0; k < 100; k++) { series.Append(i - 5 + Math.Sin(k * 0.1), k * 0.01); }
                             vm.Series.Add(series);
                         }
@@ -308,14 +310,15 @@ internal static partial class AvaloniaCapture
                         scroll.Offset = new Vector(0, plot.TranslatePoint(default, (Visual)scroll.Content!)?.Y ?? 0);
                         Pump();
                         if (!IsOnScreen(Shown("recToggle"))) { problems.Add("REC is not on the screen with the plot"); }
-                        // 820 x 360 keeps the plot that it had. With 16 inputs at 1.3x the names take most of it.
-                        if (width != 820 && plot.TracesHeight < (height > 300 && width > 326 ? 50 : 28)) { problems.Add("the traces are too low"); }
+                        // Two boards in a small window or at large text have traces as low as in the smallest windows.
+                        var least = width == 820 ? 80 : height > 300 && width > 326 && count <= 16 ? 50 : 28;
+                        if (plot.TracesHeight < least) { problems.Add("the traces are too low"); }
                         if (plot.NamedAnalogInputs < 1 || plot.NamedAnalogInputs + plot.UnnamedAnalogInputs != count)
                         {
                             problems.Add("an input has no name and is not counted");
                         }
                         if (plot.UnnamedCountRight > plot.Bounds.Width - 5) { problems.Add(Invariant($"the count ends at {plot.UnnamedCountRight:0} of {plot.Bounds.Width:0} px")); }
-                        if ((height == 800 || width == 820) && plot.UnnamedAnalogInputs > 0) { problems.Add("a normal phone must name each input"); }
+                        if ((height == 800 || (width == 820 && count <= 16 && scale == FontScale.Min)) && plot.UnnamedAnalogInputs > 0) { problems.Add("a normal phone must name each input"); }
                         scroll.Offset = default;
 
                         if (problems.Count > 0) { _failed = true; }

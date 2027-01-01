@@ -61,7 +61,8 @@ public sealed class AlarmTests : IDisposable
     {
         var alarm = Add(0, "3");
         Send(0, [.. Enumerable.Repeat(1.0, 4000), 3.7, .. Enumerable.Repeat(1.0, 4000)]);
-        Eventually(() => alarm.IsShown);
+        // A look can come between the pulse and the samples after it.
+        Eventually(() => alarm.IsShown && !_alarms.IsAnyActive);
         Assert.Equal("AI0 was above 3.000 V", alarm.Title);
         Assert.StartsWith("Highest 3.700 V", alarm.Detail);
         Assert.Equal([alarm], _alarms.Notices);
@@ -200,6 +201,29 @@ public sealed class AlarmTests : IDisposable
         Eventually(() => alarm.IsShown);
         Assert.Equal(4, alarm.State.Count);
         Assert.Equal([alarm], _alarms.Notices);
+    }
+
+    /// <summary>A late sample of a device that left the stream raises nothing, and the next stream has the alarm again.</summary>
+    [Fact]
+    public void Alarm_OfADeviceThatLeft_IsOverUntilTheNextRun()
+    {
+        var alarm = Add(0, "3");
+        Send(0, [4]);
+        Eventually(() => alarm.IsActive);
+        _alarms.EndRunOf("another device");
+        Assert.True(alarm.IsActive);
+
+        _alarms.EndRunOf(_signals[0].Key.DeviceSerial);
+        Assert.False(alarm.IsActive);
+        Send(0, [5]);
+        _alarms.EndRun();
+        Assert.Equal(1, alarm.State.Count);
+
+        _engine.StartRun();
+        _alarms.StartRun();
+        Send(0, [6]);
+        Eventually(() => alarm.IsActive);
+        Assert.Equal(2, alarm.State.Count);
     }
 
     /// <summary>"102 times" was of four runs. The old notice stays until the new run raises the alarm.</summary>

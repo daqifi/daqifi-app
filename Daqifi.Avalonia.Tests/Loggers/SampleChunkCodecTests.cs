@@ -28,6 +28,51 @@ public sealed class SampleChunkCodecTests
         }
     }
 
+    /// <summary>The steps differ by up to <paramref name="bits"/> bits: with more than 32, a time is stored in two parts.</summary>
+    [Theory]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(40)]
+    public void Times_with_long_gaps_all_over_come_back(int bits)
+    {
+        var random = new Random(bits);
+        var ticks = 638_000_000_000_000_000L;
+        var rows = new List<(long Ticks, int Channel, double Value)>();
+        for (var i = 0; i < 500; i++)
+        {
+            ticks += i switch { 0 => 0, 1 => 1, 2 => (1L << bits - 1) + 1, _ => 1 + random.NextInt64(1L << bits - 1) };
+            rows.Add((ticks, 1, i));
+        }
+
+        var decoder = new SampleChunkDecoder();
+        var read = new List<(long, int, double)>();
+        decoder.Decode(Encode(new SampleChunkEncoder(), decoder, rows));
+        decoder.AddRowsTo(read);
+
+        Assert.Equal(rows.Select(Bits), read.Select(Bits));
+    }
+
+    /// <summary>What <see cref="SampleChunkEncoder.Encode(SampleChunkDecoder)"/> does when a packed channel does not come back.</summary>
+    [Fact]
+    public void A_channel_that_is_stored_raw_comes_back_and_takes_more_space()
+    {
+        var encoder = new SampleChunkEncoder();
+        var decoder = new SampleChunkDecoder();
+        for (var seed = 0; seed < 20; seed++)
+        {
+            var rows = FixedRows(seed);
+            var packed = Encode(encoder, decoder, rows);
+            var raw = encoder.EncodeUnchecked([0, 300]);
+            Assert.True(raw.Length > packed.Length);
+
+            var read = new List<(long, int, double)>();
+            decoder.Decode(raw);
+            decoder.AddRowsTo(read);
+            Assert.Equal(rows.Select(Bits), read.Select(Bits));
+        }
+    }
+
     /// <summary>The columns of the other channels are skipped, and nothing in them moves the wanted one.</summary>
     [Fact]
     public void One_channel_comes_back_without_the_others()

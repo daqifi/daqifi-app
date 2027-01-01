@@ -2,6 +2,7 @@ using Daqifi.Desktop.Common;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.DiskSpace;
 using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.ViewModels;
 using BreadcrumbLevel = Daqifi.Desktop.Common.Loggers.BreadcrumbLevel;
 
 namespace Daqifi.Avalonia.Views;
@@ -21,6 +22,18 @@ public partial class MobileShellViewModel
 
     /// <summary>The names of the channels that the recording stores as raw values, or an empty text.</summary>
     private string _rawChannels = "";
+
+    /// <summary>The free storage in MB when it became low in this recording, or null.</summary>
+    private long? _lowStorage;
+
+    /// <summary>
+    /// Why this recording is not being saved, or that it is again: the short form beside other notices, the one
+    /// alone, and the full text. Null when nothing was wrong.
+    /// </summary>
+    private (string Short, string Alone, string Details)? _saving;
+
+    /// <summary>The devices that this run goes on without, in the same three forms as <see cref="_saving"/>.</summary>
+    private readonly List<(string Short, string Alone, string Details)> _missingBoards = [];
 
     /// <inheritdoc cref="RecordingResultNotice.RecordingOutcomeDetails"/>
     public string RecordingOutcomeDetails => _result.RecordingOutcomeDetails;
@@ -58,10 +71,16 @@ public partial class MobileShellViewModel
             return failure;
         }
 
+        Recorder.SavingFaultChanged -= OnSavingFaultChanged;
+        Recorder.SavingFaultChanged += OnSavingFaultChanged;
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
+        _missingBoards.Clear();
+        // The fault of the recording before this one can go on.
+        _saving = null;
+        TakeSavingFault(Recorder.SavingFault);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
-        notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : LoggingManager.RefusedScalingNotice(channels) ?? "";
-        if (!isStorageLow) { _result.SetNotice(notice, notice); }
+        _lowStorage = isStorageLow ? check.AvailableMegabytes : null;
+        notice = ComposeNotice(recording: true);
 
         StopStorageMonitor();
         _storageMonitor = monitor;
@@ -70,7 +89,8 @@ public partial class MobileShellViewModel
         {
             if (IsRecording && ReferenceEquals(_storageMonitor, monitor))
             {
-                RecordingOutcome = LowStorageNotice(e.AvailableMegabytes);
+                _lowStorage = e.AvailableMegabytes;
+                RecordingOutcome = ComposeNotice(recording: true);
             }
         });
         monitor.CriticalSpaceReached += (_, e) => PostToUiThread(() =>
@@ -86,6 +106,35 @@ public partial class MobileShellViewModel
     }
 
     /// <summary>
+    /// The result of the stop tells it too, but that can be hours later, and the samples are in memory until then.
+    /// </summary>
+    /// <remarks>
+    /// It reads the fault as it is now, so a call that waited since the recording before this one tells nothing old.
+    /// </remarks>
+    private void OnSavingFaultChanged() => PostToUiThread(() =>
+    {
+        if (IsRecording && TakeSavingFault(Recorder.SavingFault)) { RecordingOutcome = ComposeNotice(recording: true); }
+    });
+
+    /// <summary>
+    /// Returns whether there is something to tell: an end only after this recording told the fault.
+    /// </summary>
+    private bool TakeSavingFault(SavingFault? now)
+    {
+        if (now is { } fault)
+        {
+            _saving = ($"Not saved since {fault.Since:t}.", $"Not saved since {fault.Since:t}. Tap to read more.",
+                SavingFaultText.Describe(fault, onPhone: true));
+            return true;
+        }
+
+        if (_saving is null) { return false; }
+        const string again = "The recording is being saved again. Nothing was lost.";
+        _saving = ("Saved again.", again, again);
+        return true;
+    }
+
+    /// <summary>
     /// Starts the checks. Called when <see cref="IsRecording"/> is set, because the first check comes at once.
     /// </summary>
     private void WatchStorage(bool alreadyWarned) =>
@@ -98,17 +147,34 @@ public partial class MobileShellViewModel
     }
 
     /// <summary>
-    /// Low storage, and the channels that are not scaled: one must not hide the other. With both, the
-    /// notice starts with a short form of each, which one line in landscape has room for.
+    /// All that the user must know about the run now: one notice must not hide the other. With more than one, the
+    /// text starts with a short form of each, which one line in landscape has room for. The worst comes first.
     /// </summary>
-    private string LowStorageNotice(long megabytes)
+    /// <param name="recording">Whether the run is recorded. A stream alone has only missing devices to tell.</param>
+    private string ComposeNotice(bool recording)
     {
-        const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
-        var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
-        if (_rawChannels.Length == 0) { return _result.SetNotice(storage, storage); }
+        var all = new List<(string Short, string Alone, string Details)>();
+        if (recording && _saving is { } saving) { all.Add(saving); }
+        all.AddRange(_missingBoards);
+        if (recording && _lowStorage is { } megabytes)
+        {
+            const long stopsAt = DiskSpaceMonitor.CRITICAL_THRESHOLD_BYTES / (1024 * 1024);
+            var storage = $"Only {megabytes} MB of storage is free. The recording stops at {stopsAt} MB.";
+            all.Add(($"{megabytes} MB free.", storage, storage));
+        }
 
-        return _result.SetNotice(
-            $"{megabytes} MB free. Not scaled: {_rawChannels}.",
-            $"{storage}\n\n{LoggingManager.RefusedScalingText(_rawChannels)}");
+        if (recording && _rawChannels.Length > 0)
+        {
+            var raw = LoggingManager.RefusedScalingText(_rawChannels);
+            all.Add(($"Not scaled: {_rawChannels}.", raw, raw));
+        }
+
+        return all.Count switch
+        {
+            0 => _result.SetNotice("", ""),
+            1 => _result.SetNotice(all[0].Alone, all[0].Details),
+            _ => _result.SetNotice(
+                string.Join(" ", all.Select(n => n.Short)), string.Join("\n\n", all.Select(n => n.Details))),
+        };
     }
 }

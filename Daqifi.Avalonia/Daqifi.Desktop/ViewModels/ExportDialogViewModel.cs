@@ -1,6 +1,7 @@
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Research;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -462,26 +463,24 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         !_writesIntoFolder && Path.Exists(filepath) && !ReplaceConfirmed(filepath);
 
     /// <summary>
-    /// What the single-session save picker is opened with. The suggested name is the CSV name in the
+    /// What the single-session save picker is opened with. The suggested name is the name in the
     /// path box (the pre-filled one is already free in its folder), else the session name with one
-    /// <c>.csv</c>, as on the mobile Storage tab, so the user can push Return to save (#632). The
+    /// extension, as on the mobile Storage tab, so the user can push Return to save (#632). The
     /// panel used to open with an empty name field and a disabled <b>Save</b> button.
     /// </summary>
     /// <param name="destination">The full path the box stands for; see <see cref="DestinationAsync"/>.</param>
     internal FilePickerSaveOptions ExportFilePickerOptions(string destination)
     {
-        if (ExportAsPage) { return PagePickerOptions(destination); }
-        if (ExportAsWorkbook) { return WorkbookPickerOptions(destination); }
-
         var sessionId = _sessionsIds[0];
+        var extension = "." + FileType.Extension;
         return new FilePickerSaveOptions
         {
             Title = "Export logged data",
-            SuggestedFileName = ExportLocationError is null && Path.GetExtension(destination).Equals(".csv", StringComparison.OrdinalIgnoreCase)
+            SuggestedFileName = ExportLocationError is null && destination.EndsWith(extension, StringComparison.OrdinalIgnoreCase)
                 ? Path.GetFileName(destination)
-                : SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId),
-            DefaultExtension = "csv",
-            FileTypeChoices = new[] { new FilePickerFileType("CSV file") { Patterns = new[] { "*.csv" } }.IgnoringCase() }
+                : Path.ChangeExtension(SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId), extension),
+            DefaultExtension = FileType.Extension,
+            FileTypeChoices = [FileType.PickerType()],
         };
     }
 
@@ -716,6 +715,13 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     {
         if (ExportAsPage) { return await ExportPageAsync(session, filepath, progress, cancellationToken); }
         if (ExportAsWorkbook) { return await ExportWorkbookAsync(session, filepath, progress, cancellationToken, sessionIndex, totalSessions); }
+        if (FileType.Create is { } create)
+        {
+            return await new ResearchExporter(_loggingContext) { LocalZone = LocalZone }.ExportAsync(
+                create, session, filepath, ExportAverageSelected ? AverageWindow : null, ReplaceConfirmed(filepath),
+                new PartOfAll(progress, sessionIndex, totalSessions), cancellationToken);
+        }
+
         if (ExportAllSelected) { return ExportAllSamples(session, filepath, progress, cancellationToken, sessionIndex, totalSessions); }
 
         return ExportAverageSelected
@@ -728,7 +734,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         // A file that appeared at the destination after the checks before the first write, which the
         // final move refused to replace. Said plainly, and not an error to report.
         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath);
+        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message;
         if (formatMessage != null)
         {
             AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {formatMessage}");
@@ -1081,8 +1087,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
             string filepath;
             if (_writesIntoFolder)
             {
-                filepath = namer.NextPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId,
-                    ExportAsWorkbook ? ExportFileNamer.WorkbookExtension : ExportFileNamer.CsvExtension);
+                filepath = namer.NextPath(ExportFilePath, _sessionNameLookup(sessionId), sessionId, FileType.Extension);
             }
             else
             {
@@ -1187,8 +1192,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         ExportAllSelected = true;
         ExportAverageSelected = false;
         ExportRelativeTime = false;
-        ExportAsPage = false;
-        ExportAsWorkbook = false;
+        FileType = ExportFileType.Csv;
         return ExportLoggingSessionsCommand.ExecuteAsync(null);
     }
     #endregion
