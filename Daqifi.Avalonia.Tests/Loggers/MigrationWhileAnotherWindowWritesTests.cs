@@ -352,7 +352,7 @@ public sealed class MigrationWhileAnotherWindowWritesTests : IDisposable
         Assert.Throws<IOException>(() => DatabaseMigrator.ApplyMigrations(
             new WriteThenFailContexts(this), DatabasePath, otherDesktopAppIsRunning: NoOtherApp));
         var backup = Assert.Single(Directory.GetFiles(_directory, "*.migration-backup-*"));
-        using (var connection = new SqliteConnection($"Data Source={backup};Pooling=False"))
+        using (var connection = new SqliteConnection(TestDatabase.ConnectionString(backup)))
         {
             connection.Open();
             using var command = connection.CreateCommand();
