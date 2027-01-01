@@ -257,7 +257,7 @@ missing part is there:
 | A math channel | `MathTask`, `MathChannelsViewModel`, `ScaleExpressionReader` |
 | The graph of a recorded session | `RecordedTraces` (names, colours, dashes and units, for both), `DatabaseLogger` (desktop), `LoggedSessionsMobileViewModel` (phone) |
 | The list of recorded sessions: search, show, export, delete | `LoggedDataViewModel`, `LoggingSessionListViewModel` (desktop), `LoggedSessionsMobileViewModel` (phone) |
-| Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel` |
+| Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel`; what the phone says about a recording: `RecordingResultNotice`; its sample count: `StreamSampleCounter` |
 | The sample rate and the limits of the board | `StreamRate`; `DaqifiSettings` keeps the last rate of each board |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
 | The sensor setup, which writes the scale expression and the unit | `SensorKind` (the formulas), `SensorSetupViewModel`, `SensorSetupView` |
@@ -270,7 +270,7 @@ missing part is there:
 | SD card import and texts | `SdCardSessionImporter`, `SdCardLogPart`, `SdCardSampleWriter`, `ImportedSessionStore`, `SdCardLogFileImport`, `SdCardImportReport.cs`, `SdCardFailureClassifier` |
 | CSV export | `ExportDialogViewModel`, `OptimizedLoggingSessionExporter`, `CsvColumnHeaders` |
 | The Excel workbook, and the button that opens a session in a spreadsheet | `WorkbookExporter` (what is in it), `WorkbookFile` (the file format), `ExportDialogViewModel.Workbook.cs`, `LoggedSessionsMobileViewModel` (phone) |
-| A data file for analysis programs (HDF5) | `ExportFileType` (the list of types), `ResearchExporter` (the rows), `ResearchRecording` (what the file says about the recording), `Hdf5RecordingFile` (where a program finds what), `Hdf5File` (the file format) |
+| A data file for analysis programs (HDF5, MATLAB) | `ExportFileType` (the list of types), `ResearchExporter` (the rows), `ResearchRecording` (what the file says about the recording), `Hdf5RecordingFile` and `MatRecordingFile` (where a program finds what), `Hdf5File` and `MatFile` (the file formats) |
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |
 | Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |

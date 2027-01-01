@@ -40,7 +40,8 @@
          xUnit trio: the test SDK provides the `dotnet test` entry point, xunit the
          framework, and the visualstudio runner the adapter that discovers the tests. -->
     <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.12.0" />
-    <!-- Reads the HDF5 files of the export. It shares no code with our writer. MIT. -->
+    <!-- These read the data files of the export. They share no code with our writers. All are MIT. -->
+    <PackageReference Include="MatFileHandler" Version="1.3.0" />
     <PackageReference Include="PureHDF" Version="2.2.0" />
     <!-- The app gets this library through Avalonia.Desktop, which the tests do not have. The report of a test is a PDF
          that Skia writes. -->

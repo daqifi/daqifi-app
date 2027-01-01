@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -25,7 +26,7 @@ internal sealed class SilentLoopbackBoard : IDisposable
     public static readonly TimeSpan StatusWaitWithReply = TimeSpan.FromSeconds(1);
 
     private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
-    private readonly CancellationTokenSource _stop = new();
+    private readonly ConcurrentBag<TcpClient> _clients = [];
     private readonly byte[]? _identityReply;
     private readonly bool _saysItIsFree;
 
@@ -39,70 +40,61 @@ internal sealed class SilentLoopbackBoard : IDisposable
         _identityReply = identityReply is null ? null : Encoding.ASCII.GetBytes(identityReply + "\r\n");
         _listener.Start();
         Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-        _ = Task.Run(AcceptLoopAsync);
+        OnOwnThread(Accept);
     }
 
     public int Port { get; }
 
-    private async Task AcceptLoopAsync()
+    private void Accept()
     {
         try
         {
             while (true)
             {
-                var client = await _listener.AcceptTcpClientAsync(_stop.Token);
-                _ = Task.Run(() => ServeAsync(client));
+                var client = _listener.AcceptTcpClient();
+                _clients.Add(client);
+                OnOwnThread(() => Serve(client));
             }
         }
-        catch (OperationCanceledException) { }
         catch (ObjectDisposedException) { }
+        catch (InvalidOperationException) { }
         catch (SocketException) { }
     }
 
-    private async Task ServeAsync(TcpClient client)
+    private void Serve(TcpClient client)
     {
         using (client)
         {
-            var stream = client.GetStream();
-            var buffer = new byte[1024];
-            var line = new StringBuilder();
             try
             {
-                int read;
-                while ((read = await stream.ReadAsync(buffer, _stop.Token)) > 0)
+                using var reader = new StreamReader(client.GetStream(), Encoding.Latin1);
+                while (reader.ReadLine() is { } line)
                 {
-                    for (var i = 0; i < read; i++)
+                    var command = line.Trim();
+                    if (command == "*IDN?" && _identityReply is not null)
                     {
-                        if (buffer[i] != (byte)'\n')
-                        {
-                            line.Append((char)buffer[i]);
-                            continue;
-                        }
-
-                        var command = line.ToString().Trim();
-                        if (command == "*IDN?" && _identityReply is not null)
-                        {
-                            await stream.WriteAsync(_identityReply, _stop.Token);
-                        }
-                        else if (ScriptedReplyTransport.IsConnectQuestion(command) && _saysItIsFree)
-                        {
-                            await stream.WriteAsync(
-                                Encoding.ASCII.GetBytes(ScriptedReplyTransport.ConnectAnswer(null) + "\r\n"), _stop.Token);
-                        }
-
-                        line.Clear();
+                        client.GetStream().Write(_identityReply);
+                    }
+                    else if (ScriptedReplyTransport.IsConnectQuestion(command) && _saysItIsFree)
+                    {
+                        client.GetStream().Write(Encoding.ASCII.GetBytes(ScriptedReplyTransport.ConnectAnswer(null) + "\r\n"));
                     }
                 }
             }
-            catch (OperationCanceledException) { }
             catch (IOException) { }
             catch (ObjectDisposedException) { }
+            catch (InvalidOperationException) { }
         }
     }
 
+    /// <summary>
+    /// Not the thread pool: the other tests can keep it busy for longer than the app waits for an answer.
+    /// </summary>
+    private static void OnOwnThread(Action work) => new Thread(() => work()) { IsBackground = true }.Start();
+
     public void Dispose()
     {
-        _stop.Cancel();
         _listener.Stop();
+        foreach (var client in _clients) { client.Dispose(); }
     }
 }

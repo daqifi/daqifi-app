@@ -159,7 +159,7 @@ public sealed class MobileShellStartOffUiThreadTests : IDisposable
     {
         Assert.False(next.IsSavingRecording);
         Assert.NotEqual("", _shell.RecordingOutcome);
-        Assert.Equal($"{MobileShellViewModel.AppClosedRecordingPrefix} {_shell.RecordingOutcome}", next.RecordingOutcome);
+        Assert.Equal($"{RecordingResultNotice.AppClosedRecordingPrefix} {_shell.RecordingOutcome}", next.RecordingOutcome);
     }
 
     [Fact]

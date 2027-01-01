@@ -14,15 +14,22 @@ public sealed class ExportFileType
 
     public static ExportFileType Hdf5 { get; } = new("HDF5 file", "h5", "hdf5")
     {
-        UsedIn = "for Python, MATLAB and other analysis programs",
+        UsedIn = "for Python and other analysis programs",
         Contents = "Each channel under its own name, and the seconds since the start under “time”. With two or more devices, each device is a group.",
         Create = static (output, recording) => new Hdf5RecordingFile(output, recording),
+    };
+
+    public static ExportFileType Matlab { get; } = new("MATLAB file", "mat")
+    {
+        UsedIn = "for MATLAB and GNU Octave",
+        Contents = "Each channel as a variable with its name, and the seconds since the start in “time”. With two or more devices, the device is in front of each name.",
+        Create = static (output, recording) => new MatRecordingFile(output, recording),
     };
 
     public static ExportFileType Page { get; } = new("Web page", "html", "htm") { UsedIn = "to send to somebody" };
 
     /// <summary>All of them, in the order in which the user sees them.</summary>
-    public static IReadOnlyList<ExportFileType> All { get; } = [Workbook, Csv, Hdf5, Page];
+    public static IReadOnlyList<ExportFileType> All { get; } = [Workbook, Csv, Hdf5, Matlab, Page];
 
     private ExportFileType(string name, string extension, params string[] otherExtensions)
     {
