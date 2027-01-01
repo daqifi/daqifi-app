@@ -93,25 +93,34 @@ public sealed class DestinationFailureClassifierTests
 
     /// <summary>A USB stick with FAT32 can have much space and still refuse a file over 4 GB.</summary>
     [Theory]
-    [InlineData("FAT32", 50, true, true)]
-    [InlineData("msdos", 50, false, true)]
-    [InlineData("vfat", 1, false, true)]
-    [InlineData("FAT32", 1, true, false)]
-    [InlineData("exFAT", 50, true, false)]
-    [InlineData("NTFS", 50, false, false)]
-    public void A_file_that_is_too_long_for_FAT32_is_not_a_full_disk(string format, int freeGigabytes, bool isCalledFull, bool isTooLong)
+    [InlineData("FAT32", 50_000, 4095, true, true)]
+    [InlineData("msdos", 50_000, 4095, false, true)]
+    [InlineData("vfat", 1, 4095, false, true)]
+    [InlineData("FAT32", 50_000, 4040, true, true)]
+    [InlineData("FAT32", 1, 4095, true, false)]
+    [InlineData("FAT32", 50_000, 2000, true, false)]
+    [InlineData("FAT32", 50_000, 0, false, false)]
+    [InlineData("exFAT", 50_000, 4095, true, false)]
+    [InlineData("NTFS", 50_000, 4095, false, false)]
+    public void Only_a_file_that_reached_the_limit_of_FAT32_is_called_too_long(
+        string format, long freeMegabytes, long writtenMegabytes, bool isCalledFull, bool isTooLong)
     {
-        // The second one is what .NET raises on macOS and Linux.
+        // The second one is what .NET raises on macOS and Linux. A fault of the app can raise it too, at any length.
         Exception failure = isCalledFull ? DiskFull() : new ArgumentOutOfRangeException("value", "Specified file length was too large for the file system.");
-        var file = Path.Combine(Path.GetTempPath(), "Big B.csv");
-        var message = DestinationFailureClassifier.DescribeTooLong(failure, file, _ => (format, freeGigabytes * (1L << 30)));
+        var tooLong = DestinationFailureClassifier.TooLongForDrive(
+            failure, "daqifi-exporting-x", Path.Combine("sticks", "Big B.csv"), _ => (format, freeMegabytes << 20, writtenMegabytes << 20));
         Assert.Equal(
             isTooLong
                 ? "Could not write 'Big B.csv' — this drive takes no file over 4 GB, because its format is FAT32. Choose another drive, or export averages to make the file smaller."
                 : null,
-            message);
-        Assert.Null(DestinationFailureClassifier.DescribeTooLong(new IOException("Input/output error"), file, _ => ("FAT32", long.MaxValue)));
+            tooLong?.Message);
+        Assert.Same(isTooLong ? failure : null, tooLong?.InnerException);
     }
+
+    [Fact]
+    public void Another_failure_at_the_limit_of_FAT32_keeps_its_own_message() =>
+        Assert.Null(DestinationFailureClassifier.TooLongForDrive(
+            new IOException("Input/output error"), "daqifi-exporting-x", "Big B.csv", _ => ("FAT32", long.MaxValue, (1L << 32) - 1)));
 
     /// <summary>What the runtime raises for a write to a full disk on this host.</summary>
     private static IOException DiskFull() =>
