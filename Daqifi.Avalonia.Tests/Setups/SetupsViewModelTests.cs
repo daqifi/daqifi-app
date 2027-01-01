@@ -115,6 +115,30 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.DoesNotContain(device.Sent, s => s.Contains("DIO:PORt:STATe", StringComparison.Ordinal) || s.Contains("DIRection", StringComparison.Ordinal));
     }
 
+    /// <summary>The freezer then had no alarm, and nothing said so.</summary>
+    [Theory]
+    [InlineData(0, "")]
+    [InlineData(1, "Freezer monitor is on. Your alarm Freezer above -12.00 is off. To use it, turn it on in the list of alarms.")]
+    [InlineData(3, "Freezer monitor is on. 3 of your alarms on its inputs are off. To use them, turn them on in the list of alarms.")]
+    public async Task BackToAnEarlierProfile_SaysWhichAlarmsAreOff(int off, string notice)
+    {
+        Connect();
+        Choose("Freezer monitor");
+        Apply();
+        Choose("Water flow meter");
+        Apply();
+        var alarms = _lab.Alarms.Alarms.Take(3).ToList();
+        foreach (var alarm in alarms.Where(a => !a.IsOn)) { alarm.Definition = alarm.Definition with { IsOn = true }; }
+        _lab.Alarms.TurnOff(alarms[..off]);
+
+        var change = _pane.ActivateProfileCommand.ExecuteAsync(_pane.Profiles.Single(p => p.Name == "Freezer monitor"));
+        _pane.ConfirmOverlay.AffirmativeCommand.Execute(null);
+        await change;
+
+        Assert.Equal("Freezer monitor", _pane.ActiveProfileName);
+        Assert.Equal(notice, _pane.Notice);
+    }
+
     [Fact]
     public void Fahrenheit_ChangesScaleLevelAndWayBack()
     {
