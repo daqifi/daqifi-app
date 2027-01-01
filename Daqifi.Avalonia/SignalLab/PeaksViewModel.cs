@@ -111,7 +111,8 @@ public sealed partial class PeaksViewModel(SpectrumViewModel spectrum) : Observa
         get
         {
             if (Selected is not { } row || _found is not { } found) { return string.Empty; }
-            var before = row.Earlier is { } earlier ? $"In {EarlierName}: {LabFormat.Frequency(earlier.FrequencyHz, found.Earlier!.BinWidthHz)}, {Scale.Text(earlier.Rms)}" : string.Empty;
+            // The name is last: it can be long, and a small phone cuts the end.
+            var before = row.Earlier is { } earlier ? $"Earlier: {LabFormat.Frequency(earlier.FrequencyHz, found.Earlier!.BinWidthHz)}, {Scale.Text(earlier.Rms)} in {EarlierName}" : string.Empty;
             if (row.Now is not { } now) { return $"{row.Frequency}: not found here. {before}"; }
             var width = found.Now.BinWidthHz;
             var moves = LabFormat.Frequency(now.LowestHz, width) is var low && LabFormat.Frequency(now.HighestHz, width) is var high && low != high

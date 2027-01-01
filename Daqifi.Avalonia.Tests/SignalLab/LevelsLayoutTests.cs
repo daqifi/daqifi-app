@@ -72,6 +72,12 @@ public class LevelsLayoutTests
         _plot.Rows = [];
         Assert.Null(_plot.Pointer);
 
+        // The user can choose another row in the table.
+        Touch();
+        Press();
+        Assert.Null(_plot.Pointer);
+        Press();
+
         Touch();
         _view.IsVisible = false;
         Assert.Null(_plot.Pointer);

@@ -34,6 +34,7 @@ internal sealed class LevelsLayout
         choice.Click += (_, _) =>
         {
             _isTableChosen = !_isTableChosen;
+            plot.ForgetPointer();
             Place(view.Bounds.Size);
         };
         view.PropertyChanged += (_, change) =>
