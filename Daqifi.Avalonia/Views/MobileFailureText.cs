@@ -81,6 +81,14 @@ internal static class MobileFailureText
     /// <summary>The status line for a board that did not take the connection.</summary>
     /// <remarks>It has the reason, not "see device log": the phone has no log screen, and DEVICE LOGS lists the SD card (#593).</remarks>
     internal static string NoConnection(string label, Exception? error) =>
+        NoConnection(label, error, LocalNetworkAccess.IsOnIos);
+
+    /// <inheritdoc cref="NoConnection(string, Exception?)"/>
+    /// <param name="label">What the user tapped.</param>
+    /// <param name="error">Why the connect failed.</param>
+    /// <param name="isOnIos">See <see cref="LocalNetworkAccess"/>.</param>
+    internal static string NoConnection(string label, Exception? error, bool isOnIos) =>
         $"Could not connect to {label} — {DescribeConnectFailure(error)}. " +
-        "Make sure that both devices are on the same WiFi network.";
+        "Make sure that both devices are on the same WiFi network." +
+        LocalNetworkAccess.AdviceAfter(error, isOnMac: false, isOnIos);
 }

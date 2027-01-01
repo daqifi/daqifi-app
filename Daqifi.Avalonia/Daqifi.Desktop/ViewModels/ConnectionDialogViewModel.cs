@@ -988,10 +988,23 @@ public partial class ConnectionDialogViewModel : ObservableObject
     /// The name is the row's title, as for <see cref="SerialConnectError"/>.
     /// </summary>
     internal static string WiFiConnectErrorFor(IStreamingDevice device) =>
+        WiFiConnectErrorFor(device, LocalNetworkAccess.IsOnMac);
+
+    /// <inheritdoc cref="WiFiConnectErrorFor(IStreamingDevice)"/>
+    /// <param name="device">The device after its failed connect.</param>
+    /// <param name="isOnMac">See <see cref="LocalNetworkAccess"/>.</param>
+    internal static string WiFiConnectErrorFor(IStreamingDevice device, bool isOnMac) =>
         $"Could not connect to '{DeviceLabels.ForDiscovery(device)}'. " + (WiFiAcceptedErrorFor(device) ??
             "The device accepts one connection at a time, so close any other app (on a phone or " +
             "another computer) that is connected to it. Also make sure that the device is on and " +
-            "on the same network as this computer. Then click Connect again.");
+            "on the same network as this computer. Then click Connect again." +
+            LocalNetworkAccess.AdviceAfter((device as AbstractStreamingDevice)?.LastConnectError, isOnMac, isOnIos: false));
+
+    /// <summary>The Manual WiFi message for a connect to <paramref name="address"/> that failed.</summary>
+    internal static string ManualWifiErrorFor(string address, IStreamingDevice device, bool isOnMac) =>
+        $"Could not connect to '{address}'. " + (WiFiAcceptedErrorFor(device) ??
+            "Verify the device is powered on and reachable on this network." +
+            LocalNetworkAccess.AdviceAfter((device as AbstractStreamingDevice)?.LastConnectError, isOnMac, isOnIos: false));
 
     /// <summary>
     /// The steps for a WiFi connect that the board accepted and then failed (#1262), or null when
@@ -1229,9 +1242,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
         {
             if (!result.WasCancelledByUser)
             {
-                ManualWifiError = $"Could not connect to '{endpointInput}'. " +
-                    (WiFiAcceptedErrorFor(result.Device) ??
-                     "Verify the device is powered on and reachable on this network.");
+                ManualWifiError = ManualWifiErrorFor(endpointInput, result.Device, LocalNetworkAccess.IsOnMac);
             }
 
             return;
