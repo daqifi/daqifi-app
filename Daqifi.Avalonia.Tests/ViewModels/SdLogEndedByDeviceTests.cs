@@ -8,6 +8,7 @@ using Daqifi.Core.Device;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
+using Daqifi.Desktop.Services;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
 using ConnectionType = Daqifi.Desktop.Device.ConnectionType;
@@ -225,6 +226,58 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         Assert.False(_viewModel.IsRecordingOutcomeWarning);
     }
 
+    /// <summary>A disconnect ended the log and said nothing.</summary>
+    [Theory]
+    [InlineData(MessageBoxResult.Yes, true, false)]
+    [InlineData(MessageBoxResult.No, false, true)]
+    [InlineData(MessageBoxResult.Cancel, false, false)]
+    [InlineData(MessageBoxResult.None, false, false)]
+    public async Task A_disconnect_during_a_log_asks_and_ends_the_log_only_after_stop(MessageBoxResult answer, bool goesOn, bool stops)
+    {
+        var messages = new MessageBoxes(answer);
+        _viewModel.MessageBox = messages;
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        _viewModel.IsRecording = true;
+        var before = _transport.Commands.Count();
+
+        await _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
+
+        var name = DeviceLabels.For(_device);
+        string[] shown = [DisconnectDuringCardLogQuestion.Text(name), DisconnectDuringCardLogQuestion.KeptStatus(name)];
+        Assert.Equal(goesOn ? shown : shown[..1], messages.Shown);
+        var sent = _transport.Commands.Skip(before).ToList();
+        if (goesOn) { Assert.Empty(sent); }
+        Assert.Equal(stops, sent.Contains(ScpiMessageProducer.StopStreaming.Data.Trim()));
+        Assert.Equal(goesOn || stops, _device.IsDisconnected);
+    }
+
+    /// <summary>The device can record before the app knows it. Without the wait, the disconnect ended that log and did not ask.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_disconnect_during_the_start_waits_for_it(bool starts)
+    {
+        var messages = new MessageBoxes(MessageBoxResult.Cancel);
+        _viewModel.MessageBox = messages;
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        var release = new TaskCompletionSource();
+        _viewModel.Run.RunDeviceStart = async start =>
+        {
+            await release.Task;
+            return starts ? start() : new FleetCommandResult([], [new DeviceCommandRefusal(_device, "Nyquist 1", new IOException("the card did not answer"))]);
+        };
+        _viewModel.IsRecording = true;
+        Assert.True(_viewModel.IsStartingRun);
+
+        var disconnect = _viewModel.DisconnectDeviceCommand.ExecuteAsync(_device);
+        Assert.False(_device.IsDisconnected);
+        release.SetResult();
+        await disconnect;
+
+        Assert.Equal(starts, messages.Shown.Contains(DisconnectDuringCardLogQuestion.Text(DeviceLabels.For(_device))));
+        Assert.Equal(!starts, _device.IsDisconnected);
+    }
+
     /// <summary>The question is for the end only: during the log it could cost samples.</summary>
     [Fact]
     public async Task The_board_is_asked_only_after_the_stop()
@@ -304,6 +357,17 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
         Assert.True(clock.GetTimestamp() / (double)clock.TimestampFrequency >= awake);
     }
 
+    private sealed class MessageBoxes(MessageBoxResult answer) : IMessageBoxService
+    {
+        public List<string> Shown { get; } = [];
+
+        public Task<MessageBoxResult> ShowAsync(string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon)
+        {
+            Shown.Add(messageBoxText);
+            return Task.FromResult(answer);
+        }
+    }
+
     private sealed class SdDevice : AbstractStreamingDevice
     {
         internal SdDevice(TestCoreDevice core) => CoreDevice = core;
@@ -314,6 +378,8 @@ public sealed class SdLogEndedByDeviceTests : IDisposable
 
         public override bool Connect() => true;
 
-        public override bool Disconnect() => true;
+        public bool IsDisconnected { get; private set; }
+
+        public override bool Disconnect() => IsDisconnected = base.Disconnect();
     }
 }

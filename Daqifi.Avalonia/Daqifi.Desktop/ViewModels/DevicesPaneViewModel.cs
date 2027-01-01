@@ -483,7 +483,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         OpenSettingsCommand = new RelayCommand<DeviceTileViewModel>(OpenSettings);
         CloseSettingsCommand = new RelayCommand(CloseSettings);
         AddDeviceCommand = new RelayCommand(AddDevice);
-        DisconnectSelectedCommand = new RelayCommand(DisconnectSelected, CanUseDeviceActions);
+        DisconnectSelectedCommand = new AsyncRelayCommand(DisconnectSelectedAsync, CanUseDeviceActions);
         RebootSelectedCommand = new RelayCommand(RebootSelected, CanUseDeviceActions);
         SetLoggingModeCommand = new RelayCommand<string>(SetLoggingMode, _ => CanUseDeviceActions());
 
@@ -740,13 +740,15 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         }
     }
 
-    private void DisconnectSelected()
+    private async Task DisconnectSelectedAsync()
     {
         var device = SelectedDevice;
         if (device == null || _shell == null) return;
         if (_shell.DisconnectDeviceCommand.CanExecute(device))
         {
-            _shell.DisconnectDeviceCommand.Execute(device);
+            await _shell.DisconnectDeviceCommand.ExecuteAsync(device);
+            // The user cancelled the question about a recording on the SD card.
+            if (device.IsLoggingToSdCard && ReferenceEquals(SelectedDevice, device) && _shell.ConnectedDevices.Contains(device)) { return; }
         }
         CloseSettings();
     }
