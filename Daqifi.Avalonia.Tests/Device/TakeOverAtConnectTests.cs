@@ -285,5 +285,36 @@ public sealed class TakeOverAtConnectTests
         Assert.Equal("DAQiFi device (127.0.0.1)", asked?.Board);
     }
 
+    /// <summary>
+    /// The user records a board over USB and types its WiFi address. To that connection the app is another program, and
+    /// with "Another program gets data from this board" the user ended the own recording.
+    /// </summary>
+    [Theory]
+    [InlineData("0", null, null, true, false, true)] // not known which board it is
+    [InlineData("0", "0", null, true, false, true)] // discovery got no serial number
+    [InlineData("0", null, "00:1E:C0:00:00:07", true, false, true)] // and nothing that both boards say
+    [InlineData("0", "511", null, true, false, true)]
+    [InlineData("0", "512", null, true, false, false)] // another board
+    [InlineData("0", null, null, false, false, false)] // the own board is idle
+    [InlineData("2", null, null, true, false, false)] // the own one streams, and this one records to its card
+    [InlineData("2", null, null, false, true, true)]
+    public async Task The_question_says_that_it_can_be_the_board_of_this_app(
+        string streamsTo, string? serial, string? mac, bool streams, bool records, bool says)
+    {
+        using var board = new BoardInUse(ConnectionType.Wifi, streamsTo);
+        board.Device.DeviceSerialNo = serial!;
+        board.Device.MacAddress = mac!;
+        var own = new Views.ShellTestDevice("Nq1") { DeviceSerialNo = "511", FriendlyName = "Kiln rig", IsStreaming = streams };
+        typeof(AbstractStreamingDevice).GetProperty(nameof(AbstractStreamingDevice.IsLoggingToSdCard))!.SetValue(own, records);
+        string? asked = null;
+        board.Device.AskToTakeOver = (question, _) => { asked = question.TextBeside([own]); return Task.FromResult(false); };
+
+        Assert.False(await Connect(board));
+
+        Assert.NotNull(asked);
+        Assert.Equal(says, asked.EndsWith(
+            "\nThis app uses Kiln rig now. If this is the same board, you end your own stream or recording.", StringComparison.Ordinal));
+    }
+
     private static Task<bool> Connect(BoardInUse board) => Task.Run(board.Device.Connect).WaitAsync(HangGuard);
 }

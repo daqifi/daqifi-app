@@ -465,7 +465,9 @@ internal static partial class AvaloniaCapture
         CheckOverlayQuestion("phone, take over a board", host, mobile, () => ButtonFor(mobile, shell.ScanCommand),
             shell.TakeOverQuestionOverlay, () => AskToTakeOver(shell.TakeOverQuestionOverlay));
         CheckConfirmQuestionFits("take over", mobile, shell.TakeOverQuestionOverlay, host,
-            (TakeOverQuestion.Title, LongTakeOver.Text, "TAKE OVER", true));
+            (TakeOverQuestion.Title, LongTakeOver.TextBeside(
+                [new Daqifi.Desktop.Device.SerialDevice.SerialStreamingDevice("COM1") { FriendlyName = new string('W', FriendlyNameRule.MaxLength), IsStreaming = true }]),
+                "TAKE OVER", true));
         CheckDisconnectChoiceFits(mobile, shell.TakeOverQuestionOverlay, host);
         CheckTakeOverNamesTheBoard(mobile, shell); // TakeOverNamesTheBoard.cs
         NavClick(mobile, "NavStorage"); // the checks after this one start on the SD card page

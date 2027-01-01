@@ -175,6 +175,34 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Equal(2, _shell.Boards.Count);
     }
 
+    /// <summary>The scan says which board it is. A connect would ask the user to end the stream of this app.</summary>
+    [Fact]
+    public async Task A_board_that_the_scan_found_at_another_address_is_not_connected_a_second_time()
+    {
+        _shell.IsAddingDevice = true;
+        using var found = new SilentLoopbackBoard(saysItIsFree: false);
+
+        await _shell.ConnectAsync(new MobileDeviceItem(_shell, new Daqifi.Core.Device.Discovery.DeviceInfo
+        {
+            IpAddress = System.Net.IPAddress.Loopback, Port = found.Port, SerialNumber = _kiln.Device.DeviceSerialNo,
+        }, "127.0.0.1"));
+
+        Assert.Equal("Kiln is already connected.", _shell.Status);
+        Assert.Equal(2, _shell.Boards.Count);
+    }
+
+    /// <summary>A serial number of 0 is none, so two boards can have it.</summary>
+    [Fact]
+    public void Two_boards_without_a_serial_number_are_not_the_same_board()
+    {
+        _kiln.Device.DeviceSerialNo = "0";
+        using var old = new Board("Old", "0", "192.168.4.12");
+
+        Add(old);
+
+        Assert.Equal(["Kiln", "Pump", "Old"], _shell.Boards.Select(b => b.Name));
+    }
+
     [Fact]
     public void The_same_board_over_another_link_is_let_go()
     {
