@@ -1170,7 +1170,7 @@ public partial class ConnectionManager : ObservableObject
     /// mobile shell, which connects the device itself and owns its own teardown.
     /// </summary>
     /// <remarks>
-    /// Deliberately excludes <see cref="IDevice.ConnectionLost"/>. Mobile already tears a dropped
+    /// Deliberately excludes <see cref="IStreamingDevice.ConnectionLost"/>. Mobile already tears a dropped
     /// device down from its own <c>IsConnected</c> watcher
     /// (<c>MobileShellViewModel.HandleConnectionLost</c>), which does more than this class can — it
     /// also returns the shell to its device-list state. Subscribing the teardown handler here as
@@ -1195,7 +1195,7 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// Handles a device's <see cref="IDevice.ConnectionLost"/> event — Core detected a spontaneous
+    /// Handles a device's <see cref="IStreamingDevice.ConnectionLost"/> event — Core detected a spontaneous
     /// transport drop (reboot, unplug, WiFi/TCP timeout) that this class would otherwise never
     /// learn about. Unsubscribes the device's channels, tears the connection down via
     /// <see cref="Disconnect(IStreamingDevice)"/>, and surfaces a notification naming the device
@@ -1206,7 +1206,7 @@ public partial class ConnectionManager : ObservableObject
     /// This is the one unplug detector for every transport (#441). For a USB device, Core's
     /// <c>SerialStreamTransport</c> polls for its port every second and reports two consecutive
     /// misses, or five consecutive I/O faults under traffic, as <c>DeviceState.Lost</c>;
-    /// <c>AbstractStreamingDevice</c> turns that into <see cref="IDevice.ConnectionLost"/>. The app
+    /// <c>AbstractStreamingDevice</c> turns that into <see cref="IStreamingDevice.ConnectionLost"/>. The app
     /// used to run its own port watcher beside it (WMI on Windows, a port-list poll on macOS and
     /// Linux), and the two raced to this same teardown.
     /// </para>
@@ -1370,7 +1370,7 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     /// <remarks>
     /// Observability only: Core does not tear the connection down for these, and neither does this
-    /// handler. A genuinely dead link arrives separately as <see cref="IDevice.ConnectionLost"/>,
+    /// handler. A genuinely dead link arrives separately as <see cref="IStreamingDevice.ConnectionLost"/>,
     /// which is where teardown and the user-facing notification live. No dispatcher hop either —
     /// nothing here touches bound state, and Core raises from a background thread.
     /// </remarks>
@@ -1420,7 +1420,7 @@ public partial class ConnectionManager : ObservableObject
     /// <item><description>
     /// <c>Reconnect</c> — Core exhausted its reconnect attempts. Terminal, but the cause is a device
     /// that is unplugged, powered off, or off the network, and the user already gets the
-    /// <see cref="IDevice.ConnectionLost"/> teardown and its notification.
+    /// <see cref="IStreamingDevice.ConnectionLost"/> teardown and its notification.
     /// </description></item>
     /// </list>
     /// <para>

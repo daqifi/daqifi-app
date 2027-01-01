@@ -1523,13 +1523,8 @@ public partial class ConnectionDialogViewModel : ObservableObject
     // Core's event and is declared nullable there. Promising more than that caller can supply was
     // CS8604 at the call site. The parameter is never read here, so widening it cannot change
     // behaviour, and NRT annotations are erased at runtime — the emitted signature is unchanged.
-    private void HandleWifiDeviceFound(object? sender, IDevice device)
+    private void HandleWifiDeviceFound(object? sender, DaqifiStreamingDevice wifiDevice)
     {
-        if (device is not DaqifiStreamingDevice wifiDevice)
-        {
-            return;
-        }
-
         InvokeOnUiThread(() =>
         {
             // As in AddSerialDeviceFromDiscovery.
