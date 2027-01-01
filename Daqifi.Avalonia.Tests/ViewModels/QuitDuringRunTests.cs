@@ -115,6 +115,23 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.Contains(device, ConnectionManager.Instance.ConnectedDevices);
     }
 
+    /// <summary>INV-IMP-7.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_quit_asks_while_an_import_runs(bool stopAndQuit)
+    {
+        _viewModel.SelectedLoggingMode = "Log to Device";
+        using (((ILoggingSessionListHost)_viewModel.LoggedData).SessionStore.TryBeginImport())
+        {
+            Assert.True(_viewModel.HasWorkBeforeQuit);
+            Assert.Equal(stopAndQuit, await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit)));
+            Assert.StartsWith("An import is in progress.", Assert.Single(_questions), StringComparison.Ordinal);
+        }
+
+        Assert.False(_viewModel.QuitNeedsConfirmation);
+    }
+
     [Fact]
     public async Task A_preview_stops_with_no_question()
     {

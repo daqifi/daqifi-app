@@ -1161,16 +1161,19 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     /// </summary>
     internal bool HasWorkBeforeQuit =>
         IsLogging || IsStartingRun || ConnectedDevices.Count > 0 || ConnectionManager.Instance.ConnectedDevices.Count > 0
-        || IsUpdatingFirmware || QuitHasUnsavedSamples();
+        || IsUpdatingFirmware || QuitEndsImport || QuitHasUnsavedSamples();
 
     /// <summary>
     /// True when a quit must ask first (#1218): a recording runs or starts, to the app or to a
-    /// device's SD card, or a firmware update runs. A preview records nothing, so it stops with no
-    /// question.
+    /// device's SD card, or a firmware update or an import runs. A preview records nothing, so it stops
+    /// with no question.
     /// </summary>
-    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording;
+    internal bool QuitNeedsConfirmation => IsUpdatingFirmware || QuitEndsRecording || QuitEndsImport;
 
     private bool QuitEndsRecording => IsRecording || (IsStartingRun && !Run.IsPreview);
+
+    /// <summary>The start of a recording holds the same claim as an import, until its session is open.</summary>
+    private bool QuitEndsImport => _sessionStore.IsImportRunning && !IsStartingRun;
 
     /// <summary>The question a quit asks while <see cref="QuitNeedsConfirmation"/> is true.</summary>
     internal string QuitConfirmationMessage => IsUpdatingFirmware
@@ -1179,6 +1182,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
           + (QuitEndsRecording
               ? "A recording is in progress too. Stop both and quit?"
               : "Stop the update and quit?")
+        // Before the mode: an import from the card runs in Log to Device mode too, with nothing logging.
+        : !QuitEndsRecording && QuitEndsImport
+        ? "An import is in progress. If you quit now, it does not finish, and you must import again. Stop the import and quit?"
         : IsLogToDeviceMode || IsSdCardLoggingActive
         ? "A device is logging to its SD card. Stop the logging and quit?"
         : "A recording is in progress. Stop the recording and quit?";
