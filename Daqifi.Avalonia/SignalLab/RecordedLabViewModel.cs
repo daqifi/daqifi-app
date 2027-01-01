@@ -257,7 +257,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public static IEnumerable<LabSignal> SignalsOf(IEnumerable<LoggedSeriesLegendItem> channels) => channels
         .Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY)
         .Select(item => new LabSignal(
-            new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty));
+            new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty)
+        {
+            Device = item.NamesDevice ? item.DeviceParts : default
+        });
 
     /// <summary>The part of the recording to look at, on the time axis of its plot: milliseconds after <paramref name="first"/>.</summary>
     public void SetRange(DateTime first, double from, double to)
