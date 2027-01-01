@@ -125,7 +125,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // does when MobileShellView is detached (ViewAttachmentLifetime, #763).
         MobileUsbConnector.AvailabilityChanged += OnUsbAvailabilityChanged;
         SignalLab.Alarms.Raised += StartRecordingAtAlarm;
-        SignalLab.Alarms.Outputs.Pins = () => _connected?.DataChannels.ToList() ?? [];
+        SignalLab.Alarms.Outputs.Pins = () => Boards.SelectMany(board => board.Device.DataChannels.ToList());
         AppSuspension.Suspending += SignalLab.Alarms.Outputs.Suspend;
         AppSuspension.Resumed += SignalLab.Alarms.Outputs.Resume;
         // Static as well; Dispose unsubscribes (#1018).
@@ -3318,6 +3318,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     /// <summary>The other devices stay connected, and a stream goes on with them.</summary>
     private void DisconnectOneOfSeveral(MobileConnectedBoard board)
     {
+        // First, while the board still takes a command: nobody looks after an output that an alarm switched.
+        SignalLab.Alarms.Outputs.Release(board.Device.DeviceSerialNo);
         if (board.Run is not null && !RunningBoards.Any(other => !ReferenceEquals(other, board))) { StopStream(); }
         else if (board.Run is not null)
         {
