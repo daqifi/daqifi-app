@@ -56,7 +56,8 @@ internal sealed class ParquetFile
         internal bool IsTime => Kind is ColumnKind.UtcTime or ColumnKind.LocalTime;
     }
 
-    private sealed record Chunk(byte[] Bytes, long UncompressedBytes, int DictionaryBytes, bool HasDictionary, long First, long Last)
+    /// <summary>What the end of the file says about a column of a group. Not its bytes: those of a long recording do not fit in memory.</summary>
+    private sealed record Chunk(int CompressedBytes, long UncompressedBytes, int DictionaryBytes, bool HasDictionary, long First, long Last)
     {
         public long Position { get; set; }
     }
@@ -65,15 +66,15 @@ internal sealed class ParquetFile
     /// <param name="values">The bits of each value of each column: a whole number for a time, else a number.</param>
     public void Add(int rows, IReadOnlyList<Func<int, ulong>> values)
     {
-        var chunks = new Chunk[_columns.Count];
-        Parallel.For(0, chunks.Length, c => chunks[c] = Encode(_columns[c], values[c], rows));
-        foreach (var chunk in chunks)
+        var encoded = new (Chunk Chunk, Bytes Bytes)[_columns.Count];
+        Parallel.For(0, encoded.Length, c => encoded[c] = Encode(_columns[c], values[c], rows));
+        foreach (var (chunk, bytes) in encoded)
         {
             chunk.Position = _position;
-            Write(chunk.Bytes);
+            Write(bytes.Span);
         }
 
-        _groups.Add((rows, [.. chunks]));
+        _groups.Add((rows, [.. encoded.Select(e => e.Chunk)]));
     }
 
     /// <summary>Writes the end of the file, which says where everything is.</summary>
@@ -134,7 +135,7 @@ internal sealed class ParquetFile
             m.Int(4, GZIP);
             m.Long(5, rows);
             m.Long(6, data.UncompressedBytes);
-            m.Long(7, data.Bytes.Length);
+            m.Long(7, data.CompressedBytes);
             m.Long(9, data.Position + data.DictionaryBytes);
             if (data.HasDictionary) { m.Long(11, data.Position); }
             if (!column.IsTime) { return; }
@@ -149,7 +150,7 @@ internal sealed class ParquetFile
         });
     }
 
-    private static Chunk Encode(Column column, Func<int, ulong> valueAt, int rows)
+    private static (Chunk Chunk, Bytes Bytes) Encode(Column column, Func<int, ulong> valueAt, int rows)
     {
         var optional = column.Kind == ColumnKind.OptionalNumber;
         var values = new ulong[rows];
@@ -214,8 +215,8 @@ internal sealed class ParquetFile
             d.Int(3, RLE);
             d.Int(4, RLE);
         }));
-        return new Chunk(chunk.Span.ToArray(), uncompressed, dictionaryBytes, places != null,
-            count == 0 ? 0 : (long)values[0], count == 0 ? 0 : (long)values[count - 1]);
+        return (new Chunk(chunk.Span.Length, uncompressed, dictionaryBytes, places != null,
+            count == 0 ? 0 : (long)values[0], count == 0 ? 0 : (long)values[count - 1]), chunk);
 
         void Page(int type, Bytes content, Action<Thrift> describe)
         {
