@@ -162,7 +162,7 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// <summary>How many handlers <see cref="PropertyChanged"/> has, so a test can see one was removed.</summary>
     internal int PropertyChangedHandlerCount => PropertyChanged?.GetInvocationList().Length ?? 0;
 
-#pragma warning disable CS0067 // Part of IDevice; nothing in these tests raises them.
+#pragma warning disable CS0067 // Part of IStreamingDevice; nothing in these tests raises them.
     public event EventHandler<CoreDeviceErrorEventArgs>? ErrorOccurred;
 
     public event EventHandler<CoreSendFailedEventArgs>? SendFailed;
@@ -171,8 +171,6 @@ internal sealed class RecordingStreamingDevice : IStreamingDevice
     /// <summary>Raised for <see cref="IsLoggingToSdCard"/> when <see cref="AnnouncesSdCardLogging"/>
     /// is set, and by <see cref="Announce"/>.</summary>
     public event PropertyChangedEventHandler? PropertyChanged;
-
-    public int Id { get; set; }
 
     public Task RebootAsync() => Task.CompletedTask;
 

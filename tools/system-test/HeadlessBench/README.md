@@ -193,7 +193,7 @@ The states about a device seed nothing and register a `ScriptedDevice` through
 `ConnectionDialogViewModel.ConnectManualSerialCommand` included. The only layer above it these
 states skip is the one that opens a serial port, and replacing that layer is what a device double
 is for. `RegisterConnectedDevice` would be the wrong door and would gut `CONN-LOST` silently: it is
-the *mobile* entry point and wires diagnostics only, deliberately leaving `IDevice.ConnectionLost`
+the *mobile* entry point and wires diagnostics only, deliberately leaving `IStreamingDevice.ConnectionLost`
 unsubscribed, so a device registered that way can be dropped all day with nothing happening.
 
 **Why the double lives here rather than being shared with `Daqifi.Avalonia.Tests`.** #304 posed the

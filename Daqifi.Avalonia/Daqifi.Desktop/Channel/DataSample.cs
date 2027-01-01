@@ -146,7 +146,7 @@ public class DataSample : Daqifi.Core.Channel.IDataSample
     /// <param name="channel">The channel the sample belongs to.</param>
     /// <param name="timestamp">The calculated system timestamp for the sample.</param>
     /// <param name="value">The scaled sample value (volts for analog, 0/1 for digital).</param>
-    public DataSample(IDevice streamingDevice, IChannel channel, DateTime timestamp, double value)
+    public DataSample(IStreamingDevice streamingDevice, IChannel channel, DateTime timestamp, double value)
     {
         DeviceName = streamingDevice.Name;
         DeviceSerialNo=channel.DeviceSerialNo;
