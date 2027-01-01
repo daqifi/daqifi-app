@@ -202,6 +202,29 @@ public sealed class AlarmTests : IDisposable
         Assert.Equal([alarm], _alarms.Notices);
     }
 
+    /// <summary>A late sample of a device that left the stream raises nothing, and the next stream has the alarm again.</summary>
+    [Fact]
+    public void Alarm_OfADeviceThatLeft_IsOverUntilTheNextRun()
+    {
+        var alarm = Add(0, "3");
+        Send(0, [4]);
+        Eventually(() => alarm.IsActive);
+        _alarms.EndRunOf("another device");
+        Assert.True(alarm.IsActive);
+
+        _alarms.EndRunOf(_signals[0].Key.DeviceSerial);
+        Assert.False(alarm.IsActive);
+        Send(0, [5]);
+        _alarms.EndRun();
+        Assert.Equal(1, alarm.State.Count);
+
+        _engine.StartRun();
+        _alarms.StartRun();
+        Send(0, [6]);
+        Eventually(() => alarm.IsActive);
+        Assert.Equal(2, alarm.State.Count);
+    }
+
     /// <summary>"102 times" was of four runs. The old notice stays until the new run raises the alarm.</summary>
     [Fact]
     public void Notice_CountsFromZeroWithEachRun()

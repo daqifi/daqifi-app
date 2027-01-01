@@ -367,6 +367,14 @@ public interface IStreamingDevice : IDevice
     long ReceivedStreamFrameCount => 0;
 
     /// <summary>
+    /// True when this device sends nothing although it must: an input is on in this stream, and no frame came for 1 s
+    /// (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
+    /// After a stop it stays as it was at the stop.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    bool IsStreamSilent => false;
+
+    /// <summary>
     /// Downloads a file from the device's SD card over USB to a temporary file.
     /// </summary>
     /// <param name="fileName">

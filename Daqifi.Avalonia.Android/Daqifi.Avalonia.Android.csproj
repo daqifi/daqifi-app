@@ -33,8 +33,9 @@
 		     6 was built for 4.0.1 but never uploaded: it has the Android Back-button bug (#763).
 		     7 is 4.0.2 with the fix, the first build sent for production review.
 		     8 is for 4.2.0. 4.1.0 and 4.1.1 did not go to Google Play.
-		     9 is for 4.3.0. -->
-		<ApplicationVersion>9</ApplicationVersion>
+		     9 is for 4.3.0.
+		     10 is for 4.4.0. -->
+		<ApplicationVersion>10</ApplicationVersion>
 		<!-- android:versionName. From Directory.Build.props, the single place the app's version
 		     is declared, so the store version and the version a crash is tagged with in Sentry
 		     cannot drift apart (#126). -->
