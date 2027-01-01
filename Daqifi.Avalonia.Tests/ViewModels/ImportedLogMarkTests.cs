@@ -40,6 +40,7 @@ public sealed class ImportedLogMarkTests : IDisposable
     private readonly HashSet<string> _cut = [];
     private readonly HashSet<string> _longer = [];
     private readonly HashSet<string> _unreadable = [];
+    private Func<string, Exception> _error = name => new SdCardFileNotFoundException(name, -256, [], null);
     private bool _listsSizes = true;
     private RecordingStreamingDevice? _device;
     private DeviceLogsViewModel? _pane;
@@ -482,6 +483,22 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([Part(2)], _downloads);
     }
 
+    /// <summary>A card that does not answer does so for each log: a second request would only wait again.</summary>
+    [Fact]
+    public async Task Import_all_stops_at_a_part_when_the_card_fails_and_keeps_the_parts_before_it()
+    {
+        var vm = await PaneWithParts(4);
+        _unreadable.Add(Part(2));
+        _error = name => new SdCardTransferStalledException(name, bytesReceived: 0, SdCardTransferStallReason.TransferTimeout, TimeSpan.FromSeconds(90));
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, Part(1), Part(2)], _downloads);
+        Assert.Equal("Import Stopped", _messages.Shown[^1].Title);
+        Assert.Contains($"Import stopped at {Part(2)}: ", _messages.Shown[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(4000, Assert.Single(Stored()).SampleCount);
+    }
+
     /// <summary>An earlier version imported the first log alone. IMPORT ALL must not import it a second time.</summary>
     [Fact]
     public async Task Import_all_imports_only_the_parts_that_are_new()
@@ -709,7 +726,7 @@ public sealed class ImportedLogMarkTests : IDisposable
             OnDownload = (name, _) =>
             {
                 _downloads.Add(name);
-                if (_unreadable.Contains(name)) { throw new SdCardFileNotFoundException(name, -256, [], null); }
+                if (_unreadable.Contains(name)) { throw _error(name); }
                 var file = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
                 File.WriteAllText(file, Log(damaged: _damaged.Contains(name), longer: _longer.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
                 return Task.FromResult(new SdCardDownloadResult

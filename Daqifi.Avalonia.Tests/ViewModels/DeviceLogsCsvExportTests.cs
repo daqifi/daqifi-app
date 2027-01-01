@@ -104,6 +104,33 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
         Assert.Equal("Export Complete", Assert.Single(_dialogs.Shown).Caption);
     }
 
+    /// <summary>Review of PR #1850: a CSV of only the first log must not replace one that has all of the recording.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_CSV_with_all_logs_stays_when_a_later_log_fails(bool phone)
+    {
+        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
+        var device = Usb();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) => name == part ? throw new IOException("The port said no.") : download(name, ct);
+        var vm = await OpenPane(onPhone: phone);
+        vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = part, SizeInBytes = 9 });
+        var destination = Path.Combine(_directory, "earlier.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => phone ? null : destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == TheFile));
+
+        Assert.Equal(1, _downloads);
+        Assert.Equal(PreviousCsv, File.ReadAllText(destination));
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.StartsWith(
+            $"Could not export all of {TheFile}, so no CSV was saved.\n\nThe app could not get {part}. ", vm.ImportOutcomeMessage, StringComparison.Ordinal);
+        Assert.Equal("Export Failed", Assert.Single(_dialogs.Shown).Caption);
+    }
+
     /// <summary>
     /// Review of PR #1416: the list goes stale while the save dialog is open. The listing waits for the
     /// export, so the two do not share the busy cover. It also runs when the user picks no file.

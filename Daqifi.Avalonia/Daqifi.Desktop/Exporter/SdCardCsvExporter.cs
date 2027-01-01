@@ -59,7 +59,8 @@ internal sealed class SdCardCsvExporter
     /// </summary>
     /// <returns>
     /// What the import said about the log. When <see cref="SdCardImportResult.SessionPersisted"/> is
-    /// false (a log with no samples, for example), no file was written.
+    /// false (a log with no samples, for example), no file was written. Nor when a later log could not be downloaded
+    /// (<see cref="SdCardImportResult.LaterPartFailure"/>): a part must not replace a CSV that has all of the recording.
     /// </returns>
     /// <exception cref="Exception">Every failure of the import, unchanged, so the caller can classify it.</exception>
     internal async Task<SdCardImportResult> ExportAsync(
@@ -84,7 +85,7 @@ internal sealed class SdCardCsvExporter
 
             var result = await new SdCardSessionImporter(contexts, _downloadStallTimeout, _logger, _channelStore)
                 .ImportFromDeviceAsync(device, fileName, progress, ct, laterParts);
-            if (!result.SessionPersisted)
+            if (!result.SessionPersisted || result.LaterPartFailure is not null)
             {
                 return result;
             }

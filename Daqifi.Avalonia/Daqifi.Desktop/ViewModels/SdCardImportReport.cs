@@ -84,7 +84,7 @@ internal static class SdCardImportReport
         if (missing.Count > 0)
         {
             // The import of the first log takes the others with it, and then it is one recording.
-            message += "\n\n" + (failure is null ? "" : CouldNotGet(missing[0], failure) + "\n\n")
+            message += "\n\n" + (failure is null ? "" : CouldNotGet(missing[0].DisplayName, failure) + "\n\n")
                 + OtherParts(missing, first is null
                     ? $"To have all of it, import {(missing.Count == 1 ? "this log" : "these logs")} too:"
                     : $"To have all of it in one recording, import {first.DisplayName}. Not in the app now:");
@@ -102,23 +102,22 @@ internal static class SdCardImportReport
     /// <summary>As <see cref="WithPartsToImport"/>, for the CSV of one log. The app does not know which other logs the user exported.</summary>
     /// <param name="outcome">The words for the export.</param>
     /// <param name="parts">The logs of its recording that are not in the same CSV.</param>
-    /// <param name="failure">Why the next log of the recording could not be downloaded, or null.</param>
-    internal static SdCardOutcome WithPartsToExport(SdCardOutcome outcome, IReadOnlyList<SdCardFile> parts, SdCardFailure? failure = null)
-    {
-        if (parts.Count == 0 || outcome.IsFailure) { return outcome; }
+    internal static SdCardOutcome WithPartsToExport(SdCardOutcome outcome, IReadOnlyList<SdCardFile> parts) =>
+        parts.Count == 0 || outcome.IsFailure
+            ? outcome
+            : outcome with { Message = $"{outcome.Message}\n\n{OtherParts(parts, "Each log needs its own CSV:")}" };
 
-        var others = OtherParts(parts, "Each log needs its own CSV:");
-        return failure is null
-            ? outcome with { Message = $"{outcome.Message}\n\n{others}" }
-            : outcome with
-            {
-                Title = outcome.Title == "Export Complete" ? "Partial Export" : outcome.Title,
-                Message = $"{outcome.Message}\n\n{CouldNotGet(parts[0], failure)}\n\n{others}",
-                IsIncomplete = true,
-            };
-    }
+    /// <summary>Words a CSV export that wrote nothing, because a later log of the recording could not be downloaded.</summary>
+    /// <param name="fileName">The log that the user exported.</param>
+    /// <param name="part">The log that failed.</param>
+    /// <param name="failure">Why it failed.</param>
+    internal static SdCardOutcome DescribeCsvExportWithoutALaterPart(string fileName, string part, SdCardFailure failure) =>
+        new("Export Failed",
+            $"Could not export all of {fileName}, so no CSV was saved.\n\n{CouldNotGet(part, failure)}\n\n" +
+            $"If {part} cannot be read, import {fileName}. The app then keeps the logs before it, and you can export them from Logged Data.",
+            IsFailure: true);
 
-    private static string CouldNotGet(SdCardFile part, SdCardFailure failure) => $"The app could not get {part.DisplayName}. {failure.Guidance}";
+    private static string CouldNotGet(string part, SdCardFailure failure) => $"The app could not get {part}. {failure.Guidance}";
 
     private static string OtherParts(IReadOnlyList<SdCardFile> parts, string advice) =>
         $"This recording has {parts.Count} more {(parts.Count == 1 ? "log" : "logs")} on the SD card. {advice}"

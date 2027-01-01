@@ -1275,7 +1275,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 await MarkImportedAsync(device);
             }
 
-            var failure = result.LaterPartFailure is { } ex ? HandleImportFailure(ex, PathOfNext(laterParts, result), device) : null;
+            var failure = result.LaterPartFailure is { } ex ? HandleImportFailure(ex, NextOf(laterParts, result).RelativePath, device) : null;
             outcome = SdCardImportReport.WithPartsToImport(
                 SdCardImportReport.DescribeImport(file.DisplayName, result), SdCardLogPart.FirstOf(file, DeviceFiles), NotIn(result, otherParts), failure);
         }
@@ -1449,6 +1449,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             outcome.RecordImport(file.DisplayName, result);
+
+            // A card or a computer that fails would fail for each log after it too. Any other log is tried on its own.
+            if (result.LaterPartFailure is { } laterPartFailure
+                && Classify(laterPartFailure, device) is { IsCardUnavailable: true } or { IsStorageUnavailable: true })
+            {
+                var part = NextOf(laterParts, result);
+                outcome.AbortingFailure = HandleImportFailure(laterPartFailure, part.RelativePath, device);
+                outcome.AbortedOnFile = part.DisplayName;
+                return (false, result.LaterParts.Count);
+            }
+
             return (true, result.LaterParts.Count);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
@@ -1493,8 +1504,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         laterParts.Count == 0 ? null : [.. laterParts.Select(part => part.RelativePath)];
 
     /// <summary>The later log that the import could not download.</summary>
-    private static string PathOfNext(IReadOnlyList<SdCardFile> laterParts, SdCardImportResult result) =>
-        laterParts[result.LaterParts.Count].RelativePath;
+    private static SdCardFile NextOf(IReadOnlyList<SdCardFile> laterParts, SdCardImportResult result) =>
+        laterParts[result.LaterParts.Count];
 
     /// <summary>The logs of <paramref name="parts"/> that are not in the session of <paramref name="result"/>.</summary>
     private static List<SdCardFile> NotIn(SdCardImportResult? result, IEnumerable<SdCardFile> parts) =>
@@ -1569,10 +1580,12 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
-                report = SdCardImportReport.WithPartsToExport(
-                    SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone),
-                    NotIn(result, otherParts),
-                    result?.LaterPartFailure is { } ex ? HandleImportFailure(ex, PathOfNext(laterParts, result), device) : null);
+                report = result?.LaterPartFailure is { } ex
+                    ? SdCardImportReport.DescribeCsvExportWithoutALaterPart(
+                        file.DisplayName, NextOf(laterParts, result).DisplayName, HandleImportFailure(ex, NextOf(laterParts, result).RelativePath, device))
+                    : SdCardImportReport.WithPartsToExport(
+                        SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone),
+                        NotIn(result, otherParts));
             }
             catch (OperationCanceledException)
             {
@@ -1621,7 +1634,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // would truncate it before the first byte.
             var exported = await Task.Run(() => _csvExporter.ExportAsync(
                 device, file.RelativePath, localPath, progress, ct, PathsOf(laterParts)));
-            return (exported, exported.SessionPersisted, EarlierContentLost: false);
+            return (exported, IsWhole(exported), EarlierContentLost: false);
         }
 
         // A file with no usable path (Android, iOS). The writer stages the CSV and copies
@@ -1644,7 +1657,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     throw new OperationCanceledException(ct);
                 }
 
-                return result.SessionPersisted;
+                return IsWhole(result);
             }
             catch (Exception ex)
             {
@@ -1660,6 +1673,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         return (result, outcome == StorageExportWriter.ReplaceOutcome.Written,
             outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost);
+
+        // Otherwise the exporter wrote no file.
+        static bool IsWhole(SdCardImportResult result) => result is { SessionPersisted: true, LaterPartFailure: null };
     }
 
     /// <summary>
