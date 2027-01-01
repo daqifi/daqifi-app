@@ -521,6 +521,16 @@ internal static partial class HeadlessBench
                     }
                 }
 
+                var list = notices.GetVisualDescendants().OfType<ScrollViewer>().First();
+                list.ScrollToEnd();
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                var scrolled = list.Offset.Y;
+                alarms.Notices.Insert(0, alarms.Notices[0]);
+                PumpFor(TimeSpan.FromMilliseconds(300));
+                Step(1, "LAB-LOOK", "phone-alarms-new", scrolled > 0 && list.Offset.Y == 0,
+                    $"scrolled down by {scrolled:F0} px, and by {list.Offset.Y:F0} px after a new alarm", null, 0);
+                alarms.Notices.RemoveAt(0);
+
                 FontScale.ApplyToApplication(1);
                 more.ForEach(_ => alarms.Notices.RemoveAt(alarms.Notices.Count - 1));
                 (host.Width, host.Height) = (384, 800);

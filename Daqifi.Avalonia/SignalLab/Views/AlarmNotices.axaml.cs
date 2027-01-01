@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using Avalonia;
 using Avalonia.Controls;
 
@@ -19,6 +20,11 @@ public partial class AlarmNotices : UserControl
         InitializeComponent();
         // The list can change in a scroller that keeps its height, for example with another text size.
         List.SizeChanged += (_, _) => InvalidateMeasure();
+        // The newest is the first. The user can have scrolled down to an old one, and must see a new alarm.
+        List.ItemsView.CollectionChanged += (_, change) =>
+        {
+            if (change.Action == NotifyCollectionChangedAction.Add) { Scroller.ScrollToHome(); }
+        };
     }
 
     /// <summary>The height of the graph below the notices. The phone sets it: the page there scrolls, so the layout gives no height.</summary>

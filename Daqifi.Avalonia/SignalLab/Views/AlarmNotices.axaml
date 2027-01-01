@@ -31,7 +31,7 @@
     </UserControl.Styles>
 
     <!-- The rest scroll: they must not hide the graph. The code behind has the height. -->
-    <ScrollViewer HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasNotices}">
+    <ScrollViewer x:Name="Scroller" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasNotices}">
         <ItemsControl x:Name="List" ItemsSource="{Binding Notices}">
             <ItemsControl.ItemTemplate>
                 <DataTemplate x:DataType="lab:AlarmViewModel">
