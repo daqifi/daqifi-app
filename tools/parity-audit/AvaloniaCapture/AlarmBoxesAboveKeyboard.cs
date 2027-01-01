@@ -6,6 +6,7 @@ using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.VisualTree;
 using Daqifi.Avalonia.Views;
+using Daqifi.SignalLab.Views;
 
 internal static partial class AvaloniaCapture
 {
@@ -14,6 +15,37 @@ internal static partial class AvaloniaCapture
     // The alarms are in a popup, which is not a part of the content area that the shell lifts for the keyboard. On a
     // Galaxy A16 the keyboard covered LEVEL and HYSTERESIS. The rig has no keyboard, so this check gives the shell the
     // area that one covers, in the size of that phone, and looks where the boxes are on the screen. It saves no picture.
+    // On the Galaxy A16, Back left the app while the panel was open.
+    private static void CheckBack(Window host, Flyout flyout, Button pill, Control content, List<string> problems)
+    {
+        bool Back()
+        {
+            var e = new Avalonia.Interactivity.RoutedEventArgs(TopLevel.BackRequestedEvent);
+            host.RaiseEvent(e);
+            Pump();
+            return e.Handled;
+        }
+
+        var alarms = (Daqifi.SignalLab.AlarmsViewModel)content.GetVisualDescendants().OfType<AlarmsPhoneView>().Single().DataContext!;
+        alarms.AddNewCommand.Execute(null);
+        Pump();
+        var list = content.GetVisualDescendants().OfType<ComboBox>().First(b => b.IsEffectivelyVisible);
+        list.IsDropDownOpen = true;
+        Pump();
+        if (!Back() || list.IsDropDownOpen || !flyout.IsOpen) { problems.Add("Back does not close the open list and only that"); }
+        if (!Back() || flyout.IsOpen) { problems.Add("Back does not close the panel"); }
+
+        // Avalonia can close it first on the same press. That Back is used up, and the next one is for the app.
+        flyout.ShowAt(pill);
+        Pump();
+        flyout.Hide();
+        if (!Back()) { problems.Add("the Back that closed the panel also leaves the app"); }
+        if (Back()) { problems.Add("Back with nothing open is not left to Android"); }
+        flyout.ShowAt(pill);
+        Pump();
+        alarms.CloseEditorCommand.Execute(null);
+    }
+
     private static void CheckAlarmBoxesAboveKeyboard(MobileMainView mobile, Window host)
     {
         const string name = "alarm-boxes-above-keyboard";
@@ -39,7 +71,7 @@ internal static partial class AvaloniaCapture
                 Pump();
                 flyout.ShowAt(pill);
                 Pump();
-                var alarms = (Daqifi.SignalLab.AlarmsViewModel)content.DataContext!;
+                var alarms = (Daqifi.SignalLab.AlarmsViewModel)content.GetVisualDescendants().OfType<AlarmsPhoneView>().Single().DataContext!;
                 alarms.AddNewCommand.Execute(null);
                 Pump();
                 var root = TopLevel.GetTopLevel(content)!;
@@ -74,6 +106,7 @@ internal static partial class AvaloniaCapture
                 }
 
                 alarms.CloseEditorCommand.Execute(null);
+                CheckBack(host, flyout, pill, content, problems);
                 flyout.Hide();
                 Pump();
                 if (boxes.Count != 2) { problems.Add($"{boxes.Count} boxes and not 2"); }

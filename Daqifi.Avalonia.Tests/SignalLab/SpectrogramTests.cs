@@ -18,7 +18,7 @@ public class SpectrogramTests
         for (var n = 0; n < 6; n++) { Add(second: 100 + n, tone: 10 + n); }
 
         Assert.Equal([12, 13, 14, 15], Tones());
-        Assert.Equal((106 * Second, Rate / 2), _spectrogram.Copy(new float[4 * Spectrogram.Rows]));
+        Assert.Equal((106 * Second, new FrequencyScale(0, Rate / 2, IsLog: false)), _spectrogram.Copy(new float[4 * Spectrogram.Rows]));
     }
 
     [Fact]
@@ -54,7 +54,7 @@ public class SpectrogramTests
 
         _spectrogram.Add(6 * Second, Power((30, 1)), 2 * Rate, true);
         Assert.Equal([null, null, null, 30], Tones());
-        Assert.Equal(Rate, _spectrogram.Copy(new float[4 * Spectrogram.Rows]).MaximumHz);
+        Assert.Equal(Rate, _spectrogram.Copy(new float[4 * Spectrogram.Rows]).Scale.ToHz);
     }
 
     /// <summary>A longer frame has its middle earlier than the short one before it.</summary>
@@ -132,6 +132,104 @@ public class SpectrogramTests
         Assert.InRange(highest % Spectrogram.Rows, 100, 104);
         var seconds = (highest / Spectrogram.Rows + 0.5 - overTime.Columns) * overTime.SecondsPerColumn + ticks[^1] / (double)Second;
         Assert.InRange(seconds, 127.9, 128.4);
+    }
+
+    /// <summary>The blocks of a recording end anywhere. The result is that of all the samples at once.</summary>
+    [Theory]
+    [InlineData(1, 300)]
+    [InlineData(333, 256)]
+    [InlineData(4096, 4096)]
+    [InlineData(70_000, 1024)]
+    public void BlocksOfAnySize_GiveTheSameSpectrum(int blockSize, int length)
+    {
+        length = 1 << (int)Math.Log2(length);
+        var random = new Random(blockSize);
+        var values = Signals.Noise(40_000, 1, 3);
+        var ticks = new long[values.Length];
+        // Long and short parts, one clock that goes back, and samples with the same time.
+        for (var (n, left) = (1, 9000); n < ticks.Length; n++, left--)
+        {
+            var step = left > 0 ? 10_000 : n == 30_000 ? -500_000 : random.Next(4) == 0 ? 0 : random.Next(2, 90) * 10_000L;
+            if (left <= 0) { left = random.Next(1, 6000); }
+            ticks[n] = ticks[n - 1] + step;
+        }
+
+        for (var n = 0; n < ticks.Length; n++) { ticks[n] += 100 * Second; }
+        var whole = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(length), columns: 50)!;
+        var parts = new SampleParts(RecordedSpectrum.ShortestFrame);
+        InBlocks((_, t) => parts.Feed(t));
+        parts.End();
+        var inBlocks = RecordedSpectrum.Of(parts, InBlocks, new SpectrumSettings(length), CancellationToken.None, columns: 50)!;
+
+        Assert.True(parts.Parts.Count > 3);
+        Assert.Equal((whole.Frames, whole.Used, whole.AtOtherRates), (inBlocks.Frames, inBlocks.Used, inBlocks.AtOtherRates));
+        Assert.Equal(whole.Frame.Power, inBlocks.Frame.Power);
+        Assert.Equal(CellsOf(whole.OverTime!), CellsOf(inBlocks.OverTime!));
+
+        void InBlocks(SampleTaker take)
+        {
+            for (var from = 0; from < values.Length; from += blockSize)
+            {
+                var size = Math.Min(blockSize, values.Length - from);
+                take(values.AsSpan(from, size), ticks.AsSpan(from, size));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(500, 1)]
+    public void Parts_HaveEachSampleOnce(int samplesInAPart, int shortest)
+    {
+        // 20 parts at 1 kHz with one sample missing between them.
+        long[] ticks = [.. Enumerable.Range(0, 20 * samplesInAPart).Select(n => (n + (n / samplesInAPart)) * Second / 1000)];
+        var parts = new SampleParts(shortest);
+        parts.Feed(ticks);
+        parts.End();
+        Assert.Equal(ticks.Length, parts.Count);
+        Assert.Equal(ticks.Length, parts.Parts.Sum(p => p.Count));
+        if (samplesInAPart > 1) { Assert.Equal(Enumerable.Range(0, 20).Select(n => new SamplePart(n * 500, 500, 1000)), parts.Parts); }
+    }
+
+    /// <summary>A bearing has two tones 1 Hz apart. In the whole picture they are in one row, and in a range they are two lines.</summary>
+    [Fact]
+    public void Range_ShowsTwoLines_ThatAreOneInTheWholePicture()
+    {
+        var values = Signals.Add(Signals.Sine(100_000, Rate, 120, 1), Signals.Sine(100_000, Rate, 121, 1));
+        long[] ticks = [.. Enumerable.Range(0, values.Length).Select(n => n * Second / 1000L)];
+        Assert.Single(Lines(default));
+        Assert.Equal([120.0, 121.0], Lines(new FrequencyRange(100, 140)), (a, b) => Math.Abs(a - b) < 0.2);
+        Assert.Equal([120.0, 121.0], Lines(new FrequencyRange(100, 140, IsLog: true)), (a, b) => Math.Abs(a - b) < 0.2);
+
+        // The places in the middle column that are higher than both neighbours.
+        List<double> Lines(FrequencyRange range)
+        {
+            var overTime = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(8192), columns: 10, range: range)!.OverTime!;
+            var cells = new float[overTime.Columns * Spectrogram.Rows];
+            var scale = overTime.Copy(cells).Scale;
+            var column = cells[(5 * Spectrogram.Rows)..(6 * Spectrogram.Rows)];
+            var lines = new List<double>();
+            for (var row = 0; row < column.Length; row++)
+            {
+                if (column[row] < -6) { continue; }
+                var from = row;
+                while (row + 1 < column.Length && column[row + 1] >= -6) { row++; }
+                lines.Add(scale.Hz((Array.IndexOf(column, column[from..(row + 1)].Max()) + 0.5) / Spectrogram.Rows));
+            }
+
+            return lines;
+        }
+    }
+
+    [Fact]
+    public void Range_ThatTheSignalDoesNotHave_IsTheWholeAxis()
+    {
+        var whole = new FrequencyScale(0, 500, IsLog: false);
+        Assert.Equal(whole, new FrequencyRange(600, 800).Of(500, 1));
+        Assert.Equal(whole, new FrequencyRange(300, 200).Of(500, 1));
+        Assert.Equal(new FrequencyScale(300, 500, IsLog: false), new FrequencyRange(300, 800).Of(500, 1));
+        Assert.Equal(new FrequencyScale(1, 200, IsLog: true), new FrequencyRange(null, 200, IsLog: true).Of(500, 1));
     }
 
     private void Add(long second, int tone, bool isContinuous = true) => _spectrogram.Add(second * Second, Power((tone, 1)), Rate, isContinuous);

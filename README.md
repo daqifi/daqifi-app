@@ -21,7 +21,7 @@ No Nyquist yet? [Try the demo in your browser](https://live.daqifi.com/).
 - **See every channel live.** Analog and digital inputs share one graph. Zoom, pan and read values while the data arrives.
 - **Record where it suits you.** Record to the computer or phone, or to the SD card in the Nyquist, and import the card's recordings later.
 - **Find the answer in the signal.** The [signal lab](docs/signal-lab-guide.md) (Beta) has a spectrum with THD and SNR, histograms, triggered capture, cursors, math channels and alarms.
-- **Send a recording to anyone.** Export CSV, or one web page with its own graph, zoom and cursors. The other person needs only a browser.
+- **Send a recording to anyone.** Export one web page with its own graph, zoom and cursors, and the other person needs only a browser. Or export Excel, CSV, HDF5, MATLAB, Parquet or TDMS.
 - **Drive outputs.** Set digital outputs and PWM from the same screen.
 - **Ask an AI assistant.** Claude or another assistant on your computer can [run a test in the app](docs/user-guide.md#let-an-ai-assistant-run-a-test) (Beta) and explain the recording. The app asks you before it switches an output.
 - **Look after the device.** Set up its WiFi and update its firmware from the app.
@@ -117,10 +117,11 @@ and can import its recordings and profiles.
 | [DAQiFi Monitor](https://github.com/daqifi/daqifi-monitor) | Long recordings on the device, collected for you and readable from anywhere (beta) |
 | [DAQiFi Core](https://github.com/daqifi/daqifi-core) | The .NET SDK, and an MCP server for AI assistants |
 | [DAQiFi Python](https://github.com/daqifi/daqifi-python-core) | The Python library, with notebooks, Home Assistant and Node-RED |
-| [DAQiFi for LabVIEW](https://github.com/daqifi/daqifi-labview) | VIs for LabVIEW |
+| [DAQiFi for LabVIEW](https://github.com/daqifi/daqifi-labview) | A module for the Python Node, and VIs |
+| [DAQiFi for MATLAB](https://github.com/daqifi/daqifi-matlab) | A MATLAB package to read, record and stream, and to open recordings (beta) |
 | [Nyquist Firmware](https://github.com/daqifi/daqifi-nyquist-firmware) | The firmware that runs on every Nyquist |
 | [Nyquist Hardware](https://github.com/daqifi/daqifi-nyquist-hardware) | Open schematics |
 
 ---
 
-Made by [DAQiFi](https://daqifi.com/) · [Contact](https://daqifi.com/contact) · [MIT license](LICENSE)
+Made by [DAQiFi](https://daqifi.com/) · [Contact](https://daqifi.com/contact-us/) · [MIT license](LICENSE)

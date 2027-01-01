@@ -76,7 +76,7 @@
     this file. That is correct — a vendored library keeps its own upstream version.
   -->
   <PropertyGroup>
-    <DaqifiAppVersion>4.3.0</DaqifiAppVersion>
+    <DaqifiAppVersion>4.4.0</DaqifiAppVersion>
   </PropertyGroup>
 
   <PropertyGroup>

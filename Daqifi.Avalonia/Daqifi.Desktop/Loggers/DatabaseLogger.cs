@@ -420,6 +420,7 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         // The session read/delete path (EF/ADO queries, channel discovery, sampled loads, the
         // transactional delete) lives in SessionDataRepository, built with the same context factory.
         Comparison = new RecordingComparison(this);
+        Comparison.Placed += () => Lab.SetCompared(Comparison.ForLab(_loggingContext));
         _sessionDataRepository = new SessionDataRepository(_loggingContext, _appLogger);
 
         // The sample write path (buffer + background consumer thread + SQLite insert) lives in
@@ -973,6 +974,16 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         using var awake = KeepAwake.Hold();
         return _sampleWriter.WaitForIdle(timeout, sessionId);
     }
+
+    /// <inheritdoc cref="SessionSampleWriter.FaultChanged"/>
+    internal event Action<SavingFault?>? SavingFaultChanged
+    {
+        add => _sampleWriter.FaultChanged += value;
+        remove => _sampleWriter.FaultChanged -= value;
+    }
+
+    /// <inheritdoc cref="SessionSampleWriter.Fault"/>
+    internal SavingFault? SavingFault => _sampleWriter.Fault;
 
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;

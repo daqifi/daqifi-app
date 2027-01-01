@@ -77,6 +77,7 @@ internal static class MobileBackNavigation
     {
         if (Close(sessions.ConfirmOverlay)) { return true; }
         if (sessions.SpreadsheetChoice.IsOpen) { sessions.SpreadsheetChoice.Close(); return true; }
+        if (sessions.FileTypeChoice.IsOpen) { sessions.FileTypeChoice.Close(); return true; }
         if (sessions.CanCancelBusy) { sessions.CancelBusyCommand.Execute(null); return true; }
         if (!sessions.IsViewerOpen) { return false; }
         if (sessions.IsPickingComparison)

@@ -678,7 +678,7 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     [InlineData("sub/..", "sub/..")]
     [InlineData("", "")]
     public void A_typed_path_gets_csv_unless_it_has_a_text_extension(string typed, string expected) =>
-        Assert.Equal(expected, ExportFileNamer.CompleteCsvPath(typed));
+        Assert.Equal(expected, ExportFileNamer.CompletePath(typed, ExportFileType.Csv));
 
     /// <summary>
     /// The path box runs this for each change, on the UI thread, so it must not ask the disk whether
@@ -687,14 +687,14 @@ public sealed class ExportRememberedChoicesTests : IDisposable
     /// </summary>
     [Fact]
     public void Completing_a_typed_path_reads_only_the_text() =>
-        Assert.Equal(_documents + ".csv", ExportFileNamer.CompleteCsvPath(_documents));
+        Assert.Equal(_documents + ".csv", ExportFileNamer.CompletePath(_documents, ExportFileType.Csv));
 
     [Fact]
     public void A_tilde_is_the_home_folder_on_macos_and_linux()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
 
-        Assert.Equal(OperatingSystem.IsWindows() ? "~/run.csv" : home + "/run.csv", ExportFileNamer.CompleteCsvPath("~/run"));
+        Assert.Equal(OperatingSystem.IsWindows() ? "~/run.csv" : home + "/run.csv", ExportFileNamer.CompletePath("~/run", ExportFileType.Csv));
     }
 
     /// <summary>The pre-filled name was free when the dialog opened; a file made there since is safe too.</summary>

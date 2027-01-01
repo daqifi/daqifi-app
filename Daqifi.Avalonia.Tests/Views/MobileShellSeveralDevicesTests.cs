@@ -1,5 +1,6 @@
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.SignalLab;
 using Daqifi.Avalonia.Views;
 using Daqifi.Core.Communication.Messages;
 using Daqifi.Core.Device;
@@ -86,6 +87,8 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
     public void Dispose()
     {
+        // The lab keeps its math channels in the settings that the next test reads.
+        _shell.SignalLab.Math.DeleteAll();
         _shell.Dispose();
         _kiln.Dispose();
         _pump.Dispose();
@@ -101,6 +104,19 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
     {
         _shell.StreamToggleCommand.Execute(null);
         Assert.True(_shell.IsStreaming, _shell.Status);
+    }
+
+    /// <summary>A formula belongs to one board: its trace has the name of that board, and goes away with it.</summary>
+    [Fact]
+    public void A_math_channel_leaves_the_graph_with_its_board()
+    {
+        _shell.SignalLab.Math.Load([new("Half", "AI0 / 2", "#FFFFD54F", Device: _pump.Device.DeviceSerialNo)]);
+        Start();
+        Assert.Contains("Half Pump", _shell.Series.Select(s => s.Name));
+        _pump.DropLink();
+        Assert.True(_shell.IsStreaming);
+        Assert.DoesNotContain("Half Pump", _shell.Series.Select(s => s.Name));
+        Assert.NotEmpty(_shell.Series);
     }
 
     private void Poll(int polls, Board? sends = null)
@@ -316,6 +332,71 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Assert.Empty(alarms.Outputs.ProblemOf(Daqifi.SignalLab.AlarmOutputs.KeyOf(pin)));
     }
 
+    /// <summary>No sample comes from a device that left the run, so its alarm stayed on until the stream stopped.</summary>
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task The_alarm_of_a_device_ends_when_the_device_leaves_the_run(bool isDisconnect, bool isInSample)
+    {
+        // Before the start, so this comes before the plot gets the same sample.
+        Action? inSample = null;
+        _kiln.Input(0).OnChannelUpdated += (_, _) => inSample?.Invoke();
+        _shell.SelectBoard(_shell.Boards[0]);
+        Start();
+        var alarms = _shell.SignalLab.Alarms;
+        foreach (var board in new[] { _kiln, _pump })
+        {
+            alarms.BeginAdd(_shell.SignalLab.Signals.First(s => s.Key.DeviceSerial == board.Device.DeviceSerialNo));
+            alarms.EditLevel = "3";
+            alarms.SaveCommand.Execute(null);
+        }
+
+        // The lab keeps its alarms, so those of a test before this one can be there too.
+        var added = alarms.Alarms.TakeLast(2).ToList();
+        var ticks = 0L;
+        await Eventually.True(() =>
+        {
+            ticks += 1000;
+            _kiln.Publish(0, 4, ticks);
+            _pump.Publish(0, 4, ticks);
+            alarms.Refresh();
+            return added.All(a => a.IsActive);
+        });
+
+        if (isInSample)
+        {
+            inSample = () =>
+            {
+                inSample = null;
+                Leave();
+            };
+            _kiln.Publish(0, 5, ticks += 1000);
+        }
+        else { Leave(); }
+
+        // Long enough for the worker thread to see a sample that came late.
+        var seen = alarms.Alarms[^1].Task!;
+        for (var i = 0; i < 2; i++)
+        {
+            _pump.Publish(0, 4 + i, ticks += 1000);
+            await Eventually.True(() => seen.State.Extreme >= 4 + i);
+        }
+
+        alarms.Refresh();
+        Assert.True(_shell.IsStreaming);
+        Assert.Equal([false, true], added.Select(a => a.IsActive));
+        // The notice stays, and says that it is over.
+        Assert.Equal([true, true], added.Select(a => a.IsShown));
+
+        void Leave()
+        {
+            if (isDisconnect) { _shell.DisconnectCommand.Execute(null); }
+            else { _kiln.DropLink(); }
+        }
+    }
+
     [Fact]
     public void A_device_with_no_input_on_is_not_started()
     {
@@ -337,7 +418,19 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
 
         Assert.False(_shell.IsStreaming);
         Assert.False(_kiln.Device.IsStreaming);
-        Assert.StartsWith("Could not start the stream.", _shell.Status, StringComparison.Ordinal);
+        Assert.StartsWith("Could not start the stream. Pump: ", _shell.Status, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void When_no_device_starts_the_status_names_each_one_and_gives_a_shared_reason_once()
+    {
+        _kiln.Device.DetachCore();
+        _pump.Device.DetachCore();
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.StartsWith("Could not start the stream. Kiln, Pump: ", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -387,6 +480,35 @@ public sealed class MobileShellSeveralDevicesTests : IDisposable
         Start();
         Assert.True(_kiln.Device.IsStreaming);
         Assert.True(_pump.Device.IsStreaming);
+    }
+
+    /// <summary>INV-REC-7: the run ends, and the user knows that a device can still send.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_device_that_does_not_confirm_the_stop_is_named(bool both)
+    {
+        _shell.RecordStream = true;
+        Start();
+        _pump.Device.DetachCore();
+        if (both) { _kiln.Device.DetachCore(); }
+
+        _shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(_shell.IsStreaming);
+        Assert.False(_shell.IsRecording);
+        Assert.Equal(both, _kiln.Device.IsStreaming);
+        Assert.StartsWith(both
+            ? "Stopped, but these devices did not confirm it and can still send data. Kiln, Pump: "
+            : "Stopped, but the device did not confirm it and can still send data. Pump: ", _shell.Status, StringComparison.Ordinal);
+
+        // A second run stops what still sends.
+        _pump.Device.AttachCore(_pump.Core);
+        if (both) { _kiln.Device.AttachCore(_kiln.Core); }
+        Start();
+        _shell.StreamToggleCommand.Execute(null);
+        Assert.Equal("Streaming stopped.", _shell.Status);
+        Assert.False(_pump.Device.IsStreaming);
     }
 
     [Fact]

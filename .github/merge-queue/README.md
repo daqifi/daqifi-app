@@ -103,12 +103,9 @@ If you add a required check, add it to the `--required` list in the `queue-reuse
 too. The script already refuses any run in which some job did not succeed, so a missed
 entry costs nothing in safety. The list makes the check say which job was missing.
 
-**Do not require `Claimed bumps are actually applied`** (`dependabot-claims-check.yml`).
-It verifies a Dependabot PR's description against its diff, and a merge group has no
-single PR body to verify — it cannot be made merge-queue-aware, so it stays a
-pull-request-time check. Requiring it would hang every queue entry until timeout. The
-same reasoning applies to any future check whose input is the PR itself rather than
-the resulting tree.
+**Do not require a check whose input is the pull request itself**, such as its description. A
+merge group has no pull request, so the check never reports there and every queue entry waits
+until the timeout.
 
 ## How it is configured
 

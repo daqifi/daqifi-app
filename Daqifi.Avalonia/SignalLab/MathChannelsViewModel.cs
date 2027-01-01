@@ -30,7 +30,7 @@ public sealed record MathDefinition(string Name, string Formula, string Color, b
 public sealed partial class MathChannelViewModel(MathDefinition definition) : ObservableObject
 {
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Name), nameof(Formula), nameof(Color), nameof(IsVisible), nameof(ToolTipText))]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(Formula), nameof(Color), nameof(IsVisible), nameof(ToolTipText), nameof(PhoneRowName))]
     private MathDefinition _definition = definition;
 
     /// <summary>The newest value, or a dash.</summary>
@@ -55,6 +55,9 @@ public sealed partial class MathChannelViewModel(MathDefinition definition) : Ob
     public bool HasProblem => Problem.Length > 0;
 
     public string ToolTipText => $"{Name} = {Formula}\n{(HasProblem ? Problem : "Computed live. It is not in the recording.")}\n{Daqifi.Desktop.ViewModels.LegendChannelViewModel.ToggleHint}";
+
+    /// <summary>What a screen reader says for the row on the phone.</summary>
+    public string PhoneRowName => $"{Name}, {Formula}. {(IsVisible ? "On the graph. Hide it" : "Hidden. Show it")}";
 
     /// <summary>The computation, or null while the channel waits for one of its inputs.</summary>
     public MathTask? Task { get; internal set; }
@@ -179,7 +182,7 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     private void ListInputNames()
     {
         InputNames.Clear();
-        foreach (var name in _channels.Select(c => Written(c.Name)).Distinct()) { InputNames.Add(name); }
+        foreach (var name in _channels.Select(c => MathExpression.Written(c.Name)).Distinct()) { InputNames.Add(name); }
     }
 
     /// <summary>Adds the channels that were kept from the last run of the app.</summary>
@@ -348,7 +351,9 @@ public sealed partial class MathChannelsViewModel : ObservableObject
     {
         var hasValues = TryResolve(EditFormula, EditDevice?.Value, out var expression, out var inputs, out _)
             && inputs.All(c => c.ActiveSample is not null);
-        EditResult = hasValues
+        // The frequency comes from the samples of a time, not from the one of now.
+        EditResult = hasValues && expression!.Pulses.Any(p => p is not null) ? "The result comes when you save it."
+            : hasValues
             ? $"= {LabFormat.Value(expression!.Evaluate([.. inputs.Select(c => c.ActiveSample!.Value)]), string.Empty)}"
             : string.Empty;
     }
@@ -412,10 +417,4 @@ public sealed partial class MathChannelsViewModel : ObservableObject
         channel.Task = null;
         channel.Output = null;
     }
-
-    /// <summary>How the user writes a name in a formula: in brackets, unless it is one plain word.</summary>
-    internal static string Written(string name) => PlainName().IsMatch(name) ? name : $"[{name}]";
-
-    [GeneratedRegex(@"^[A-Za-z_]\w*$")]
-    private static partial Regex PlainName();
 }

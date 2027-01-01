@@ -61,7 +61,8 @@ public sealed class AlarmTests : IDisposable
     {
         var alarm = Add(0, "3");
         Send(0, [.. Enumerable.Repeat(1.0, 4000), 3.7, .. Enumerable.Repeat(1.0, 4000)]);
-        Eventually(() => alarm.IsShown);
+        // A look can come between the pulse and the samples after it.
+        Eventually(() => alarm.IsShown && !_alarms.IsAnyActive);
         Assert.Equal("AI0 was above 3.000 V", alarm.Title);
         Assert.StartsWith("Highest 3.700 V", alarm.Detail);
         Assert.Equal([alarm], _alarms.Notices);
@@ -79,6 +80,45 @@ public sealed class AlarmTests : IDisposable
         _alarms.EndRun();
         Assert.Equal("AI0 was above 3.000 V", alarm.Title);
         Assert.True(_alarms.HasNotices);
+    }
+
+    /// <summary>The worker can get many samples in one look, for example after a pause of the computer.</summary>
+    [Fact]
+    public void AlarmThatComesAndGoesInOneLook_IsToldWithItsTimes()
+    {
+        // The engine keeps samples only while it has a task.
+        Add(0, "9");
+        var (time, told) = (new DateTime(2027, 1, 1, 8, 0, 0), 0);
+        var task = new AlarmTask(_signals[0].Key, new AlarmDetector(AlarmKind.Above, 3, 0), () => told++, () => time);
+        task.Start(_engine);
+
+        // Up in the first block of samples, and back in the second one.
+        Send(0, [.. Enumerable.Range(0, 1300).Select(i => i is > 100 and < 700 ? 4.0 : 1.0)]);
+        task.RunOnce(_engine);
+        Assert.Equal((1, new AlarmState(false, 1, 4, time, time)), (told, task.State));
+
+        var raisedAt = time = time.AddMinutes(1);
+        Send(0, [5]);
+        task.RunOnce(_engine);
+        Assert.Equal((2, new AlarmState(true, 2, 5, raisedAt, null)), (told, task.State));
+
+        // A higher value is shown some moments later, and it is not a new alarm.
+        time = time.AddMinutes(1);
+        Send(0, [6]);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            task.RunOnce(_engine);
+            return task.State.Extreme == 6;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(new AlarmState(true, 2, 6, raisedAt, null), task.State);
+
+        time = time.AddMinutes(1);
+        Send(0, [1]);
+        task.EndRun();
+        Assert.Equal(new AlarmState(false, 2, 6, raisedAt, time), task.State);
+        var before = told;
+        task.EndRun();
+        Assert.Equal(before, told);
     }
 
     /// <summary>After a disconnect the notice stays, and it said "AI0 was above 3.000".</summary>
@@ -200,6 +240,29 @@ public sealed class AlarmTests : IDisposable
         Eventually(() => alarm.IsShown);
         Assert.Equal(4, alarm.State.Count);
         Assert.Equal([alarm], _alarms.Notices);
+    }
+
+    /// <summary>A late sample of a device that left the stream raises nothing, and the next stream has the alarm again.</summary>
+    [Fact]
+    public void Alarm_OfADeviceThatLeft_IsOverUntilTheNextRun()
+    {
+        var alarm = Add(0, "3");
+        Send(0, [4]);
+        Eventually(() => alarm.IsActive);
+        _alarms.EndRunOf("another device");
+        Assert.True(alarm.IsActive);
+
+        _alarms.EndRunOf(_signals[0].Key.DeviceSerial);
+        Assert.False(alarm.IsActive);
+        Send(0, [5]);
+        _alarms.EndRun();
+        Assert.Equal(1, alarm.State.Count);
+
+        _engine.StartRun();
+        _alarms.StartRun();
+        Send(0, [6]);
+        Eventually(() => alarm.IsActive);
+        Assert.Equal(2, alarm.State.Count);
     }
 
     /// <summary>"102 times" was of four runs. The old notice stays until the new run raises the alarm.</summary>

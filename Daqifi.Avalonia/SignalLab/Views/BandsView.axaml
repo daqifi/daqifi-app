@@ -1,0 +1,88 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:lab="using:Daqifi.SignalLab"
+             xmlns:labviews="using:Daqifi.SignalLab.Views"
+             x:DataType="lab:BandsViewModel"
+             x:CompileBindings="True"
+             x:Class="Daqifi.SignalLab.Views.BandsView">
+
+    <!-- The levels of a recording in bands: the bars, the selected band over time, and the table. The table is at the
+         right of a wide view and below the graphs in a narrow one. On a phone a button shows it. -->
+
+    <UserControl.Styles>
+        <StyleInclude Source="avares://Daqifi.Avalonia/SignalLab/Views/LabStyles.axaml"/>
+        <Style Selector="TextBlock.number">
+            <Setter Property="FontFamily" Value="{DynamicResource MonoFontFamily}"/>
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeSmall}"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style Selector="TextBlock.title">
+            <Setter Property="FontSize" Value="{DynamicResource FontSizeMicro}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextTertiary}"/>
+            <Setter Property="TextAlignment" Value="Right"/>
+        </Style>
+        <Style Selector="ListBoxItem">
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="MinHeight" Value="24"/>
+        </Style>
+        <!-- A finger needs more room than a pointer. -->
+        <Style Selector="labviews|BandsView.touch ListBoxItem">
+            <Setter Property="MinHeight" Value="44"/>
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <Grid x:Name="All" IsVisible="{Binding HasRows}" ColumnDefinitions="*,Auto" RowDefinitions="*,Auto,*,Auto">
+            <labviews:BandPlot x:Name="Plot" Rows="{Binding Rows}" Selected="{Binding Selected, Mode=TwoWay}" Scale="{Binding Scale}"
+                               Trace="{Binding Signal.Color, FallbackValue={x:Null}}" Unit="{Binding Unit}"
+                               AutomationProperties.Name="The level of each band, as bars"
+                               Text="{DynamicResource TextPrimary}" AxisText="{DynamicResource TextSecondary}"
+                               Grid="{DynamicResource BorderDim}" Chip="{DynamicResource SurfaceActive}"/>
+            <!-- The line has the numbers of the selected band, also where there is room for only one graph. -->
+            <Grid Grid.Row="1" ColumnDefinitions="*,Auto" Margin="16,4,4,0">
+                <TextBlock Text="{Binding SelectedText}" Margin="0,0,12,0" VerticalAlignment="Center"
+                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                           AutomationProperties.AutomationId="BandSelected"
+                           FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}"/>
+                <Button x:Name="TableOrGraphs" Grid.Column="1" Classes="tableOrGraphs"
+                        AutomationProperties.AutomationId="BandsTableOrGraphs"/>
+            </Grid>
+            <labviews:LevelTrendPlot x:Name="Trend" Grid.Row="2" Trend="{Binding Selected.Level.Trend, FallbackValue={x:Null}}" Scale="{Binding Scale}" Origin="{Binding Origin}"
+                                    Trace="{Binding Signal.Color, FallbackValue={x:Null}}" Unit="{Binding Unit}"
+                                    AutomationProperties.Name="The level of the selected band over time"
+                                    Text="{DynamicResource TextPrimary}" AxisText="{DynamicResource TextSecondary}"
+                                    Grid="{DynamicResource BorderDim}" Chip="{DynamicResource SurfaceActive}"/>
+            <Border x:Name="Table" BorderBrush="{DynamicResource BorderDim}">
+                <DockPanel>
+                    <Grid DockPanel.Dock="Top" ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="8,8,20,4">
+                        <TextBlock Text="BAND" Classes="title"/>
+                        <TextBlock Grid.Column="1" Text="MEAN" Classes="title"/>
+                        <TextBlock Grid.Column="2" Text="HIGHEST" Classes="title"/>
+                    </Grid>
+                    <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="8,4,20,6"
+                          ToolTip.Tip="The RMS value of the whole signal without its mean value, also of what is in no band">
+                        <TextBlock Text="ALL" Classes="title" VerticalAlignment="Center"/>
+                        <TextBlock Grid.Column="1" Text="{Binding All}" Classes="number" AutomationProperties.AutomationId="BandsAll"/>
+                    </Grid>
+                    <ListBox ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}" Background="Transparent"
+                             AutomationProperties.AutomationId="BandRows" AutomationProperties.Name="The level of each band">
+                        <ListBox.ItemTemplate>
+                            <DataTemplate x:DataType="lab:BandRow">
+                                <Grid ColumnDefinitions="*,*,*" ColumnSpacing="6" Margin="8,0,20,0">
+                                    <TextBlock Text="{Binding Name}" Classes="number"/>
+                                    <TextBlock Grid.Column="1" Text="{Binding Mean}" Classes="number"/>
+                                    <TextBlock Grid.Column="2" Text="{Binding Highest}" Classes="number"/>
+                                </Grid>
+                            </DataTemplate>
+                        </ListBox.ItemTemplate>
+                    </ListBox>
+                </DockPanel>
+            </Border>
+        </Grid>
+        <TextBlock Text="{Binding Message}" IsVisible="{Binding !HasRows}" Classes="emptyBody" Margin="16,0"
+                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+    </Panel>
+</UserControl>

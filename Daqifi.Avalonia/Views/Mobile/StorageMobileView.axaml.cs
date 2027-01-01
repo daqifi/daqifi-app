@@ -76,7 +76,7 @@ public partial class StorageMobileView : UserControl
     protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
     {
         base.OnAttachedToVisualTree(e);
-        MobileShellViewModel.RecordingCommitted += OnRecordingCommitted;
+        RecordingResultNotice.RecordingCommitted += OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped += OnStreamingStopped;
         SessionStoreGate.Phone.ImportEnded += OnImportEnded;
         // The empty state says when a recording runs (#1265).
@@ -85,7 +85,7 @@ public partial class StorageMobileView : UserControl
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e)
     {
-        MobileShellViewModel.RecordingCommitted -= OnRecordingCommitted;
+        RecordingResultNotice.RecordingCommitted -= OnRecordingCommitted;
         MobileShellViewModel.StreamingStopped -= OnStreamingStopped;
         SessionStoreGate.Phone.ImportEnded -= OnImportEnded;
         LoggingManager.Instance.PropertyChanged -= _appLogs.OnRunStateChanged;

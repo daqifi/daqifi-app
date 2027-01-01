@@ -28,6 +28,9 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     public static TheoryData<int, string> Sweeps => Rows(Reference.Sweeps, r => $"{r.Window} {r.Name}");
     public static TheoryData<int, string> Recorded => Rows(Reference.Recorded, r => r.Name);
     public static TheoryData<int, string> OverTime => Rows(Reference.OverTime, r => r.Name);
+    public static TheoryData<int, string> PeaksOverTime => Rows(Reference.PeaksOverTime, r => r.Name);
+
+    public static TheoryData<int, string> Bands => Rows(Reference.Bands, r => r.Name);
     public static TheoryData<int, string> Timings => Rows(Reference.Timings, r => r.Name);
     public static TheoryData<int, string> Statistics => Rows(Reference.Statistics, r => r.Name);
     public static TheoryData<int, string> Histograms => Rows(Reference.Histograms, r => r.Name);
@@ -145,18 +148,62 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     {
         var run = Reference.OverTime[index];
         var (values, ticks) = Make(run.Signal);
-        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns)!.OverTime!;
+        var spectrogram = RecordedSpectrum.Of(values, ticks, new SpectrumSettings(run.Length, run.Window), columns: run.Columns,
+            range: new FrequencyRange(run.FromHz, run.ToHz, run.IsLog))!.OverTime!;
         var cells = new float[run.Columns * Spectrogram.Rows];
-        var (_, maximumHz) = spectrogram.Copy(cells);
+        var scale = spectrogram.Copy(cells).Scale;
         Compare("Spectrum over time", name, run.Checks, check => check.What switch
         {
-            "ridge" => (Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) * maximumHz / Spectrogram.Rows,
+            "ridge" => scale.Hz((Column(check.At).IndexOf(cells.Skip(check.At * Spectrogram.Rows).Take(Spectrogram.Rows).Max()) + 0.5) / Spectrogram.Rows),
             "empty" => float.IsNaN(Column(check.At)[0]) ? 1 : 0,
             "cell" => cells[check.At],
             _ => throw new ArgumentException(check.What),
         });
 
         Span<float> Column(int column) => cells.AsSpan(column * Spectrogram.Rows, Spectrogram.Rows);
+    }
+
+    [Theory]
+    [MemberData(nameof(Bands))]
+    public void LevelsInBands(int index, string name)
+    {
+        var run = Reference.Bands[index];
+        var (values, ticks) = Make(run.Signal);
+        var bands = RecordedBands.Of(values, ticks, new BandChoice(run.Kind, [.. run.Own.Select(b => new FrequencyBand(b[0], b[1], ""))]))!;
+        Compare("Bands", name, run.Checks, check => check.What switch
+        {
+            "count" => bands.Levels.Count,
+            "from" => bands.Levels[check.At].Band.FromHz,
+            "to" => bands.Levels[check.At].Band.ToHz,
+            "rms" => bands.Levels[check.At].Rms,
+            "highest" => bands.Levels[check.At].Highest,
+            "acRms" => bands.AcRms,
+            _ => throw new ArgumentException(check.What),
+        });
+    }
+
+    [Theory]
+    [MemberData(nameof(PeaksOverTime))]
+    public void PeaksThatMove(int index, string name)
+    {
+        var run = Reference.PeaksOverTime[index];
+        var (values, ticks) = Make(run.Signal);
+        var peaks = PeakTracks.Of(values, ticks, new SpectrumSettings(run.Length), run.Moments)!;
+        Compare("Peaks over time", name, run.Checks, check => check.What switch
+        {
+            "count" => peaks.Tracks.Count,
+            _ => (check.What[..^1], peaks.Tracks[check.What[^1] - '0']) switch
+            {
+                ("presence", var track) => track.Presence,
+                ("hz", var track) => At(track, check.At).FrequencyHz,
+                ("rms", var track) => At(track, check.At).Rms,
+                ("frameHz", var track) => track.Moments[check.At].FrequencyHz,
+                ("frameRms", var track) => track.Moments[check.At].Rms,
+                _ => throw new ArgumentException(check.What),
+            },
+        });
+
+        static PeakMoment At(PeakTrack track, int seconds) => track.Moments.MinBy(m => Math.Abs(m.Ticks - FirstTick - seconds * TimeSpan.TicksPerSecond));
     }
 
     [Theory]
@@ -616,7 +663,7 @@ public sealed class ReferenceTests(ITestOutputHelper output)
     }
 
     private sealed record Fixture(
-        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, SimpleRun[] Timings, SimpleRun[] Statistics,
+        Dictionary<string, Signal> Signals, SpectrumRun[] Spectra, SpectrumRun[] Purity, SweepRun[] Sweeps, RecordedRun[] Recorded, OverTimeRun[] OverTime, BandRun[] Bands, PeaksRun[] PeaksOverTime, SimpleRun[] Timings, SimpleRun[] Statistics,
         HistogramRun[] Histograms, CycleRun[] Cycles, EventRun[] Triggers, EventRun[] Alarms, LimitRun[] Limits, CursorRun[] Cursors, CaptureRun[] Captures, FormulaRuns Formulas);
 
     private sealed record Signal(
@@ -634,7 +681,11 @@ public sealed class ReferenceTests(ITestOutputHelper output)
 
     private sealed record RecordedRun(string Name, string Signal, WindowKind Window, int Length, bool Hold, Check[] Checks);
 
-    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks);
+    private sealed record OverTimeRun(string Name, string Signal, WindowKind Window, int Length, int Columns, Check[] Checks, double? FromHz = null, double? ToHz = null, bool IsLog = false);
+
+    private sealed record PeaksRun(string Name, string Signal, int Length, int Moments, Check[] Checks);
+
+    private sealed record BandRun(string Name, string Signal, BandKind Kind, double[][] Own, Check[] Checks);
 
     private sealed record SimpleRun(string Name, string Signal, Check[] Checks);
 
