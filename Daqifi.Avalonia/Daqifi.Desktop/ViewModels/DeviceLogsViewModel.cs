@@ -820,7 +820,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         _isViewVisible = visible;
         // A question that the user cannot see must not stay open (#1286).
-        if (!visible && _deleteAsked is not null) { ConfirmOverlay.Cancel(); }
+        if (!visible) { EndDeleteQuestion(); }
         RefreshIfStale();
         // The user can have deleted a session since the last visit. An operation reads the marks at its end.
         if (visible && HasFiles && !IsBusy) { MarkImportedTask = MarkImportedAsync(SelectedDevice); }
@@ -1057,10 +1057,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     private void ShowListing(IStreamingDevice device)
     {
         // The question asks about the listing before this one, also when its row stays (#1286).
-        if (_deleteAsked is not null)
-        {
-            ConfirmOverlay.Cancel();
-        }
+        EndDeleteQuestion();
 
         var listed = SortNewestFirst(device.SdCardFiles).ToList();
         var gone = new List<SdCardFile>();
@@ -1612,6 +1609,16 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// <summary>The log that the open question asks about, or null.</summary>
     private SdCardFile? _deleteAsked;
 
+    /// <summary>The log that the next question asks about, while its mark is read again, or null.</summary>
+    private SdCardFile? _deletePending;
+
+    /// <summary>Takes the question back, also one that is not on the screen yet.</summary>
+    private void EndDeleteQuestion()
+    {
+        _deletePending = null;
+        if (_deleteAsked is not null) { ConfirmOverlay.Cancel(); }
+    }
+
     /// <summary>
     /// The SD card can be used and nothing else uses the device: no stream, no recording and no
     /// other operation of this pane.
@@ -1635,8 +1642,11 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         // The question says that the app has the log, so a mark of a session that the user deleted must not count (INV-IMP-9).
         if (file.IsImported || file.IsImportedWithDataLeftOut)
         {
+            _deletePending = file;
             await MarkImportedAsync(device);
-            if (!ReferenceEquals(SelectedDevice, device) || !DeviceFiles.Contains(file) || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
+            var isPending = ReferenceEquals(_deletePending, file);
+            _deletePending = null;
+            if (!isPending || !ReferenceEquals(SelectedDevice, device) || !DeviceFiles.Contains(file) || !CanDeleteFile || ConfirmOverlay.IsOpen) return;
         }
 
         bool confirmed;

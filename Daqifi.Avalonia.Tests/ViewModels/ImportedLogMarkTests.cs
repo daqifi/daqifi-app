@@ -412,6 +412,27 @@ public sealed class ImportedLogMarkTests : IDisposable
         await delete;
     }
 
+    /// <summary>Review of PR #1833: the user can delete the session while the pane is hidden, and the question then told the old state.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_hidden_pane_takes_back_a_delete_question_that_is_not_open_yet(bool returns)
+    {
+        var database = new DatabaseThatCanFail();
+        var vm = await Pane(database, FileA);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        database.Gate.Reset();
+
+        var delete = vm.DeleteFileCommand.ExecuteAsync(vm.DeviceFiles[0]);
+        vm.SetViewVisible(false);
+        if (returns) { vm.SetViewVisible(true); }
+        database.Gate.Set();
+        await delete.WaitAsync(TimeSpan.FromSeconds(30));
+        if (returns) { await vm.MarkImportedTask!; }
+
+        Assert.False(vm.ConfirmOverlay.IsOpen);
+    }
+
     /// <summary>A later log can have the same name, so the app cannot know that it is imported.</summary>
     [Fact]
     public async Task A_log_with_no_time_in_its_name_is_never_marked()
@@ -556,8 +577,14 @@ public sealed class ImportedLogMarkTests : IDisposable
         /// <summary>How many of the next reads fail.</summary>
         internal int Fails { get; set; }
 
-        public LoggingContext CreateDbContext() =>
-            Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
+        /// <summary>A read waits for it.</summary>
+        internal ManualResetEventSlim Gate { get; } = new(true);
+
+        public LoggingContext CreateDbContext()
+        {
+            Assert.True(Gate.Wait(TimeSpan.FromSeconds(30)));
+            return Fails-- > 0 ? throw new InvalidOperationException("The database is busy.") : Contexts.CreateDbContext();
+        }
     }
 
     /// <summary>Records each message box instead of a window.</summary>
