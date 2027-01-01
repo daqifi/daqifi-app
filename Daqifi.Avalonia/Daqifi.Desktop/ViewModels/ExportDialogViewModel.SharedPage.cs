@@ -36,9 +36,10 @@ public partial class ExportDialogViewModel
     /// <summary>The read of <see cref="PageContents"/> that the last choice of the page started. For the tests.</summary>
     internal Task PageContentsTask { get; private set; } = Task.CompletedTask;
 
-    /// <summary>True to export one HTML file that shows the recording in a browser, false for a CSV file.</summary>
+    /// <summary>True to export one HTML file that shows the recording in a browser.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsAverageQuantityValid))]
+    [NotifyPropertyChangedFor(nameof(ExportAsCsv))]
     [NotifyCanExecuteChangedFor(nameof(ExportLoggingSessionsCommand))]
     private bool _exportAsPage;
 
@@ -51,7 +52,7 @@ public partial class ExportDialogViewModel
     [NotifyPropertyChangedFor(nameof(PageNameWarning))]
     private bool _pageIncludesBoard;
 
-    /// <summary>True for the export of one session. Export All writes CSV files only.</summary>
+    /// <summary>True for the export of one session. Export All writes a workbook or a CSV file for each session.</summary>
     public bool CanExportAsPage => !_writesIntoFolder;
 
     /// <summary>What the file always has, one fact on a line.</summary>
@@ -104,22 +105,31 @@ public partial class ExportDialogViewModel
 
     partial void OnExportAsPageChanged(bool value)
     {
-        MovePathTo(value ? ExportFileNamer.PageExtension : ExportFileNamer.CsvExtension);
+        MovePathToFileType();
         if (value && _pageContents == null) { PageContentsTask = ReadPageContentsAsync(); }
     }
 
     private string CompleteFilePath(string text) =>
-        ExportAsPage ? ExportFileNamer.CompletePagePath(text) : ExportFileNamer.CompleteCsvPath(text);
+        ExportAsPage ? ExportFileNamer.CompletePagePath(text)
+        : ExportAsWorkbook ? ExportFileNamer.CompleteWorkbookPath(text)
+        : ExportFileNamer.CompleteCsvPath(text);
 
     /// <summary>
     /// Gives the path in the box the extension of the chosen type. The new name can be taken, and nobody
     /// was asked to replace that file, so it gets the first free one, as the suggested path does.
     /// </summary>
-    private void MovePathTo(string extension)
+    private void MovePathToFileType()
     {
+        // The box has the folder, and a folder can have a name that ends in ".csv".
+        if (_writesIntoFolder) { return; }
+
         var path = ExportFilePath;
-        var old = extension == ExportFileNamer.PageExtension ? ExportFileNamer.CsvExtension : ExportFileNamer.PageExtension;
-        if (!path.EndsWith("." + old, StringComparison.OrdinalIgnoreCase))
+        var extension = ExportAsPage ? ExportFileNamer.PageExtension
+            : ExportAsWorkbook ? ExportFileNamer.WorkbookExtension
+            : ExportFileNamer.CsvExtension;
+        var old = new[] { ExportFileNamer.CsvExtension, ExportFileNamer.PageExtension, ExportFileNamer.WorkbookExtension }
+            .FirstOrDefault(e => e != extension && path.EndsWith("." + e, StringComparison.OrdinalIgnoreCase));
+        if (old == null)
         {
             // Check it again: what completes the path has changed.
             ExportFilePath = path;

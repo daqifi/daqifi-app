@@ -47,6 +47,17 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     /// <summary><see cref="DeviceLabel"/> in its two pieces, which the statistics row shows.</summary>
     public DeviceLabel DeviceParts { get; init; }
 
+    /// <summary>
+    /// True when the session has more than one device: the phone's legend then has the device after the
+    /// channel, because two devices both have an "AI0".
+    /// </summary>
+    // Downstream-only.
+    public bool NamesDevice { get; init; }
+
+    /// <summary>What a screen reader says for the phone's legend chip: "AI0" or "AI0, Nyquist 1 E898".</summary>
+    // Downstream-only.
+    public string SpokenName => NamesDevice ? $"{ChannelName}, {DeviceLabel}" : ChannelName;
+
     [ObservableProperty]
     private OxyColor _seriesColor;
 
@@ -58,6 +69,14 @@ public partial class LoggedSeriesLegendItem : ObservableObject
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(StatsToolTipText))]
     private VisibleRangeStats _visibleStats = VisibleRangeStats.Pending;
+
+    /// <summary>
+    /// What is different in the open recording from the compared one, in the range that shows. Null without a
+    /// comparison, for a hidden channel, and for a channel that the other recording does not have.
+    /// </summary>
+    // Downstream-only.
+    [ObservableProperty]
+    private StatsChange? _change;
 
     /// <summary>
     /// The tooltip of the statistics row: the full channel name and device label, which a narrow

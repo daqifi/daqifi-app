@@ -44,14 +44,14 @@ public sealed class WifiNoAnswerTests
         using var board = new SilentLoopbackBoard(identityReply);
         var device = new DaqifiStreamingDevice(IPAddress.Loopback, board.Port, "Talking board")
         {
-            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWait,
+            ChannelPopulationTimeout = SilentLoopbackBoard.StatusWaitWithReply,
         };
 
         Assert.False(await Task.Run(device.Connect));
 
         Assert.True(device.LastConnectOpenedLink);
         var timeout = Assert.IsType<ChannelPopulationTimeoutException>(device.LastConnectError);
-        Assert.Contains($"within {SilentLoopbackBoard.StatusWait.TotalSeconds:0.#}s.", timeout.Message, StringComparison.Ordinal);
+        Assert.Contains($"within {SilentLoopbackBoard.StatusWaitWithReply.TotalSeconds:0.#}s.", timeout.Message, StringComparison.Ordinal);
         Assert.Equal(readable, timeout.IsDeviceResponding);
         Assert.Equal(readable ? 0 : 1, timeout.UnreadableResponseLines);
         Assert.False(WifiNoAnswer.IsConnectFailure(device));

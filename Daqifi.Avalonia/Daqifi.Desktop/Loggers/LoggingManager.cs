@@ -184,8 +184,9 @@ public partial class LoggingManager : ObservableObject
             }
 
             // Before the channels are wired back up below, so no sample of this run can carry
-            // another name. Once per run, preview or not: the live plot groups by the same name, so
-            // a session opened later in the run records the names the plot already shows.
+            // another name. Once per run, preview or not: the live plot groups by this name, and a
+            // session opened later in the run gives its samples the names of that moment
+            // (_sessionNames).
             FixRecordedNames(SubscribedChannels);
 
             // Before the session opens: a frame that arrives while only some channels are connected
@@ -239,7 +240,7 @@ public partial class LoggingManager : ObservableObject
     {
         // The row first, outside the gate: it is database work, and the transport thread must not
         // wait for it. Samples meanwhile still reach the live plot, and none reaches the database.
-        var created = TryCreateApplicationSession();
+        var created = TryCreateApplicationSession(out var names);
         if (created)
         {
             // Before the session takes samples, so each value agrees with the channel list.
@@ -254,6 +255,7 @@ public partial class LoggingManager : ObservableObject
 
         lock (_sessionGate)
         {
+            _sessionNames = names;
             _hasActiveApplicationSamples = false;
             _hasActiveApplicationSession = created;
             _sessionEpoch++;
@@ -385,8 +387,9 @@ public partial class LoggingManager : ObservableObject
     /// the moment it arrived. The NAME box writes on every keystroke, so a rename during logging gave
     /// one input one column per keystroke, Logged Data stopped the trace at the rename, and an
     /// intermediate name equal to another channel's name put this input's readings into that
-    /// channel's column (#668). The name is therefore fixed here, once per session: a rename during
-    /// the session changes the label on the screen, and the next session records the new name.
+    /// channel's column (#668). The name is therefore fixed here, once per run, and for the database
+    /// once per session: a rename during the session changes the label on the screen, and the next
+    /// session records the new name, also in the same run (<see cref="_sessionNames"/>).
     /// </para>
     /// <para>
     /// The fixed name is also unique among the channels that share its stored serial number, which is
@@ -478,9 +481,12 @@ public partial class LoggingManager : ObservableObject
     /// stop discarded the run.
     /// </para>
     /// </remarks>
+    /// <param name="names">What <see cref="_sessionNames"/> has to be for the new session.</param>
     /// <returns><c>true</c> when a session row was committed and logging can proceed.</returns>
-    private bool TryCreateApplicationSession()
+    private bool TryCreateApplicationSession(out Dictionary<(string? DeviceSerialNo, string? LiveName), string>? names)
     {
+        names = null;
+
         // A row PrepareApplicationSession made for this start, or a new one now.
         var row = Interlocked.Exchange(ref _preparedSessionRow, null);
         if (row?.Session is { } prepared && !SameChannels(row.Channels, ChannelsForNewSession()))
@@ -497,6 +503,11 @@ public partial class LoggingManager : ObservableObject
         {
             Session = session;
             _recordedChannels = [.. row.Channels!.Keys];
+            foreach (var (channel, recorded) in row.Channels.Where(entry => entry.Value.Name != entry.Key.RecordedName))
+            {
+                (names ??= [])[(channel.DeviceSerialNo, channel.RecordedName)] = recorded.Name;
+            }
+
             SessionStartFailure = null;
             return true;
         }
@@ -516,35 +527,22 @@ public partial class LoggingManager : ObservableObject
         LoggingSession? Session, string? Failure, IReadOnlyDictionary<IChannel, RecordedChannel>? Channels = null);
 
     /// <summary>
-    /// The name each subscribed channel's samples carry in the session that is created now (#1003).
-    /// In a run, the start has fixed them already (<see cref="FixRecordedNames"/>). Before the start,
-    /// as when <see cref="PrepareApplicationSession"/> saves the row, they are the names the start
-    /// will fix: <see cref="IChannel.RecordedName"/> still has the last run's names then, and a
-    /// channel renamed since that run would get a channel list that does not name it.
+    /// The names that the open session gives samples in place of the ones they carry, by device and
+    /// carried name, or null when they are the same. Under <see cref="_sessionGate"/>.
     /// </summary>
-    private Dictionary<IChannel, string> NamesForNewSession()
-    {
-        var channels = SubscribedChannels?.ToList() ?? [];
-        if (!Active)
-        {
-            return RecordedNamesFor(channels);
-        }
-
-        var names = new Dictionary<IChannel, string>(ReferenceEqualityComparer.Instance);
-        foreach (var channel in channels)
-        {
-            names[channel] = channel.RecordedName;
-        }
-
-        return names;
-    }
+    /// <remarks>
+    /// The name on a sample is fixed when the run starts, because the live plot groups by it. A user
+    /// who names a channel during the preview and then switches recording on expects the new name in
+    /// the recording.
+    /// </remarks>
+    private Dictionary<(string? DeviceSerialNo, string? LiveName), string>? _sessionNames;
 
     /// <summary>
     /// What the channel list of a session that is created now says of each subscribed channel. A
     /// channel is scaled only when its samples are: an expression the app refuses scales nothing.
     /// </summary>
     private Dictionary<IChannel, RecordedChannel> ChannelsForNewSession() =>
-        NamesForNewSession().ToDictionary(
+        RecordedNamesFor(SubscribedChannels?.ToList() ?? []).ToDictionary(
             entry => entry.Key,
             entry => new RecordedChannel(entry.Value, entry.Key.PhysicalName, entry.Key.AppliesScaling,
                 entry.Key is { IsAnalog: true, AppliesScaling: true, ScaledUnit: { Length: > 0 } unit } ? unit : null),
@@ -1257,9 +1255,13 @@ public partial class LoggingManager : ObservableObject
             foreach (var sample in frame.Samples)
             {
                 sample.LoggingSessionID = Session.ID;
+                // A copy: the live plot has the sample too, and it draws under the name of the run.
+                var stored = _sessionNames is { } names && names.TryGetValue((sample.DeviceSerialNo, sample.ChannelName), out var name)
+                    ? sample.WithChannelName(name)
+                    : sample;
                 foreach (var logger in Loggers)
                 {
-                    if (logger is DatabaseLogger) { logger.Log(sample); }
+                    if (logger is DatabaseLogger) { logger.Log(stored); }
                 }
             }
         }

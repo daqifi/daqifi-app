@@ -1,3 +1,4 @@
+using Daqifi.Demo;
 using System.ComponentModel;
 using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -163,7 +164,8 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
     /// </remarks>
     internal static string? Describe(IStreamingDevice? device, bool? reachable = null, string here = "this computer")
     {
-        if (device is null) return null;
+        // The demo board is in the app and has no WiFi (#1737).
+        if (device is null or DemoDevice) return null;
 
         var address = UsableAddress(device);
         if (device.ConnectionType == ConnectionType.Wifi)

@@ -186,6 +186,55 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.Equal(["AI0", "Temp"], Export(second).Channels);
     }
 
+    /// <summary>
+    /// A user names a channel while the live graph runs and then switches recording on. The recording
+    /// has the new name; the live plot goes on with one trace. The names are swapped here, so a sample
+    /// that kept its old name would be in the other channel's column.
+    /// </summary>
+    [Fact]
+    public async Task A_rename_during_the_preview_is_in_the_recording_that_starts_after_it()
+    {
+        _connectionManager.ConnectedDevices.Add(_device);
+        LoggingSession second;
+        try
+        {
+            var first = await Record(() =>
+            {
+                Frames(5);
+                _manager.IsPreview = true; // Record off, the stream goes on
+                (_ai0.Name, _ai1.Name) = ("AI1", "AI0");
+                Frames(5);
+                _manager.IsPreview = false; // Record on
+                Frames(5);
+                _ai1.Name = "Too late";
+                Frames(5);
+            });
+            second = _manager.Session;
+            Assert.NotEqual(first.ID, second.ID);
+            Assert.Equal(["AI0", "AI1"], Export(first).Channels);
+        }
+        finally
+        {
+            _connectionManager.ConnectedDevices.Remove(_device);
+        }
+
+        var csv = Export(second);
+        Assert.Equal(["AI1 [AI0]", "AI0 [AI1]"], csv.Channels);
+        Assert.Equal(10, csv.Rows.Count);
+        Assert.All(csv.Rows, row => Assert.Equal([Ai0Reading, Ai1Reading], row));
+        using (var context = _contexts.CreateDbContext())
+        {
+            var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == second.ID).ToList());
+            Assert.Equal(
+                [new RecordedChannel("AI1", "AI0", false), new RecordedChannel("AI0", "AI1", false)],
+                stored.ReadChannels());
+        }
+
+        _plot.DrainPendingSamples();
+        Assert.Equal(2, _plot.LoggedPoints.Count);
+        Assert.Equal(20, _plot.LoggedPoints[(Serial, "AI1")].Count);
+    }
+
     /// <summary>A channel the user cleared to no name records under its input's own label.</summary>
     [Fact]
     public async Task A_channel_with_no_name_records_under_its_input_label()

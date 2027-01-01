@@ -34,6 +34,18 @@ public interface IFileSharer
     /// or null. An iPad shows the sheet as a popover, which must point at something; with no
     /// anchor it shows in the centre of the screen.</param>
     Task ShareAsync(string path, string mimeType, Rect? anchor);
+
+    /// <summary>
+    /// True when <see cref="Open"/> can open a file in another app. iOS cannot: there the share sheet does that, and
+    /// it saves the file too.
+    /// </summary>
+    bool CanOpen => false;
+
+    /// <summary>
+    /// Gives <paramref name="path"/> to an app for its type. False when the phone has none. True does not say that
+    /// the app shows the file: some phones come with an app that only asks the user to update it.
+    /// </summary>
+    bool Open(string path, string mimeType) => false;
 }
 
 /// <summary>

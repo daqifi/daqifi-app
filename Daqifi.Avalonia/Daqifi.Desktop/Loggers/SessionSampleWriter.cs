@@ -33,11 +33,15 @@ public sealed class SessionSampleWriter : IDisposable
     /// so a recovered database is committed at the full poll rate within the caller's timeout.
     /// </summary>
     private const int MAX_RETRY_BACKOFF_POLLS = 50;
+
+    /// <summary>The time between two looks of the consumer into the buffer.</summary>
+    private const int POLL_MILLISECONDS = 100;
     #endregion
 
     #region Private Fields
     private readonly BlockingCollection<DataSample> _buffer = new();
     private readonly ManualResetEventSlim _consumerGate = new(true);
+    private readonly int _pollMilliseconds;
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
@@ -107,10 +111,13 @@ public sealed class SessionSampleWriter : IDisposable
     }
 
     /// <summary>The same, for a test that has its own answer to whether a new recording is stored in chunks
-    /// (<see cref="SampleStorage"/>). The writer asks at each commit.</summary>
+    /// (<see cref="SampleStorage"/>). The writer asks at each commit. A test with hundreds of commits can also
+    /// have a shorter <paramref name="pollMilliseconds"/>.</summary>
     internal SessionSampleWriter(
-        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks)
+        IDbContextFactory<LoggingContext> loggingContext, IAppLogger appLogger, Func<bool> newRecordingsInChunks,
+        int pollMilliseconds = POLL_MILLISECONDS)
     {
+        _pollMilliseconds = pollMilliseconds;
         _newRecordingsInChunks = newRecordingsInChunks;
         _loggingContext = loggingContext ?? throw new ArgumentNullException(nameof(loggingContext));
         _appLogger = appLogger ?? throw new ArgumentNullException(nameof(appLogger));
@@ -324,7 +331,7 @@ public sealed class SessionSampleWriter : IDisposable
         {
             try
             {
-                Thread.Sleep(100);
+                Thread.Sleep(_pollMilliseconds);
 
                 if (_consumerCts.IsCancellationRequested) { break; }
 
@@ -548,12 +555,12 @@ public sealed class SessionSampleWriter : IDisposable
             {
                 if (IsSaved())
                 {
-                    // Sleep one consumer poll interval to ensure no in-flight item
+                    // Sleep more than one consumer poll interval to ensure no in-flight item
                     // slipped between TryTake and the busy flag being set.
-                    Thread.Sleep(120);
+                    Thread.Sleep(_pollMilliseconds + 20);
                     if (IsSaved()) { return true; }
                 }
-                Thread.Sleep(50);
+                Thread.Sleep(_pollMilliseconds / 2);
             }
 
             return false;

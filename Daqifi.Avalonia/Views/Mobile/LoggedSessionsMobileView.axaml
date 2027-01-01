@@ -24,8 +24,17 @@
   <mobile:LoggedSessionsMobileView.IsTypingLimit>
     <MultiBinding Converter="{x:Static BoolConverters.And}">
       <Binding Path="(mobile:KeyboardState.IsOpen)" RelativeSource="{RelativeSource Self}" />
-      <Binding Path="Lab.IsOpen" FallbackValue="False" />
-      <Binding Path="Lab.IsLimits" FallbackValue="False" />
+      <!-- A box of a tool in the signal lab, or the shift of the compared session. -->
+      <MultiBinding Converter="{x:Static BoolConverters.Or}">
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="Lab.IsOpen" FallbackValue="False" />
+          <Binding Path="Lab.HasBoxes" FallbackValue="False" />
+        </MultiBinding>
+        <MultiBinding Converter="{x:Static BoolConverters.And}">
+          <Binding Path="!Lab.IsOpen" FallbackValue="False" />
+          <Binding Path="Comparison.IsComparing" FallbackValue="False" />
+        </MultiBinding>
+      </MultiBinding>
     </MultiBinding>
   </mobile:LoggedSessionsMobileView.IsTypingLimit>
   <UserControl.Styles>
@@ -50,16 +59,34 @@
     </Style>
     <Style Selector="TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeTitle}"/>
+      <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
     <Style Selector="Border.viewerRate">
-      <Setter Property="Grid.Row" Value="1"/>
-      <Setter Property="HorizontalAlignment" Value="Left"/>
-      <Setter Property="Margin" Value="0,4,8,0"/>
+      <Setter Property="Grid.Column" Value="1"/>
+      <Setter Property="VerticalAlignment" Value="Center"/>
     </Style>
-    <!-- Centred: in portrait the rate line under the name makes the header taller than the
-         buttons, which keep their own height (review of PR #1229). -->
+    <!-- The rates of several devices are longer than the name. Beside it they left "Sessi…". -->
+    <Style Selector="Border.viewerRate.several">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.Column" Value="0"/>
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+      <Setter Property="HorizontalAlignment" Value="Left"/>
+      <Setter Property="Margin" Value="0,6,0,0"/>
+    </Style>
+    <!-- Portrait: the name and the rate have a line of their own, above the buttons. -->
+    <Style Selector="Grid.viewerName">
+      <Setter Property="Grid.ColumnSpan" Value="2"/>
+    </Style>
+    <!-- Portrait: the compared session has a line of its own. Beside the shift and its buttons, a 320 dp phone showed "vs B…". -->
+    <Style Selector="TextBlock.comparedName">
+      <Setter Property="Grid.ColumnSpan" Value="5"/>
+      <Setter Property="Margin" Value="0,6,0,4"/>
+    </Style>
     <Style Selector="StackPanel.viewerActions">
       <Setter Property="VerticalAlignment" Value="Center"/>
+      <Setter Property="HorizontalAlignment" Value="Right"/>
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Margin" Value="0,8,0,0"/>
     </Style>
     <Style Selector="StackPanel.viewerActions > Button">
       <Setter Property="MinHeight" Value="36"/>
@@ -95,13 +122,30 @@
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.viewerTitle">
       <Setter Property="FontSize" Value="{DynamicResource FontSizeSubtitle}"/>
-      <Setter Property="Margin" Value="0,0,8,0"/>
     </Style>
     <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate">
-      <Setter Property="Grid.Row" Value="0"/>
-      <Setter Property="Grid.Column" Value="1"/>
-      <Setter Property="VerticalAlignment" Value="Center"/>
       <Setter Property="Margin" Value="0,0,8,0"/>
+    </Style>
+    <!-- With large text, the rates of two devices need a second line on a narrow phone. -->
+    <Style Selector="mobile|LoggedSessionsMobileView:not(.wide) TextBlock.viewerRateText">
+      <Setter Property="TextWrapping" Value="Wrap"/>
+      <Setter Property="MaxLines" Value="3"/>
+    </Style>
+    <!-- Two lines beside the buttons, which are 44 high. -->
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Border.viewerRate.several">
+      <Setter Property="Margin" Value="0,2,8,0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide Grid.viewerName">
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions">
+      <Setter Property="Grid.Row" Value="0"/>
+      <Setter Property="Margin" Value="0"/>
+    </Style>
+    <Style Selector="mobile|LoggedSessionsMobileView.wide TextBlock.comparedName">
+      <Setter Property="Grid.Row" Value="1"/>
+      <Setter Property="Grid.ColumnSpan" Value="1"/>
+      <Setter Property="Margin" Value="0"/>
     </Style>
     <!-- A 44 dp touch target on a phone in landscape (#1201). -->
     <Style Selector="mobile|LoggedSessionsMobileView.wide StackPanel.viewerActions > Button">
@@ -189,7 +233,7 @@
     </Style>
   </UserControl.Styles>
 
-  <Grid Background="{DynamicResource Surface}" RowDefinitions="*,Auto">
+  <views:CoverGrid Background="{DynamicResource Surface}" RowDefinitions="*,Auto">
     <ScrollViewer x:Name="SessionList">
       <StackPanel Classes="paneContent" Spacing="14" Margin="16">
 
@@ -282,7 +326,8 @@
                           </StackPanel>
                         </Border>
                         <Border Classes="chip" IsVisible="{Binding HasFrequencyDisplay}">
-                          <TextBlock Text="{Binding FrequencyDisplay}" />
+                          <!-- The rates of several devices can need more than one line. -->
+                          <TextBlock Text="{Binding FrequencyDisplay}" TextWrapping="Wrap" />
                         </Border>
                         <!-- Says the session's data is a fragment left by an SD import that did
                              not finish. Without it the row looks exactly like a finished one. -->
@@ -309,6 +354,14 @@
                     <Button Content="Export" Theme="{StaticResource AccentPillButton}"
                             Command="{Binding $parent[ItemsControl].DataContext.ExportSessionCommand}"
                             CommandParameter="{Binding}" MinHeight="36" />
+                    <Button Theme="{StaticResource PillButton}"
+                            AutomationProperties.Name="Open in spreadsheet"
+                            Command="{Binding $parent[ItemsControl].DataContext.OpenInSpreadsheetCommand}"
+                            CommandParameter="{Binding}" MinHeight="36" MinWidth="44"
+                            IsVisible="{Binding $parent[ItemsControl].DataContext.CanShare}"
+                            ToolTip.Tip="Open in a spreadsheet">
+                      <i:Icon Value="mdi-table-large" FontSize="16" />
+                    </Button>
                     <!-- Share (#1019): the CSV to the system share sheet. An icon, like Delete, so the
                          row keeps its width on a narrow phone. Hidden where the head registers no
                          share sheet (desktop). -->
@@ -378,25 +431,26 @@
          The OxyPlot theme StyleInclude is wired app-wide in App.axaml, so PlotView renders on
          mobile too. TouchPlotController makes a drag pan and a pinch zoom (the stock controller
          does neither, #1129); a double tap shows all of the data again. -->
-    <Grid Grid.RowSpan="2" IsVisible="{Binding IsViewerOpen}" ZIndex="30" Background="{DynamicResource Surface}">
+    <views:CoverGrid x:Name="Viewer" Grid.RowSpan="2" views:CoverGrid.IsCover="True" IsVisible="{Binding IsViewerOpen}" ZIndex="30"
+                     Background="{DynamicResource Surface}">
       <Grid Classes="viewerBody" RowDefinitions="Auto,Auto,*" ColumnDefinitions="*,Auto">
         <!-- Header: session name + Reset zoom + Share (#1019) + Close. The buttons' MinHeight is in
              the styles: 44 in landscape (#1201). -->
-        <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto">
-          <!-- The session's rate (review of PR #1229: the viewer covers the row's rate chip). In
-               portrait it is under the name: the buttons leave the name little room on a 384 dp
-               phone. Wide, it is right after the name and stays whole, and a long name is cut
-               instead. Left-aligned, so a short name keeps the chip beside it. -->
-          <Grid Grid.Column="0" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
+        <Grid x:Name="ViewerHeader" Classes="viewerHeader" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto">
+          <!-- The session's rate (review of PR #1229: the viewer covers the row's rate chip) is right
+               after the name and stays whole, and a long name is cut instead. Left-aligned, so a
+               short name keeps the chip beside it. In portrait both are above the buttons: beside
+               the four buttons, a 360 dp phone showed "Sessio…". -->
+          <Grid Grid.Column="0" Classes="viewerName" ColumnDefinitions="*,Auto" RowDefinitions="Auto,Auto"
                 HorizontalAlignment="Left" VerticalAlignment="Center">
             <TextBlock Grid.Column="0" Classes="viewerTitle" Text="{Binding ViewerTitle}"
                        FontWeight="Bold"
                        Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"
                        TextTrimming="CharacterEllipsis" />
-            <Border Classes="chip viewerRate"
+            <Border Classes="chip viewerRate" Classes.several="{Binding ViewerHasSeveralRates}"
                     AutomationProperties.AutomationId="ViewerRate"
                     IsVisible="{Binding HasViewerRate}">
-              <TextBlock Text="{Binding ViewerRate}" />
+              <TextBlock Classes="viewerRateText" Text="{Binding ViewerRate}" TextTrimming="CharacterEllipsis" />
             </Border>
           </Grid>
           <StackPanel Grid.Column="1" Classes="viewerActions" Orientation="Horizontal" Spacing="8">
@@ -425,7 +479,7 @@
                     MinWidth="44" ToolTip.Tip="Share session">
               <i:Icon Value="mdi-share-variant" FontSize="16" />
             </Button>
-            <Button Classes="viewerClose" Content="Close" Theme="{StaticResource PillButton}"
+            <Button Classes="viewerClose" views:CoverGrid.TakesFocus="True" Content="Close" Theme="{StaticResource PillButton}"
                     Command="{Binding CloseViewerCommand}" />
           </StackPanel>
         </Grid>
@@ -434,7 +488,8 @@
              the channel (#1137). -->
         <ScrollViewer x:Name="ViewerLegend" Classes="viewerLegend" Classes.noPlot="{Binding ViewerHasStatus}">
           <DockPanel>
-            <Button Classes="legendAll" DockPanel.Dock="Top" HorizontalAlignment="Left"
+            <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" HorizontalAlignment="Left">
+            <Button Classes="legendAll"
                     Command="{Binding ToggleAllViewerChannelsCommand}"
                     IsVisible="{Binding ViewerHasManyChannels}"
                     AutomationProperties.Name="{Binding ViewerAllChannelsLabel}">
@@ -443,6 +498,15 @@
                            FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" />
               </Border>
             </Button>
+            <Button Classes="legendAll" Command="{Binding PickComparisonCommand}"
+                    IsVisible="{Binding ViewerCanCompare}"
+                    AutomationProperties.AutomationId="ViewerCompareButton"
+                    AutomationProperties.Name="Compare with another session">
+              <Border Classes="chip">
+                <i:Icon Value="mdi-compare" FontSize="16" Width="28" Foreground="{DynamicResource TextPrimary}" />
+              </Border>
+            </Button>
+            </StackPanel>
             <ItemsControl ItemsSource="{Binding ViewerChannels}">
               <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
@@ -452,7 +516,7 @@
                   <Button Classes="legendChip" Classes.seriesHidden="{Binding !IsVisible}"
                           Command="{Binding $parent[ItemsControl].DataContext.ToggleViewerChannelCommand}"
                           CommandParameter="{Binding}"
-                          AutomationProperties.Name="{Binding ChannelName}">
+                          AutomationProperties.Name="{Binding SpokenName}">
                     <Border Classes="chip">
                       <StackPanel Orientation="Horizontal" Spacing="6">
                         <!-- A short stroke of the trace, with its dash pattern when another trace
@@ -462,6 +526,15 @@
                               Stroke="{Binding SeriesColor, Converter={StaticResource OxyColorToBrushConverter}}"
                               VerticalAlignment="Center" />
                         <TextBlock Text="{Binding ChannelName}" VerticalAlignment="Center" />
+                        <!-- During a comparison: the change of the mean, over what shows. Before the name of the device: in landscape a
+                             long chip ends at the edge of the screen, and half of a number is a wrong number. -->
+                        <TextBlock Text="{Binding Change.MeanText, FallbackValue='', StringFormat='Δ {0}'}" VerticalAlignment="Center"
+                                   IsVisible="{Binding Change, Converter={x:Static ObjectConverters.IsNotNull}}"
+                                   Foreground="{DynamicResource TextPrimary}" />
+                        <views:DeviceNameText Label="{Binding DeviceParts}" OneLine="True" MaxWidth="130"
+                                              IsVisible="{Binding NamesDevice}" VerticalAlignment="Center"
+                                              TextElement.FontSize="{DynamicResource FontSizeCaption}"
+                                              TextElement.Foreground="{DynamicResource TextSecondary}" />
                       </StackPanel>
                     </Border>
                   </Button>
@@ -482,6 +555,50 @@
                        FontSize="{DynamicResource FontSizeCaption}"
                        Foreground="{DynamicResource TextPrimary}" />
           </Border>
+          <DockPanel>
+          <!-- The other session, pale under this one. The lab covers the plot, and then this has no use. -->
+          <StackPanel x:Name="ComparisonStrip" DockPanel.Dock="Top" ClipToBounds="True">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="Comparison.IsComparing" />
+                <Binding Path="!Lab.IsOpen" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
+            <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" RowDefinitions="Auto,Auto">
+              <TextBlock Classes="comparedName" Text="{Binding Comparison.ComparedSession.Name, StringFormat='vs {0}', FallbackValue=''}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                         FontSize="{DynamicResource FontSizeLabel}" Foreground="{DynamicResource TextPrimary}" />
+              <TextBlock Grid.Row="1" Grid.Column="1" Text="Shift (s)" Margin="8,0,6,0" VerticalAlignment="Center"
+                         FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+              <TextBox Grid.Row="1" Grid.Column="2" Width="76" VerticalAlignment="Center" VerticalContentAlignment="Center"
+                       Text="{Binding Comparison.ComparisonShiftText, UpdateSourceTrigger=LostFocus}"
+                       lab:EnterKey.Applies="True"
+                       lab:EnterKey.Used="{Binding Comparison.ComparisonShiftText, Mode=OneWay}"
+                       TextInputOptions.ContentType="{OnPlatform Normal, Android=Number}"
+                       AutomationProperties.AutomationId="ViewerShiftBox"
+                       AutomationProperties.Name="Shift of the compared session in seconds" />
+              <Button Grid.Row="1" Grid.Column="3" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
+                      Command="{Binding Comparison.LineUpCommand}"
+                      AutomationProperties.AutomationId="ViewerLineUpButton"
+                      AutomationProperties.Name="Line up the two sessions">
+                <i:Icon Value="mdi-magnet" FontSize="16" />
+              </Button>
+              <Button Grid.Row="1" Grid.Column="4" Theme="{StaticResource PillButton}" MinWidth="44" MinHeight="44" Margin="8,0,0,0"
+                      Command="{Binding Comparison.StopComparingCommand}"
+                      AutomationProperties.AutomationId="ViewerStopComparingButton"
+                      AutomationProperties.Name="End the comparison">
+                <i:Icon Value="mdi-close" FontSize="16" />
+              </Button>
+            </Grid>
+            <ProgressBar IsIndeterminate="{Binding Comparison.IsReadingComparison}" IsVisible="{Binding Comparison.IsReadingComparison}"
+                         AutomationProperties.Name="Reading the other session"
+                         Height="2" MinHeight="2" IsHitTestVisible="False"
+                         Background="Transparent" Foreground="{DynamicResource Accent}" BorderThickness="0" />
+            <TextBlock Text="{Binding Comparison.ComparisonNote}" TextWrapping="Wrap" Margin="0,2,0,4"
+                       IsVisible="{Binding Comparison.ComparisonNote, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                       FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextSecondary}" />
+          </StackPanel>
+          <Panel>
           <oxy:PlotView x:Name="SessionPlot" Model="{Binding SessionPlotModel}" Background="Transparent"
                         IsVisible="{Binding !ViewerHasStatus}" DoubleTapped="OnSessionPlotDoubleTapped">
             <oxy:PlotView.Controller>
@@ -533,11 +650,56 @@
                        Foreground="{DynamicResource TextSecondary}"
                        FontSize="{DynamicResource FontSizeBody}" />
           </Border>
+          </Panel>
+          </DockPanel>
         </Panel>
       </Grid>
-    </Grid>
+
+      <!-- Which session to compare with. A tap on one starts it. -->
+      <Border x:Name="ComparisonPicker" IsVisible="{Binding IsPickingComparison}" ZIndex="1" views:CoverGrid.IsCover="True"
+              Background="{DynamicResource Surface}">
+        <DockPanel Margin="16,20,16,0">
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" Margin="0,0,0,12">
+            <TextBlock Text="Compare with" FontWeight="Bold" VerticalAlignment="Center"
+                       FontSize="{DynamicResource FontSizeTitle}" Foreground="{DynamicResource TextPrimary}" />
+            <Button Grid.Column="1" views:CoverGrid.TakesFocus="True" Content="Cancel" Theme="{StaticResource PillButton}" MinHeight="44"
+                    Command="{Binding CancelPickComparisonCommand}" />
+          </Grid>
+          <ScrollViewer>
+            <ItemsControl ItemsSource="{Binding ComparisonChoices}">
+              <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+              </ItemsControl.ItemsPanel>
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <Button Command="{Binding $parent[ItemsControl].DataContext.CompareWithCommand}"
+                          CommandParameter="{Binding}"
+                          AutomationProperties.Name="{Binding AccessibilitySummary}"
+                          Background="Transparent" BorderThickness="0" Padding="0" MinHeight="56"
+                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch">
+                    <Border Classes="listRow">
+                      <StackPanel Spacing="6">
+                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                   FontSize="{DynamicResource FontSizeBody}" Foreground="{DynamicResource TextPrimary}" />
+                        <WrapPanel>
+                          <Border Classes="chip"><TextBlock Text="{Binding SessionStartDisplay}" /></Border>
+                          <Border Classes="chip" IsVisible="{Binding HasDurationDisplay}">
+                            <TextBlock Text="{Binding DurationDisplay}" />
+                          </Border>
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
+                  </Button>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </ScrollViewer>
+        </DockPanel>
+      </Border>
+    </views:CoverGrid>
 
     <!-- The question before a delete or a delete of all sessions, topmost. -->
     <mobile:ConfirmQuestion Grid.RowSpan="2" ZIndex="40" DataContext="{Binding ConfirmOverlay}" />
-  </Grid>
+    <mobile:SpreadsheetChoice Grid.RowSpan="2" ZIndex="40" DataContext="{Binding SpreadsheetChoice}" />
+  </views:CoverGrid>
 </UserControl>

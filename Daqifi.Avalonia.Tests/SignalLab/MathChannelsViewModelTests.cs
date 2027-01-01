@@ -136,6 +136,20 @@ public sealed class MathChannelsViewModelTests : IDisposable
         Eventually(() => _traces.Samples.Count == 1);
     }
 
+    /// <summary>A rename does not change which channels are on, so only the open editor can ask for the names.</summary>
+    [Fact]
+    public void ChannelRenamedWhileItIsOn_TheEditorOffersItsNewName()
+    {
+        var formula = Add("AI0 * 10");
+        _channels[0].Name = "Heart";
+        _math.BeginAdd();
+        Assert.Equal(["Heart", "AI1", "AI2"], _math.InputNames);
+
+        _channels[0].Name = "Pulse";
+        _math.BeginEdit(formula);
+        Assert.Equal(["Pulse", "AI1", "AI2"], _math.InputNames);
+    }
+
     [Fact]
     public void RenamedChannel_IsFoundByBothNames()
     {

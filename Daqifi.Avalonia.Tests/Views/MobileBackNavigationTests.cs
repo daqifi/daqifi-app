@@ -222,7 +222,9 @@ public sealed class MobileBackNavigationTests : IDisposable
         {
             "SettingsOverlay.IsVisible = false",
             "NotificationsOverlay.IsVisible = false",
-            "if (!SecondaryHost.IsVisible) { return StreamView.CloseDeviceSheet(); }",
+            "if (!SecondaryHost.IsVisible)",
+            "return StreamView.CloseDeviceSheet()",
+            "live.CloseAddDevice()",
             "MobileBackNavigation.Close(profiles)",
             "MobileBackNavigation.Close(channels)",
             "MobileBackNavigation.Close(sessions)",

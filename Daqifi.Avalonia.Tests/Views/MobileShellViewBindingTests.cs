@@ -213,8 +213,8 @@ public class MobileShellViewBindingTests
     [InlineData("IsVisible=\"{Binding ShowChannelSelector}\"")]
     [InlineData("IsVisible=\"{Binding ShowDeviceList}\"")]
     [InlineData("IsVisible=\"{Binding IsUsbAvailable}\"")]
-    [InlineData("IsVisible=\"{Binding IsConnected}\"")]
-    [InlineData("IsVisible=\"{Binding !IsConnected}\"")]
+    [InlineData("IsVisible=\"{Binding ShowsDevice}\"")]
+    [InlineData("IsVisible=\"{Binding !ShowsDevice}\"")]
     [InlineData("Command=\"{Binding DisconnectCommand}\"")]
     // The Device sheet (#628): the device bar opens it, and its host follows it.
     [InlineData("Command=\"{Binding OpenDeviceSheetCommand}\"")]

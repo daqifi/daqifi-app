@@ -108,6 +108,28 @@ public sealed class MobileShellSeriesColorTests : IDisposable
         }
     }
 
+    /// <summary>The user names or colours a channel in the Channels tab while the stream runs.</summary>
+    [Fact]
+    public void A_trace_follows_the_name_and_the_colour_of_its_channel()
+    {
+        StartStreaming();
+        var channel = AnalogChannels()[0];
+        channel.Name = "Heart";
+        channel.ChannelColorBrush = AnalogChannels()[1].ChannelColorBrush;
+
+        _shell.PollActiveSamples();
+
+        Assert.Equal("Heart", _shell.Series[0].Name);
+        // AI1 has that colour already, so this trace is lighter. AI1 keeps its own.
+        Assert.Equal(MobileShellViewModel.UnusedColor(ExpectedArgb(channel), [ExpectedArgb(channel)]), _shell.Series[0].ColorArgb);
+        Assert.Equal(ExpectedArgb(channel), _shell.Series[1].ColorArgb);
+
+        channel.ChannelColorBrush = new SolidColorBrush(Color.FromUInt32(0xFF123456));
+        _shell.PollActiveSamples();
+        _shell.PollActiveSamples();
+        Assert.Equal(0xFF123456, _shell.Series[0].ColorArgb);
+    }
+
     /// <summary>
     /// The palette held 8 colours and was indexed modulo its length, so on a 16-channel device two
     /// traces shared a colour on a plot where the colour is the only thing telling them apart. The

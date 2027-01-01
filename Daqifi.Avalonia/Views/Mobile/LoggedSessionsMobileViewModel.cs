@@ -16,6 +16,7 @@ using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Exporter;
+using Daqifi.Desktop.Exporter.Workbook;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
@@ -55,6 +56,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// the item's own stream.</remarks>
     public Func<string, Task<IStorageFile?>>? SaveFileResolver { get; set; }
 
+    /// <summary>As <see cref="SaveFileResolver"/>, for a workbook.</summary>
+    public Func<string, Task<IStorageFile?>>? SaveWorkbookResolver { get; set; }
+
     /// <summary>Set by the view: shows the folder picker for a multi-session "Export all"
     /// (one CSV per session) and returns the picked folder, or null if cancelled.</summary>
     public Func<Task<IStorageFolder?>>? SaveFolderResolver { get; set; }
@@ -73,6 +77,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>Makes the exporter for one export or share. Settable for the tests, which give it
     /// their own database instead of the app's.</summary>
     internal Func<OptimizedLoggingSessionExporter> NewExporter { get; set; } = static () => new OptimizedLoggingSessionExporter();
+
+    /// <summary>As <see cref="NewExporter"/>, for a workbook.</summary>
+    internal Func<WorkbookExporter> NewWorkbookExporter { get; set; } =
+        static () => new WorkbookExporter(Daqifi.Desktop.App.ServiceProvider.GetRequiredService<IDbContextFactory<LoggingContext>>());
 
     /// <summary>Keeps the computer or the phone awake during an export or a share. Settable for the tests.</summary>
     internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
@@ -230,6 +238,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// resolves when the user taps DELETE or cancels.</summary>
     public ConfirmOverlayViewModel ConfirmOverlay { get; } = new();
 
+    /// <summary>What to do with a workbook that is ready.</summary>
+    public SpreadsheetChoiceViewModel SpreadsheetChoice { get; } = new();
+
     /// <summary>Per-channel legend chips for the currently-viewed session. They are the desktop
     /// legend's own <see cref="LoggedSeriesLegendItem"/>s, so a tap shows or hides the channel's
     /// trace the same way (#1137). The plot's own legend stays disabled.</summary>
@@ -315,11 +326,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// covers the list row that shows it. Empty when the rate is not known.
     /// </summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasViewerRate))]
+    [NotifyPropertyChangedFor(nameof(HasViewerRate), nameof(ViewerHasSeveralRates))]
     private string _viewerRate = string.Empty;
 
     /// <summary>True when the viewed session's rate is known.</summary>
     public bool HasViewerRate => !string.IsNullOrEmpty(ViewerRate);
+
+    /// <summary>
+    /// True when the rate names each device ("Nyquist 1 E898: 100 Hz · Demo board: 100 Hz"). That is too
+    /// long for a place beside the session's name on a phone.
+    /// </summary>
+    public bool ViewerHasSeveralRates => ViewerRate.Contains(LoggingSession.RATE_SEPARATOR);
 
     /// <summary>Viewer status line (loading / empty / error); empty once the plot is shown.</summary>
     [ObservableProperty]
@@ -372,6 +389,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _invokeOnUiAsync = invokeOnUiAsync;
         _readRecordingMode = readRecordingMode ?? (static () => null);
         _sessionStore = sessionStore ?? new SessionStoreGate();
+        Comparison = new RecordingComparison(this);
         ViewerChannels.CollectionChanged += (_, _) => OnViewerChannelVisibilityChanged();
         // Fire-and-forget: Reload hydrates off the UI thread and handles its own
         // errors, so there is nothing to await at construction.
@@ -386,6 +404,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         // resets even mid-load.
         CloseViewer();
         ConfirmOverlay.Cancel();
+        SpreadsheetChoice.Close();
 
         await LoadSessionsAsync();
     }
@@ -580,9 +599,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     [RelayCommand]
     private Task ExportAll() => ExportSessionsAsync(null);
 
-    /// <summary>Exports a single session to a user-picked CSV file, or every session to a
-    /// user-picked folder (one <c>{session}.csv</c> per session). Non-destructive; failures
-    /// are logged and surfaced on the status line, never thrown.</summary>
     /// <summary>The status line after a one-session export into a picked file (#943).</summary>
     internal static string SingleExportStatus(StorageExportWriter.ReplaceOutcome outcome, string fileName)
     {
@@ -596,6 +612,9 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         };
     }
 
+    /// <summary>Exports a single session to a user-picked CSV file, or every session to a
+    /// user-picked folder (one <c>{session}.csv</c> per session). Non-destructive; failures
+    /// are logged and surfaced on the status line, never thrown.</summary>
     private async Task ExportSessionsAsync(LoggingSession? single)
     {
         // Guard re-entrancy: no overlapping export/reload, and no second picker while one
@@ -619,91 +638,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         try
         {
             StatusMessage = string.Empty;
-            var writer = new StorageExportWriter(_appLogger);
-            if (single is not null)
-            {
-                // Single session → one picked file.
-                IStorageFile? file;
-                try
-                {
-                    file = await SaveFileResolver!(SuggestedSaveName(single.Name, single.ID));
-                }
-                catch (Exception ex)
-                {
-                    _appLogger.Error(ex, "Mobile: export save-picker failed");
-                    StatusMessage = "Couldn't open the file picker. Nothing was exported. Try again.";
-                    return;
-                }
-                // Null is only ever a cancel now: no picked file is refused for lacking a path.
-                if (file is null) { return; }
-
-                using (file)
-                {
-                    using var awake = KeepAwake.Hold();
-                    // One exporter for the operation captures the CSV delimiter ONCE (its ctor
-                    // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
-                    // mid-export can't change it under us.
-                    var cancellationToken = AllowCancel();
-                    var exporter = NewExporter();
-                    var progress = BusyProgress("Exporting…", cancellationToken);
-                    var outcome = await writer.WriteAsync(file,
-                        staging => ExportOne(exporter, single, staging, sessionIndex: 0, totalSessions: 1, progress, cancellationToken),
-                        cancellationToken);
-                    // A listed session always has samples, so NotWritten here means the export
-                    // FAILED (unwritable destination, disk full) — not that it was "empty". The
-                    // picked file is then as it was, earlier content included (#943).
-                    StatusMessage = outcome == StorageExportWriter.ReplaceOutcome.NotWritten && cancellationToken.IsCancellationRequested
-                        ? ExportCancelled
-                        : SingleExportStatus(outcome, file.Name);
-                }
-            }
-            else
-            {
-                // Export all → one CSV per session into a picked folder. Each session must
-                // get its OWN file: a completed export REPLACES its destination, so writing
-                // every session to a single name would leave only the last one.
-                IStorageFolder? folder;
-                try
-                {
-                    folder = await SaveFolderResolver!();
-                }
-                catch (Exception ex)
-                {
-                    _appLogger.Error(ex, "Mobile: export folder-picker failed");
-                    StatusMessage = "Couldn't open the folder picker. Nothing was exported. Try again.";
-                    return;
-                }
-                if (folder is null) { return; }
-
-                using (folder)
-                {
-                    using var awake = KeepAwake.Hold();
-                    // One exporter for the WHOLE batch captures the CSV delimiter once (its ctor
-                    // reads DaqifiSettings.CsvDelimiter), so toggling the delimiter in Settings
-                    // mid-"Export all" can't produce a folder of mixed-delimiter CSVs.
-                    var cancellationToken = AllowCancel();
-                    var exporter = NewExporter();
-                    var progress = BusyProgress("Exporting…", cancellationToken);
-                    // Disambiguate duplicate / sanitization-colliding names so two sessions never
-                    // target the same file. Shared with the desktop Export dialog, which has to
-                    // make the same promise.
-                    var namer = new ExportFileNamer();
-                    var written = new List<string>();
-                    for (var i = 0; i < toExport.Length && !cancellationToken.IsCancellationRequested; i++)
-                    {
-                        var session = toExport[i];
-                        var index = i;
-                        var name = await writer.WriteNewAsync(folder, namer.NextCsvName(session.Name, session.ID),
-                            staging => ExportOne(exporter, session, staging, sessionIndex: index, totalSessions: toExport.Length, progress, cancellationToken),
-                            cancellationToken);
-                        if (name is not null) { written.Add(name); }
-                    }
-
-                    // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
-                    var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
-                    StatusMessage = ExportAllStatus(written, toExport.Length, folderName, cancellationToken.IsCancellationRequested);
-                }
-            }
+            await (single is not null ? ExportToFileAsync(single) : ExportToFolderAsync(toExport));
         }
         catch (Exception ex)
         {
@@ -716,10 +651,95 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         }
     }
 
+    /// <summary>Exports one session into one picked file.</summary>
+    private async Task ExportToFileAsync(LoggingSession session)
+    {
+        using var file = await PickAsync(() => SaveFileResolver!(SuggestedSaveName(session.Name, session.ID)), "file");
+        if (file is null) { return; }
+
+        using var awake = KeepAwake.Hold();
+        var cancellationToken = AllowCancel();
+        var exportOne = ExportWithOneExporter(totalSessions: 1, cancellationToken);
+        var outcome = await new StorageExportWriter(_appLogger).WriteAsync(file,
+            staging => exportOne(session, 0, staging), cancellationToken);
+        // A listed session always has samples, so NotWritten here means the export
+        // FAILED (unwritable destination, disk full) — not that it was "empty". The
+        // picked file is then as it was, earlier content included (#943).
+        StatusMessage = outcome == StorageExportWriter.ReplaceOutcome.NotWritten && cancellationToken.IsCancellationRequested
+            ? ExportCancelled
+            : SingleExportStatus(outcome, file.Name);
+    }
+
+    /// <summary>
+    /// Exports each session into a CSV of its own in a picked folder. A completed export REPLACES its
+    /// destination, so with one name for all of them only the last session would be left.
+    /// </summary>
+    private async Task ExportToFolderAsync(LoggingSession[] sessions)
+    {
+        using var folder = await PickAsync(() => SaveFolderResolver!(), "folder");
+        if (folder is null) { return; }
+
+        using var awake = KeepAwake.Hold();
+        var cancellationToken = AllowCancel();
+        var exportOne = ExportWithOneExporter(sessions.Length, cancellationToken);
+        var writer = new StorageExportWriter(_appLogger);
+        // Disambiguate duplicate / sanitization-colliding names so two sessions never
+        // target the same file. Shared with the desktop Export dialog, which has to
+        // make the same promise.
+        var namer = new ExportFileNamer();
+        var written = new List<string>();
+        for (var i = 0; i < sessions.Length && !cancellationToken.IsCancellationRequested; i++)
+        {
+            var session = sessions[i];
+            var index = i;
+            var name = await writer.WriteNewAsync(folder, namer.NextCsvName(session.Name, session.ID),
+                staging => exportOne(session, index, staging), cancellationToken);
+            if (name is not null) { written.Add(name); }
+        }
+
+        // Off the UI thread for a content:// folder, and never throws (#1234, review of PR #1243).
+        var folderName = await FolderDisplayName.OfAsync(folder.Path, () => folder.Name);
+        StatusMessage = ExportAllStatus(written, sessions.Length, folderName, cancellationToken.IsCancellationRequested);
+    }
+
+    /// <summary>
+    /// What the user picked. Null after a cancel, and after a picker that failed, which the status line then says.
+    /// </summary>
+    private async Task<T?> PickAsync<T>(Func<Task<T?>> pick, string what) where T : class
+    {
+        try
+        {
+            return await pick();
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, $"Mobile: export {what} picker failed");
+            StatusMessage = $"Couldn't open the {what} picker. Nothing was exported. Try again.";
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Exports a session, given with its index, into a staging file. One exporter for the WHOLE operation: its
+    /// ctor reads DaqifiSettings.CsvDelimiter, so a change in Settings during an "Export all" can't make a
+    /// folder of CSVs with mixed delimiters.
+    /// </summary>
+    private Func<LoggingSession, int, string, bool> ExportWithOneExporter(int totalSessions, CancellationToken cancellationToken)
+    {
+        var exporter = NewExporter();
+        var progress = BusyProgress("Exporting…", cancellationToken);
+        return (session, index, staging) =>
+            ExportOne(exporter, session, staging, index, totalSessions, progress, cancellationToken);
+    }
+
     // ---- Share (#1019): one session to the system share sheet ----
 
     [RelayCommand]
     private Task ShareSession(LoggingSession? session) => ShareSessionAsync(session);
+
+    /// <summary>Opens the session as a workbook in Excel, Google Sheets or another app of the phone.</summary>
+    [RelayCommand]
+    private Task OpenInSpreadsheet(LoggingSession? session) => ShareSessionAsync(session, asWorkbook: true);
 
     /// <summary>Shares the session the viewer shows, from the viewer's header.</summary>
     [RelayCommand]
@@ -728,10 +748,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     /// <summary>
     /// Writes the session's CSV into the share folder, with the same exporter and options as Export,
-    /// and opens the system share sheet with it. Failures are logged and shown on the status line,
+    /// and opens the system share sheet with it. With <paramref name="asWorkbook"/> it is an Excel workbook, and
+    /// where the phone can open a file in another app, the user chooses between that, a save and the share sheet. Failures are logged and shown on the status line,
     /// never thrown.
     /// </summary>
-    private async Task ShareSessionAsync(LoggingSession? session)
+    private async Task ShareSessionAsync(LoggingSession? session, bool asWorkbook = false)
     {
         if (session is null || IsBusy || Sharer is not { } sharer) { return; }
 
@@ -745,30 +766,13 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         var anchor = ShareAnchorResolver?.Invoke();
         IsSharing = true;
         IsBusy = true;
-        BusyMessage = PreparingToShare;
+        BusyMessage = asWorkbook ? PreparingSpreadsheet : PreparingToShare;
         var cancellationToken = AllowCancel();
         try
         {
             StatusMessage = string.Empty;
             ViewerNotice = string.Empty;
-            string? path;
-            try
-            {
-                using var awake = KeepAwake.Hold(); // Not during the share sheet.
-                var exporter = NewExporter();
-                var progress = BusyProgress(PreparingToShare, cancellationToken);
-                var directory = sharer.ShareDirectory;
-                path = await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken));
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                path = null;
-            }
-            catch (Exception ex)
-            {
-                _appLogger.Error(ex, "Mobile: could not write the session to share");
-                path = null;
-            }
+            var (path, average) = await PrepareShareAsync(sharer, session, asWorkbook, cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
             {
@@ -783,24 +787,132 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             CanCancelBusy = false;
             if (path is null)
             {
-                ReportShareFailure("Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
+                ReportShareFailure(asWorkbook
+                    ? "Couldn't make the spreadsheet. Try again, or use Export."
+                    : "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
                 return;
             }
 
-            try
-            {
-                await sharer.ShareAsync(path, "text/csv", anchor);
-            }
-            catch (Exception ex)
-            {
-                _appLogger.Error(ex, "Mobile: could not open the share sheet");
-                ReportShareFailure("Couldn't open the share sheet. Try again, or use Export.");
-            }
+            await HandOverAsync(sharer, path, average, asWorkbook, anchor);
         }
         finally
         {
             IsBusy = false;
             IsSharing = false;
+        }
+    }
+
+    /// <summary>
+    /// Writes the file to share. The path is null when there is no file: after a failure, which is logged, and
+    /// after a cancel. Each row of the file is the average of <c>Average</c> samples.
+    /// </summary>
+    private async Task<(string? Path, int Average)> PrepareShareAsync(
+        IFileSharer sharer, LoggingSession session, bool asWorkbook, CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var awake = KeepAwake.Hold(); // Not during the share sheet.
+            var progress = BusyProgress(asWorkbook ? PreparingSpreadsheet : PreparingToShare, cancellationToken);
+            var directory = sharer.ShareDirectory; // In here, because the platform can fail to give it.
+            if (asWorkbook)
+            {
+                var workbookExporter = NewWorkbookExporter();
+                return await Task.Run(() => WriteWorkbookToShareAsync(workbookExporter, directory, session, progress, _appLogger, cancellationToken));
+            }
+
+            var exporter = NewExporter();
+            return (await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken)), 1);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return (null, 1);
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not write the session to share");
+            return (null, 1);
+        }
+    }
+
+    /// <summary>Opens the share sheet with the finished file, or first the choice of what to do with a workbook.</summary>
+    private async Task HandOverAsync(IFileSharer sharer, string path, int average, bool asWorkbook, Rect? anchor)
+    {
+        try
+        {
+            var note = average > 1
+                ? $"This recording is too long for a spreadsheet, so each row is the average of {average} samples. Export has all of them."
+                : string.Empty;
+            if (asWorkbook && sharer.CanOpen)
+            {
+                SpreadsheetChoice.Show(Path.GetFileName(path), note,
+                    open: () => OpenWorkbook(sharer, path),
+                    save: () => SaveWorkbookAsync(path),
+                    share: () => ShareWorkbookAsync(sharer, path));
+                return;
+            }
+
+            await sharer.ShareAsync(path, asWorkbook ? WorkbookMimeType : "text/csv", anchor);
+            StatusMessage = note;
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not open the share sheet");
+            ReportShareFailure(asWorkbook
+                ? "Couldn't open the spreadsheet. Try again, or use Export."
+                : "Couldn't open the share sheet. Try again, or use Export.");
+        }
+    }
+
+    private bool OpenWorkbook(IFileSharer sharer, string path)
+    {
+        try { return sharer.Open(path, WorkbookMimeType); }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not open the spreadsheet");
+            return false;
+        }
+    }
+
+    private async Task ShareWorkbookAsync(IFileSharer sharer, string path)
+    {
+        try { await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke()); }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not open the share sheet");
+            StatusMessage = "Couldn't open the share sheet. Try again, or use Export.";
+        }
+    }
+
+    /// <summary>Copies a finished workbook to a place that the user picks. After a cancel the choice shows again.</summary>
+    private async Task SaveWorkbookAsync(string path)
+    {
+        if (IsBusy || SaveWorkbookResolver is not { } pick) { return; }
+
+        IsBusy = true;
+        BusyMessage = "Saving…";
+        var saved = false;
+        try
+        {
+            using var file = await pick(Path.GetFileNameWithoutExtension(path));
+            if (file is null) { return; }
+
+            using var awake = KeepAwake.Hold();
+            var cancellationToken = AllowCancel();
+            var outcome = await new StorageExportWriter(_appLogger).WriteAsync(file,
+                staging => { File.Copy(path, staging, overwrite: true); return true; }, cancellationToken);
+            saved = outcome == StorageExportWriter.ReplaceOutcome.Written;
+            StatusMessage = saved || !cancellationToken.IsCancellationRequested ? SingleExportStatus(outcome, file.Name) : ExportCancelled;
+        }
+        catch (Exception ex)
+        {
+            _appLogger.Error(ex, "Mobile: could not save the spreadsheet");
+            StatusMessage = "Couldn't save the spreadsheet. Try again.";
+        }
+        finally
+        {
+            IsBusy = false;
+            // Not over a message: that would hide what happened.
+            if (!saved && StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
         }
     }
 
@@ -812,6 +924,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     }
 
     private const string PreparingToShare = "Preparing to share…";
+    private const string PreparingSpreadsheet = "Preparing the spreadsheet…";
 
     /// <summary>
     /// Writes one session's CSV for the share sheet into a new folder of its own under
@@ -829,15 +942,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
         LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
     {
-        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
-        {
-            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
-        }
-
-        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(directory);
-        var path = Path.Combine(directory,
-            ExportFileNamer.SafeName(session.Name, session.ID) + "." + ExportFileNamer.CsvExtension);
+        var path = NewSharePath(shareRoot, session, ExportFileNamer.CsvExtension, logger);
+        var directory = Path.GetDirectoryName(path)!;
         var written = false;
         try
         {
@@ -850,6 +956,51 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (!written) { DeleteShareFolder(directory); }
         }
     }
+
+    /// <summary>
+    /// As <see cref="WriteShareFile"/>, for a workbook. The phone has no choice of an average, so a recording that is
+    /// too long for a workbook gets the smallest average that fits, and the caller says so.
+    /// </summary>
+    private static async Task<(string? Path, int Average)> WriteWorkbookToShareAsync(WorkbookExporter exporter, string shareRoot,
+        LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken)
+    {
+        var path = NewSharePath(shareRoot, session, ExportFileNamer.WorkbookExtension, logger);
+        var written = false;
+        var average = 1;
+        try
+        {
+            try
+            {
+                written = await exporter.ExportAsync(session, path, averageWindow: null, replaceExisting: true, progress, cancellationToken);
+            }
+            catch (WorkbookTooLongException tooLong)
+            {
+                average = tooLong.AverageWindow;
+                written = await exporter.ExportAsync(session, path, average, replaceExisting: true, progress, cancellationToken);
+            }
+
+            return (written ? path : null, average);
+        }
+        finally
+        {
+            if (!written) { DeleteShareFolder(Path.GetDirectoryName(path)!); }
+        }
+    }
+
+    /// <summary>A path in a new folder of its own, after the shares that have expired are deleted.</summary>
+    private static string NewSharePath(string shareRoot, LoggingSession session, string extension, IAppLogger logger)
+    {
+        if (!FileSharer.DeleteExpiredShares(shareRoot, DateTime.UtcNow))
+        {
+            logger.Warning($"Mobile share: could not delete every expired share in {shareRoot}");
+        }
+
+        var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        return Path.Combine(directory, ExportFileNamer.SafeName(session.Name, session.ID, extension) + "." + extension);
+    }
+
+    internal const string WorkbookMimeType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private static void DeleteShareFolder(string directory)
     {
@@ -915,6 +1066,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         _viewedSessionId = session.ID;
         ViewerTitle = session.Name;
         ViewerRate = session.FrequencyDisplay;
+        CloseComparison();
         ViewerChannels.Clear();
         CloseLab();
         SessionPlotModel = null;
@@ -933,6 +1085,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             }
 
             var built = await Task.Run(() => BuildSessionPlot(repo, session, cts.Token), cts.Token);
+            // The comparison can add lines to the model once it shows, so take these before.
+            List<ChannelLineSeries> lines = built is null ? [] : [.. built.Value.model.Series.OfType<ChannelLineSeries>()];
             // Marshal the plot-model + legend assignment onto the UI thread: SessionPlotModel is
             // bound to the PlotView and ViewerChannels to the legend, and the await may not resume
             // on the UI thread.
@@ -950,6 +1104,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                 foreach (var channel in built.Value.channels) { ViewerChannels.Add(channel); }
                 SessionPlotModel = built.Value.model;
+                OpenForComparison(session, built.Value.model, isExact: built.Value.sampledFrom is null);
                 ShowInLab(session, built.Value.firstTime, built.Value.channels);
                 ViewerStatus = string.Empty;
                 IsViewerLoading = false;
@@ -959,13 +1114,20 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (built?.sampledFrom is { } firstTime)
             {
                 var model = built.Value.model;
-                var draw = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, cts.Token), cts.Token);
+                var every = await Task.Run(() => ReadEverySample(repo, session, firstTime, model, lines, cts.Token), cts.Token);
                 await Dispatcher.UIThread.InvokeAsync(() =>
                 {
                     if (token != _viewToken) { return; }
 
-                    if (draw is not null) { draw(); return; }
+                    if (every is not null)
+                    {
+                        every.Draw();
+                        _viewerMeans = every.Means;
+                        Comparison.RefreshChanges();
+                        return;
+                    }
 
+                    CloseComparison();
                     ViewerChannels.Clear();
                     CloseLab();
                     SessionPlotModel = null;
@@ -1018,24 +1180,28 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// <summary>
     /// Reads every sample of a session whose first picture holds only a part of them
     /// (<see cref="SessionDataRepository.LoadEnvelope"/>), so that a pulse of one sample shows too.
-    /// Returns the change to the plot, which the caller runs on the UI thread, or null when this recording
-    /// is not stored any more. The zoom stays as it is.
+    /// Null when this recording is not stored any more. The zoom stays as it is.
     /// </summary>
-    internal static Action? ReadEverySample(
-        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model, CancellationToken ct)
+    /// <param name="ofSession">The lines of <paramref name="model"/> that this recording has.</param>
+    internal static EverySample? ReadEverySample(
+        SessionDataRepository repo, LoggingSession session, DateTime firstTime, PlotModel model,
+        IEnumerable<ChannelLineSeries> ofSession, CancellationToken ct)
     {
-        var lines = model.Series.OfType<ChannelLineSeries>().ToDictionary(line => ((string, string))line.Tag);
+        var lines = ofSession.ToDictionary(line => ((string, string))line.Tag);
         var envelope = repo.LoadEnvelope(
             session, firstTime, lines.ToDictionary(line => line.Key, line => line.Value.IsDigital), VIEWER_PARTS, ct);
         if (envelope is null) { return null; }
 
         var drawn = lines.ToDictionary(line => line.Value, line => envelope.Gaps.Apply(line.Key, envelope.Points[line.Key]));
-        return () =>
+        return new(() =>
         {
             foreach (var (line, points) in drawn) { line.ItemsSource = points; }
             model.InvalidatePlot(true);
-        };
+        }, envelope.Means);
     }
+
+    /// <summary>What <see cref="ReadEverySample"/> gives: the change to the plot, for the UI thread, and the means of the parts.</summary>
+    internal sealed record EverySample(Action Draw, Dictionary<(string, string), List<PartMean>> Means);
 
     /// <summary>The status line when the session that an SD import made is gone (#1214).</summary>
     internal const string ImportedSessionGone = "That imported session is no longer on this phone.";
@@ -1125,6 +1291,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         if (visible) { return; }
 
         ConfirmOverlay.Cancel();
+        SpreadsheetChoice.Close();
         CloseViewer();
     }
 
@@ -1139,6 +1306,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         IsViewerOpen = false;
         IsViewerRefining = false;
         IsViewerLoading = false;  // release the re-entry spinner so the next View tap isn't dropped
+        CloseComparison();
         SessionPlotModel = null;
         CloseLab();
         ViewerChannels.Clear();
@@ -1233,11 +1401,14 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             model.InvalidatePlot(true);
         }
 
+        // A channel that is hidden has no change.
+        Comparison.RefreshChanges();
         OnViewerChannelVisibilityChanged();
     }
 
     private void OnViewerChannelVisibilityChanged()
     {
+        OnPropertyChanged(nameof(ViewerCanCompare));
         OnPropertyChanged(nameof(ViewerHasManyChannels));
         OnPropertyChanged(nameof(ViewerAnyChannelHidden));
         OnPropertyChanged(nameof(ViewerAllChannelsHidden));

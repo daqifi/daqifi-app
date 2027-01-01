@@ -21,7 +21,7 @@ bug in it costs a full build and never blocks the queue.
 Usage (in the workflow):
     merge_queue_reuse.py --repo OWNER/NAME --tree <40-hex> \
         --workflow-path .github/workflows/build.yml \
-        --skip-job "Merge-queue reuse check" \
+        --skip-job "Merge-queue reuse check" --may-skip "iOS head" \
         --required "CI script self-tests" --required ...
 Reads GH_TOKEN from the environment. Writes `reuse=true|false` and `reason=...` to
 $GITHUB_OUTPUT when that is set, and always prints them.
@@ -57,8 +57,12 @@ def parse_time(value: str) -> datetime:
 
 def verify_run(api: Api, repo: str, run_id: int, *, workflow_path: str,
                required: list[str], skip_job: str, now: datetime,
-               max_age: timedelta, sleep: Sleep = time.sleep) -> str | None:
-    """Return None if the run may be reused, else the reason it may not."""
+               max_age: timedelta, may_skip: frozenset[str] = frozenset(),
+               sleep: Sleep = time.sleep) -> str | None:
+    """Return None if the run may be reused, else the reason it may not.
+
+    A job in `may_skip` can be skipped. The run recorded its tree, and the record-tree job does
+    that only if mac_jobs_needed.py said that the skipped job cannot see the change."""
     run = api(f"/repos/{repo}/actions/runs/{run_id}")
     for _ in range(WAIT_POLLS):
         if run.get("status") == "completed":
@@ -87,12 +91,14 @@ def verify_run(api: Api, repo: str, run_id: int, *, workflow_path: str,
     for job in jobs.get("jobs", []):
         by_name.setdefault(job.get("name"), []).append(job.get("conclusion"))
     for name in required:
-        if by_name.get(name) != ["success"]:
+        if by_name.get(name) != ["success"] and not (
+                name in may_skip and by_name.get(name) == ["skipped"]):
             return f"run {run_id}: required job {name!r} concluded {by_name.get(name)}"
     # Stronger than the required list: a skipped job counts as success in a run's
-    # conclusion, so check that nothing other than the reuse check itself was skipped.
+    # conclusion, so check that nothing was skipped but the reuse check itself and `may_skip`.
     for name, conclusions in by_name.items():
-        allowed = {"skipped"} if name == skip_job else {"success"}
+        allowed = ({"skipped"} if name == skip_job
+                   else {"success", "skipped"} if name in may_skip else {"success"})
         if any(c not in allowed for c in conclusions):
             return f"run {run_id}: job {name!r} concluded {conclusions}"
     return None
@@ -100,7 +106,7 @@ def verify_run(api: Api, repo: str, run_id: int, *, workflow_path: str,
 
 def decide(api: Api, repo: str, tree: str, *, workflow_path: str, required: list[str],
            skip_job: str, now: datetime, max_age: timedelta,
-           sleep: Sleep = time.sleep) -> tuple[bool, str]:
+           may_skip: frozenset[str] = frozenset(), sleep: Sleep = time.sleep) -> tuple[bool, str]:
     if not TREE_RE.match(tree):
         return False, f"tree {tree!r} is not a 40-hex git object id"
     if not required:
@@ -122,7 +128,7 @@ def decide(api: Api, repo: str, tree: str, *, workflow_path: str, required: list
             continue
         why_not = verify_run(api, repo, run_id, workflow_path=workflow_path,
                              required=required, skip_job=skip_job, now=now,
-                             max_age=max_age, sleep=sleep)
+                             max_age=max_age, may_skip=may_skip, sleep=sleep)
         if why_not is None:
             return True, (f"tree {tree} was built green by pull-request run {run_id} "
                           f"(https://github.com/{repo}/actions/runs/{run_id})")
@@ -165,6 +171,7 @@ def main(argv: list[str] | None = None, api: Api | None = None,
     parser.add_argument("--tree", required=True)
     parser.add_argument("--workflow-path", required=True)
     parser.add_argument("--skip-job", required=True)
+    parser.add_argument("--may-skip", action="append", default=[])
     parser.add_argument("--required", action="append", default=[])
     parser.add_argument("--max-age-hours", type=float, default=24.0)
     args = parser.parse_args(argv)
@@ -179,7 +186,8 @@ def main(argv: list[str] | None = None, api: Api | None = None,
             api, args.repo, args.tree.strip(), workflow_path=args.workflow_path,
             required=args.required, skip_job=args.skip_job,
             now=now or datetime.now(timezone.utc),
-            max_age=timedelta(hours=args.max_age_hours), sleep=sleep)
+            max_age=timedelta(hours=args.max_age_hours),
+            may_skip=frozenset(args.may_skip), sleep=sleep)
     except Exception as error:  # noqa: BLE001 — any doubt means a full build
         reuse, reason = False, f"lookup failed ({type(error).__name__}: {error})"
     emit(reuse, reason)

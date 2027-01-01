@@ -601,8 +601,12 @@ public partial class MobileMainView : UserControl
         if (LicensesOverlay.IsVisible) { LicensesOverlay.IsVisible = false; return true; }
         if (SettingsOverlay.IsVisible) { SettingsOverlay.IsVisible = false; return true; }
         if (NotificationsOverlay.IsVisible) { NotificationsOverlay.IsVisible = false; return true; }
-        // On Live Graph, the Device sheet is the one item that can be open (#628).
-        if (!SecondaryHost.IsVisible) { return StreamView.CloseDeviceSheet(); }
+        // On Live Graph: the Device sheet (#628), or the list of ADD DEVICE (#761).
+        if (!SecondaryHost.IsVisible)
+        {
+            return StreamView.CloseDeviceSheet()
+                || (StreamView.DataContext is MobileShellViewModel live && live.CloseAddDevice());
+        }
 
         var closedInPane = SecondaryHost.Content switch
         {

@@ -256,6 +256,9 @@ public class LoggingSession : ObservableObject
         }
     }
 
+    /// <summary>What is between the rates of two devices in <see cref="FrequencyDisplay"/>.</summary>
+    internal const string RATE_SEPARATOR = " · ";
+
     /// <summary>
     /// A compact, human-readable summary of each device's sampling frequency
     /// for this session. Empty for legacy sessions that lack metadata.
@@ -288,7 +291,7 @@ public class LoggingSession : ObservableObject
                 if (string.IsNullOrEmpty(formatted)) { continue; }
                 parts.Add($"{label}: {formatted}");
             }
-            return string.Join(" · ", parts);
+            return string.Join(RATE_SEPARATOR, parts);
         }
     }
 

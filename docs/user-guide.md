@@ -1,0 +1,336 @@
+# DAQiFi app user guide
+
+This guide is for the DAQiFi app 4.2.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
+
+You don't need a device to follow most of it. Click **TRY THE DEMO** on Live Graph, and a simulated Nyquist sends you live signals that you can record and export. The pictures show this demo wherever possible.
+
+## Before you connect
+
+### Install the app
+
+On Windows, you can get the app from the [Microsoft Store](https://apps.microsoft.com/detail/XPDL19FRBJTCHB) or with `winget install DAQiFi.DAQiFi`. On a Mac with Homebrew, run `brew install --cask daqifi/tap/daqifi`. Or download the file for your computer from the [newest release](https://github.com/daqifi/daqifi-app/releases/latest). [Install DAQiFi](installing.md) has more details.
+
+| Your computer | File | How to install |
+| --- | --- | --- |
+| Windows, Intel or AMD | `DAQiFi-<version>-win-x64.msi` | Run it. Choose if it is for everyone on the PC or only for you. |
+| Windows on ARM | `DAQiFi-<version>-win-arm64.msi` | The same. |
+| Mac with Apple silicon | `DAQiFi-<version>-osx-arm64.zip` | Unzip it and move DAQiFi to Applications. It needs macOS 14 or later. |
+| Mac with an Intel processor | `DAQiFi-<version>-osx-x64.zip` | The same. |
+| Linux, x86-64 | `DAQiFi-<version>-linux-x64.AppImage` | Run `chmod +x` on the file, then start it. |
+
+On Linux, your user also needs access to USB serial ports. Run `sudo usermod -aG dialout $USER` once (on Arch, the group is `uucp`), and restart the computer.
+
+The app tells you when there is a new version. The phone app is in the [App Store](https://apps.apple.com/us/app/daqifi/id6841559442) and on [Google Play](https://play.google.com/store/apps/details?id=com.daqifi.app), sometimes a version or two behind the computer.
+
+### Know the connectors
+
+Hold the Nyquist 1 so that you look at it from above, with the power button at the top right.
+
+| Side | Count from | First two terminals | Then |
+| --- | --- | --- | --- |
+| Left | the top | +5 V, ground | AI0 to AI15, the analog inputs |
+| Right | the bottom | +5 V, ground | DIO0 to DIO15, the digital lines |
+
+The analog inputs measure 0 to 5 V. Keep every signal inside that range, and never connect +5 V to ground. They are next to each other.
+
+The app counts from 0. If the labels on your board start at 1, AI0 in the app is the first input on the board.
+
+### Switch it on
+
+Hold the power button for about a second to switch the device on or off. On USB, the white light stays on, and goes out for short moments while the battery charges. On battery it blinks slowly, and a double blink means that the battery is low. The blue light blinks briefly while the device sends data.
+
+## Connect for the first time
+
+![Live Graph before a device is connected](images/user-guide/start-desktop.png)
+
+### Over USB
+
+USB is the easiest way to start, and you need it for SD card recordings and firmware updates.
+
+1. Connect the device with a USB cable that carries data. Some cables only charge.
+2. On **Live Graph**, click **CONNECT A DEVICE**, and open the **USB** tab.
+3. Click your Nyquist, then **CONNECT**.
+
+![The USB tab with one Nyquist](images/user-guide/connect-usb.png)
+
+If the list stays empty but you know the port, type it on the **Manual USB** tab, for example `COM3` or `/dev/ttyACM0`.
+
+### Over WiFi
+
+The computer and the device must be on the same network, and the device needs one on the 2.4 GHz band. A Nyquist without WiFi settings makes its own network, with a name that starts with `DAQiFi`. Join that network on your computer. Then click **CONNECT A DEVICE**, choose the device on the **WiFi** tab, and click **CONNECT**.
+
+If a scan can't find the device but you know its address, type it on the **Manual WiFi** tab. Windows can ask if the app may use the network when you scan for the first time. Allow it, because the scan can't find anything otherwise.
+
+### Put the device on your own WiFi
+
+1. Connect over USB. Over the device's own network it works too, but the connection ends when the settings change.
+2. On the **Devices** tab, click the gear of the device and go to **NETWORK**.
+3. Set **MODE** to **Existing Network**, choose the security, and enter the name of your network and its password. A password has at least 8 characters.
+4. Click **APPLY NETWORK SETTINGS**. Then join the same network with your computer and scan again.
+
+To go back to the device's own network, choose **Self Hosted** and give it a name and a password.
+
+![The settings of a device](images/user-guide/device.png)
+
+### The settings of a device
+
+The same panel shows the serial number and the firmware, and lets you name the device. The name is saved on the device, so everyone who connects sees it. Stop the stream before you change it.
+
+**FREQUENCY** is how many samples the device takes per second from each channel. **UPDATE**, under **FIRMWARE**, installs the newest firmware. If you have it already, the app says that the firmware is up to date and offers to install it again. This works over USB only. Leave the cable in until the app says that it is finished.
+
+You can connect several devices at once. Click **+ ADD DEVICE** on the Devices tab for each one.
+
+## Choose your channels
+
+Open the **Channels** tab and click each input that you want to use. **SELECT ALL** and **CLEAR ALL** save clicks. A channel shows its live value while the device streams.
+
+![Three of sixteen analog inputs are active](images/user-guide/channels.png)
+
+The gear of a channel opens its name, its color and its scaling. Good names help later, because they are in the recording and in the exported file.
+
+### Show a sensor in its own unit
+
+A pressure sensor gives you volts, and you want bar. The app can do that calculation for you.
+
+1. Open the gear of the channel and click **SET UP A SENSOR**.
+2. Choose the type. The app knows 4-20 mA transmitters, NTC thermistors, the LM35 and TMP36, Hall current sensors, shunts and voltage dividers.
+3. Enter the numbers from the data sheet, check the value beside **Now**, and click **USE**.
+
+For any other sensor whose output is a straight line, choose **Two known points**. Say a sensor gives 1 V at 0 °C and 3 V at 100 °C. Enter those four numbers and the unit, and the app writes the formula `x * 50 - 50` for you. If you don't have a data sheet, bring the sensor to a known value and click **MEASURE** to take the voltage from the input.
+
+![Setting up a sensor with two known points](images/user-guide/sensor.png)
+
+You can also write the formula yourself in **SCALING**, where `x` is the voltage. Scaling can't change while a recording runs.
+
+Each input of a Nyquist 1 has about 20 kΩ to ground. That lowers the voltage of a sensor with a high resistance, such as a thermistor. The sensor setup corrects for it, but a formula that you write yourself has to include it.
+
+### Digital lines
+
+A digital line is an input until you change it. In its gear, choose **OUTPUT** to switch it **LOW** or **HIGH**, or turn on **PWM OUTPUT** for a pulse with a duty cycle of 1 to 100 %. The PWM frequency is the same for all lines of the device. It goes up to 50,000 Hz, and the lowest value, which depends on the firmware, stands below its box. Check what is wired to a line before you make it an output.
+
+## Watch the signals live
+
+Click **START** on **Live Graph**. This is a preview: it draws the signals and records nothing until you turn on **REC**.
+
+![Three signals on Live Graph](images/user-guide/live-graph.png)
+
+The buttons above the graph pause it, zoom in time and in height, reset the zoom, and save the graph as a picture. While it is paused, the device keeps sending. Click **Paused** to follow the signal again.
+
+### Alarms
+
+An alarm tells you when a signal goes past a level. Click **+** beside **ALARMS**, choose the channel, and give the level. When it happens, a notice comes over the graph and stays until you close it. It says how far the signal went and how many times. The bell at the top right has the same notice on every tab.
+
+If a noisy signal sets the alarm off again and again, use the **HYSTERESIS** box. It is how far the value must come back before the alarm ends.
+
+An alarm can also do something. In its form, choose a digital output under **SWITCH** to turn on a fan or a lamp, or tick **Start a recording**. First set that channel to output in **Channels**. Under **NO SIGNAL**, choose the level for the time when the stream stops. The alarm works only while the app streams. If the connection breaks, the board keeps the last level, so do not use it where a failure can hurt somebody.
+
+### Math channels
+
+Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. The app computes math channels live. A recording has the channels they are made from, and not the result.
+
+![A math channel in yellow, and an alarm below it](images/user-guide/math-alarm.png)
+
+## Record
+
+### Record to the computer
+
+1. Choose the channels and the frequency.
+2. Click **START** and look at the signals.
+3. Turn on **REC** at the top right. Turn it off to end the recording.
+
+The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to them. The preview goes on until you click **STOP**.
+
+![A recording with a marker](images/user-guide/recording.png)
+
+Click the flag beside **REC** to mark a moment while you record, such as when you switched on a pump. You can name the marker afterwards.
+
+### Record without watching
+
+The clock beside **REC** has two settings. **STOP A RECORDING AFTER** gives each recording a length in seconds, minutes or hours. **Start at an alarm** waits for an alarm, and then starts to record. If you set both, each new alarm makes one more recording, so you can leave a test alone overnight.
+
+![The recording plan](images/user-guide/plan.png)
+
+You need at least one alarm for this, and the stream has to run. About the first 0.1 seconds after the alarm are not in the recording. The plan is off again the next time you start the app. To record at the same alarm every time, tick **Start a recording** in the alarm. When you turn **REC** off yourself, no alarm starts a recording again until the next **START**.
+
+### Record to the SD card
+
+The device can write to its own SD card, without the computer. You need a card formatted as FAT32 and a USB connection. Many large cards are sold as exFAT, which the device can't read. If the device refuses your card, put it in a computer and look at its format. If it is not FAT32, copy the files on it to the computer and check that the copies open. Only then format the card as FAT32, because formatting erases everything on it.
+
+With firmware 3.10.0, a recording on the card can miss samples, be split into several files or be empty while the device's WiFi is set to join a network, even if it is not connected. Record to the computer, or set the device to its own WiFi network (**Self Hosted**) first.
+
+1. On the **Devices** tab, open the gear of the device and choose **LOG TO DEVICE**.
+2. Leave **DATA FORMAT** on **Binary**, which makes the smallest files, unless you want to read the card in another program.
+3. Go to **Live Graph** and turn on **REC**. There is no live picture in this mode.
+4. Turn **REC** off to end the recording.
+
+![A device that logs to its SD card](images/user-guide/sd-logging.png)
+
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. Copy your recordings off the card regularly.
+
+The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
+
+![Recordings on the SD card](images/user-guide/sd-list.png)
+
+**START LIVE PREVIEW** on Live Graph sets the device back to **STREAM TO APP**.
+
+## Look at a recording
+
+**Logged Data** has all your recordings. Click one to plot it. The strip below the plot shows the whole recording, and you can drag its edges to look at a part. **VISIBLE RANGE** has the lowest, highest and mean values of what you see.
+
+![A recording with two markers](images/user-guide/logged-data.png)
+
+The flag above the plot lists the markers. You can name them, jump to one, add more, or copy the list into a spreadsheet.
+
+The icons at the right of each recording open its details, export it and delete it. **IMPORT FILE** opens a CSV file that this app exported, or a recording from an SD card. **DELETE ALL** can't be undone, but the app asks first.
+
+### Export
+
+Click the export icon of a recording.
+
+![The export window](images/user-guide/export.png)
+
+A **CSV file** opens in Excel, Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
+
+```
+Time,AI0 (bar),AI1 (V)
+```
+
+You can export every sample or the average of several, with the time of day or the time since the start. If your spreadsheet puts everything into one column, change the **CSV DELIMITER** in **Settings** to a semicolon.
+
+A **Web page** is one file that anybody can open in a browser, without the app and without internet. The reader can zoom, measure and save the CSV from it. The app adds the name and the serial number of your device only if you tick the box. The name of the recording and the names of the channels are always in the file, so look at them before you share it, and rename any that tell too much.
+
+![A recording as a web page](images/user-guide/web-page.png)
+
+**EXPORT ALL** makes one CSV file per recording in a folder that you choose.
+
+## Signal lab
+
+The button with the curve, above the graph, opens the signal lab. It works on the live signal and on a recording. The signal lab, math channels and alarms are in beta.
+
+| Your question | Tool |
+| --- | --- |
+| Which frequencies are in the signal? Is there hum at 50 or 60 Hz? | **SPECTRUM** |
+| How much noise is there? What are the mean and the RMS value? | **HISTOGRAM** |
+| What did the signal do at the moment it crossed a level? | **CAPTURE** |
+| How long is it from here to there? | Cursors, the button with the ruler |
+| When was the signal past a limit, and for how long? | **LIMITS**, in a recording |
+| Does this recording pass? | **TEST**, in a recording |
+
+### Spectrum
+
+The list at the right has the largest peaks. In the picture, the signal has its main frequency at 29.5 Hz, two harmonics of it, and one more tone at 180 Hz.
+
+![The spectrum of a live signal](images/user-guide/spectrum.png)
+
+**THD** says how strong the harmonics are, and **SNR** how far the signal is above the noise. **TIME** shows how the frequencies change.
+
+The spectrum shows frequencies up to half of your sample rate. A faster signal appears at a wrong, lower place. If you doubt a peak, change the rate: a real one stays where it is.
+
+### Capture
+
+A capture works like the trigger of an oscilloscope. The app chooses a level, and you can drag the line to another one. Click the bookmark and **KEEP** to keep a capture, or **CSV** to save it.
+
+![A capture of a repeating signal](images/user-guide/capture.png)
+
+### Cursors
+
+Click the ruler, and drag the two lines. The table shows the time between them, and for each channel the value at both, the difference, the mean, the RMS value and the peak-to-peak value. The live graph pauses while you measure.
+
+![Two cursors on the live graph](images/user-guide/cursors.png)
+
+### Test a recording against limits
+
+1. Open a recording in **Logged Data**, then the signal lab, then **TEST**.
+2. Choose a channel and click **ADD LIMIT**.
+3. Enter the lowest value, the highest value or both, and press Enter.
+
+The test says **PASS** or **FAIL**, and when the signal first went past a limit. One sample outside is a fail. **INCOMPLETE** means that something could not be checked, for example because the channel is not in this recording. **SAVE REPORT** makes a PDF. The app keeps your limits and offers them for the next recording.
+
+![A recording that fails its test](images/user-guide/test.png)
+
+The [signal lab guide](signal-lab-guide.md) explains every tool in more detail.
+
+## Profiles
+
+A profile remembers which channels are on and at which rate. Make one for each setup that you use again.
+
+Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT SETTINGS** takes what you have now, or you choose the channels yourself and click **SAVE PROFILE**. Click a profile to use it. Its gear lets you change, copy or delete it. **DEACTIVATE** turns off the channels of the profile, and doesn't bring back the ones you had before.
+
+## The phone app
+
+The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
+
+1. Switch the Nyquist on.
+2. In the WiFi settings of the phone, join the network that starts with `DAQiFi`. If the device is on your own WiFi already, join that one.
+3. Open the app and tap **SCAN FOR DEVICES**. On an iPhone or iPad, allow the app to find devices on the local network.
+4. Tap **CONNECT** beside your Nyquist, then **START STREAMING**.
+
+![The start page, and a recording that runs](images/user-guide/phone-live.png)
+
+Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
+
+Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The sensor setup is under **Channels**, as on the computer.
+
+![A recording on the phone, and an alarm](images/user-guide/phone-more.png)
+
+Markers during a recording, the web page export and firmware updates are only in the app for computers. Logging to the SD card needs a USB connection.
+
+## DAQiFi Live in a browser
+
+[live.daqifi.com](https://live.daqifi.com/) shows and records signals without an installation. Use it for a quick look, or on a computer where you can't install programs. It needs a Nyquist 1 on USB and Chrome or Edge on a computer. **Start the demo** works without a device.
+
+1. Close the DAQiFi app, because only one program can use the device over USB.
+2. Click **Connect a board** and choose the Nyquist in the browser's list.
+3. Choose the inputs at the left and the rate at the top, and click **Start**. This also starts the recording.
+4. Click **Stop**, then **Save CSV**.
+
+![DAQiFi Live with its simulated signals](images/user-guide/live-site.png)
+
+The recording is only in this browser tab until you save it. The bottom line shows its length, how many samples were lost, and how much time is left.
+
+If the device is recording to its SD card or streaming over WiFi, the page asks before it stops that.
+
+## Troubleshooting
+
+### The computer doesn't find the device on USB
+
+Is the white light on? If not, hold the power button for about a second. Then try another cable, because many cables only charge, and another port. Close other programs that use the device, such as DAQiFi Live in a browser. If another program has the port, the app names it. On Linux, check that your user is in the `dialout` group.
+
+### The app doesn't find the device on WiFi
+
+- Check that the computer or phone is on the same network as the device. A phone can go back to another network by itself when the network of the device has no internet.
+- The device can't see networks on the 5 GHz band. If yours has separate names for the two bands, use the 2.4 GHz one for the device.
+- Networks for guests often keep devices apart. Use another network, or the device's own.
+- On Windows, the firewall must let the app receive UDP on port 30303. If you clicked "Cancel" when Windows asked, allow the app in the Windows firewall settings.
+- On an iPhone, iPad or Mac, check that DAQiFi may use the local network in the privacy settings.
+- Connect over USB and open the settings of the device. **NETWORK** shows its WiFi settings.
+
+### The app finds the device but can't connect
+
+Wait a few seconds and try again. If that doesn't help, switch the device off and on, wait 30 seconds, and connect again. After a program crashed while it used the device over USB, WiFi can fail for up to 2 minutes. Connecting once over USB ends that sooner.
+
+If the app says that another program gets data from the device, somebody else uses it. If you take over, their stream or recording ends.
+
+### The connection was lost during a recording
+
+The recording up to that moment is in **Logged Data**. Connect again from the **Devices** tab. On WiFi, bring the device nearer to the access point. For a long recording, use USB.
+
+### Samples are missing
+
+Use a lower rate or fewer channels, and USB instead of WiFi.
+
+### A sensor shows the wrong value
+
+Measure the voltage at the input with a multimeter and compare it with the channel without scaling. If the two agree, the wiring is good and the numbers in the sensor setup are wrong. If not, check the ground: the sensor and the device need a common one.
+
+### The device refuses the SD card
+
+Put the card in a computer and look at its format. The device needs FAT32. If the card has another format, copy its files to the computer and check the copies, and then format it as FAT32. Formatting erases everything on the card. If it is FAT32 already, make sure that it has free space, or try a different card.
+
+### The channels or the scaling can't be changed
+
+Stop the recording first. Profiles also need the stream to be stopped.
+
+### Get help
+
+**Help** in the app opens the [support page](https://www.daqifi.com/support). Tell us the version of the app (in **Settings**), the firmware of the device (on the **Devices** tab), your system, and what you did just before the problem.

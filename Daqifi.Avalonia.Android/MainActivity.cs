@@ -74,6 +74,8 @@ public class MainActivity : AvaloniaMainActivity
         // ApplicationContext and keeps only that plus a system service (WifiManager), so leaving
         // this static set across an activity destroy+recreate cannot pin a dead MainActivity.
         NetworkDiscoveryScope.Current = new MulticastDiscoveryScope(this);
+        // Once for the process: it follows the list of connected boards.
+        BoardNetwork.Current ??= new WifiBoardNetwork(this);
         // Run a foreground service whenever a device is connected, so an acquisition is not
         // torn down when the app leaves the screen. Attached here rather than in
         // MainApplication only for consistency with the registration above; the coordinator
@@ -86,6 +88,7 @@ public class MainActivity : AvaloniaMainActivity
         StartupTimeline.Mark("MainActivity.OnCreate");
         base.OnCreate(savedInstanceState);
         StartupTimeline.Mark("MainActivity.OnCreate: view attached");
+        ScreenReaderNodes.Correct(this);
 
         // Avalonia's TopLevel, built in base.OnCreate, sets the window background to white
         // (Avalonia.Android TopLevelImpl.SetTransparencyLevelHint). That white shows wherever the

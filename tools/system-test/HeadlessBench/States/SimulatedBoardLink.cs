@@ -1,4 +1,7 @@
+using System.Net;
+using System.Net.Sockets;
 using Avalonia.Controls;
+using Daqifi.Demo;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
@@ -11,10 +14,26 @@ internal static partial class HeadlessBench
     /// <summary>The port that the app uses for an address with no port.</summary>
     private const int BoardPort = 9760;
 
+    /// <summary>
+    /// The address of the simulated board of this process. On Linux every 127.x.x.x is this computer, so each process has
+    /// its own address and several states can run at the same time. Other systems know only 127.0.0.1.
+    /// </summary>
+    private static readonly IPAddress BoardAddress = OperatingSystem.IsLinux()
+        ? new IPAddress([127, (byte)(1 + (Environment.ProcessId >> 16)), (byte)(Environment.ProcessId >> 8), (byte)Environment.ProcessId])
+        : IPAddress.Loopback;
+
+    /// <summary>Starts the simulated board. It waits for the app until the caller stops the listener or the process ends.</summary>
+    private static TcpListener ServeSimulatedBoard(Func<SimulatedBoard.Behaviour> behaviour)
+    {
+        var listener = new TcpListener(BoardAddress, BoardPort);
+        listener.Start();
+        new Thread(() => SimulatedBoard.Serve(listener, behaviour, static _ => { })) { IsBackground = true, Name = "simulated boards" }.Start();
+        return listener;
+    }
+
     private static void RunSimulatedBoardRow(Window main, DaqifiViewModel shell)
     {
-        new Thread(() => BoardCommand.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
-        PumpFor(TimeSpan.FromSeconds(1));
+        using var listener = ServeSimulatedBoard(static () => new SimulatedBoard.Behaviour());
         try
         {
             var device = ConnectSimulated(shell);
@@ -43,8 +62,7 @@ internal static partial class HeadlessBench
     /// <summary>A live preview of the first three inputs of the simulated board, for a row that needs moving signals.</summary>
     private static void StartSimulatedInputs(DaqifiViewModel shell)
     {
-        new Thread(() => BoardCommand.Run(BoardPort.ToString(), [])) { IsBackground = true, Name = "simulated boards" }.Start();
-        PumpFor(TimeSpan.FromSeconds(1));
+        ServeSimulatedBoard(static () => new SimulatedBoard.Behaviour());
         var device = ConnectSimulated(shell);
         using (var pane = new ChannelsPaneViewModel())
         {
@@ -63,7 +81,7 @@ internal static partial class HeadlessBench
 
     private static IStreamingDevice ConnectSimulated(DaqifiViewModel shell)
     {
-        var connecting = new ConnectionDialogViewModel { ManualIpAddress = "127.0.0.1" }.ConnectManualWifiCommand.ExecuteAsync(null);
+        var connecting = new ConnectionDialogViewModel { ManualIpAddress = BoardAddress.ToString() }.ConnectManualWifiCommand.ExecuteAsync(null);
         return PumpUntil(() => connecting.IsCompleted && shell.ConnectedDevices.Count > 0, TimeSpan.FromSeconds(30))
             ? shell.ConnectedDevices[0]
             : throw new InvalidOperationException("the app did not connect to the simulated board in 30 s");

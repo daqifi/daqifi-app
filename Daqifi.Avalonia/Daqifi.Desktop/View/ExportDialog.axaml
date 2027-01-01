@@ -35,12 +35,11 @@
         nothing and is AVLN2000 even with correct member names.
     -->
     <Window.Styles>
-        <!-- The height of the CSV form, so that the window keeps its size while it exports. Export All has no file type. -->
-        <Style Selector="Grid.form"><Setter Property="MinHeight" Value="358"/></Style>
-        <Style Selector="Grid.form.fileType"><Setter Property="MinHeight" Value="448"/></Style>
+        <!-- The height of the CSV form, so that the window keeps its size while it exports. -->
+        <Style Selector="Grid.form"><Setter Property="MinHeight" Value="448"/></Style>
     </Window.Styles>
 
-    <Grid Margin="16" Classes="form" Classes.fileType="{Binding CanExportAsPage}" Background="{StaticResource Surface}">
+    <Grid Margin="16" Classes="form" Background="{StaticResource Surface}">
 
         <!-- ══════════════════════════════ Configure ══════════════════════════════ -->
         <Grid IsVisible="{Binding IsConfiguring}" RowDefinitions="Auto,Auto,Auto,Auto,*,Auto">
@@ -57,11 +56,13 @@
                 </Grid>
             </HeaderedContentControl>
 
-            <!-- File Type: only for one session. The page has all samples and its own clock, so the two groups below are for a CSV file. -->
-            <HeaderedContentControl Grid.Row="1" Header="File type" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding CanExportAsPage}">
+            <!-- File Type. The web page is only for one session. It has all samples and its own clock, so the two groups below are for a CSV file. -->
+            <HeaderedContentControl Grid.Row="1" Header="File type" Theme="{StaticResource DarkGroupBox}">
                 <StackPanel Orientation="Horizontal">
-                    <RadioButton Content="CSV file, for a spreadsheet" IsChecked="{Binding !ExportAsPage, Mode=OneWay}"/>
-                    <RadioButton Content="Web page, to send to somebody" IsChecked="{Binding ExportAsPage}" Margin="24,0,0,0"/>
+                    <RadioButton Content="Excel workbook" IsChecked="{Binding ExportAsWorkbook}"/>
+                    <RadioButton Content="CSV file" IsChecked="{Binding ExportAsCsv, Mode=OneWay}" Margin="24,0,0,0"/>
+                    <RadioButton Content="Web page, to send to somebody" IsChecked="{Binding ExportAsPage}" Margin="24,0,0,0"
+                                 IsVisible="{Binding CanExportAsPage}"/>
                 </StackPanel>
             </HeaderedContentControl>
 
@@ -115,8 +116,14 @@
                 </Grid>
             </HeaderedContentControl>
 
+            <!-- The workbook has both times, so there is nothing to choose. -->
+            <HeaderedContentControl Grid.Row="3" Header="What the file contains" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding ExportAsWorkbook}">
+                <TextBlock Text="One row for each sample time, with the date and time and the seconds since the start. It opens in Excel, Google Sheets, LibreOffice and Numbers."
+                           TextWrapping="Wrap" FontSize="12" LineHeight="18" Foreground="{StaticResource TextPrimary}"/>
+            </HeaderedContentControl>
+
             <!-- Timestamp Format -->
-            <HeaderedContentControl Grid.Row="3" Header="Timestamp format" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding !ExportAsPage}">
+            <HeaderedContentControl Grid.Row="3" Header="Timestamp format" Theme="{StaticResource DarkGroupBox}" IsVisible="{Binding ExportAsCsv}">
                 <StackPanel Orientation="Horizontal">
                     <RadioButton Content="Absolute time" IsChecked="True"/>
                     <RadioButton Content="Relative time" IsChecked="{Binding ExportRelativeTime}" Margin="24,0,0,0"/>
@@ -163,6 +170,9 @@
                 <Button Content="Open folder" Command="{Binding OpenExportLocationCommand}" Width="120" Height="32" Margin="0,0,10,0"
                         Theme="{StaticResource DarkSecondaryButton}"
                         IsVisible="{Binding ExportSucceeded}"/>
+                <Button Content="Open" Command="{Binding OpenWorkbookCommand}" Width="120" Height="32" Margin="0,0,10,0"
+                        Theme="{StaticResource DarkSecondaryButton}"
+                        IsVisible="{Binding CanOpenWorkbook}"/>
                 <Button Content="Try again" Command="{Binding RetryExportCommand}" Width="120" Height="32" Margin="0,0,10,0"
                         Theme="{StaticResource DarkSecondaryButton}"
                         IsVisible="{Binding !ExportSucceeded}"/>
