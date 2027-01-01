@@ -82,6 +82,45 @@ public sealed class AlarmTests : IDisposable
         Assert.True(_alarms.HasNotices);
     }
 
+    /// <summary>The worker can get many samples in one look, for example after a pause of the computer.</summary>
+    [Fact]
+    public void AlarmThatComesAndGoesInOneLook_IsToldWithItsTimes()
+    {
+        // The engine keeps samples only while it has a task.
+        Add(0, "9");
+        var (time, told) = (new DateTime(2027, 1, 1, 8, 0, 0), 0);
+        var task = new AlarmTask(_signals[0].Key, new AlarmDetector(AlarmKind.Above, 3, 0), () => told++, () => time);
+        task.Start(_engine);
+
+        // Up in the first block of samples, and back in the second one.
+        Send(0, [.. Enumerable.Range(0, 1300).Select(i => i is > 100 and < 700 ? 4.0 : 1.0)]);
+        task.RunOnce(_engine);
+        Assert.Equal((1, new AlarmState(false, 1, 4, time, time)), (told, task.State));
+
+        var raisedAt = time = time.AddMinutes(1);
+        Send(0, [5]);
+        task.RunOnce(_engine);
+        Assert.Equal((2, new AlarmState(true, 2, 5, raisedAt, null)), (told, task.State));
+
+        // A higher value is shown some moments later, and it is not a new alarm.
+        time = time.AddMinutes(1);
+        Send(0, [6]);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            task.RunOnce(_engine);
+            return task.State.Extreme == 6;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(new AlarmState(true, 2, 6, raisedAt, null), task.State);
+
+        time = time.AddMinutes(1);
+        Send(0, [1]);
+        task.EndRun();
+        Assert.Equal(new AlarmState(false, 2, 6, raisedAt, time), task.State);
+        var before = told;
+        task.EndRun();
+        Assert.Equal(before, told);
+    }
+
     /// <summary>After a disconnect the notice stays, and it said "AI0 was above 3.000".</summary>
     [Fact]
     public void Notice_KeepsItsUnit_WhenTheChannelIsGone()

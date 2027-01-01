@@ -51,14 +51,14 @@ public sealed class AlarmOutputTests : IDisposable
     }
 
     /// <param name="silence">Long, so that a slow computer does not make an alarm blind in the middle of a test.</param>
-    private AlarmOutputTests(TimeSpan silence)
+    /// <param name="post">Gets what the worker thread gives to the UI thread. The tests without it take the results themselves.</param>
+    private AlarmOutputTests(TimeSpan silence, Action<Action>? post = null)
     {
         for (var i = 0; i < 2; i++) { _signals.Add(new LabSignal(_device.AddAnalogInput(i, $"AI{i}"))); }
         _device.AddDigitalChannel(2, "DIO2");
         _pin = _device.AddDigitalChannel(3, "DIO3");
         _pin.IsOutput = true;
-        // The tests take the results themselves, so nothing comes from another thread.
-        _alarms = new AlarmsViewModel(_engine, _signals, post: _ => { }, silence: silence);
+        _alarms = new AlarmsViewModel(_engine, _signals, post: post ?? (_ => { }), silence: silence);
         _alarms.Outputs.Pins = () => _isConnected ? _device.DataChannels : [];
         _alarms.Outputs.LeftOn += _leftOn.Add;
         _sentBefore = _device.Sent.Count;
@@ -85,6 +85,91 @@ public sealed class AlarmOutputTests : IDisposable
         Send(0, 1);
         Eventually("0", "1", "0");
         Assert.False(_pin.IsDigitalOn);
+    }
+
+    [Fact]
+    public void AlarmBelowALimit_SwitchesTheOutputWhenTheValueIsTooLow()
+    {
+        Add(kind: AlarmKind.Below);
+        Start();
+        Send(0, 4);
+        Eventually("0");
+        Send(0, 1);
+        Eventually("0", "1");
+        Send(0, 4);
+        Eventually("0", "1", "0");
+    }
+
+    /// <summary>The other tests take the level themselves. In the app the worker asks the UI thread to do it.</summary>
+    [Fact]
+    public void Level_ComesToTheOutputWithoutAQuestionForIt()
+    {
+        var posted = new System.Collections.Concurrent.ConcurrentQueue<Action>();
+        using var test = new AlarmOutputTests(TimeSpan.FromMinutes(1), posted.Enqueue);
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            while (posted.TryDequeue(out var action)) { action(); }
+            return test.Levels().Count > 0;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal(["1"], test.Levels());
+    }
+
+    /// <summary>A pulse is long over when the user adds an alarm that keeps its output on.</summary>
+    [Fact]
+    public void SamplesFromBeforeTheAlarm_DoNotSwitchItsOutput()
+    {
+        // This one makes the engine keep the samples.
+        _alarms.BeginAdd(_signals[0]);
+        _alarms.EditLevel = "3";
+        _alarms.SaveCommand.Execute(null);
+        var first = _alarms.Alarms[0];
+        Start();
+        Send(0, 1, 4, 1);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _alarms.Refresh();
+            return first.State.Count == 1;
+        }, TimeSpan.FromSeconds(10)));
+
+        Add(switchesBack: false);
+        Send(0, 1);
+        var task = (OutputRuleTask)_alarms.Outputs.TaskOf(AlarmOutputs.KeyOf(_pin))!;
+        task.RunOnce(_engine);
+        _alarms.Outputs.Refresh();
+        Assert.DoesNotContain("1", Levels());
+        Send(0, 4);
+        task.RunOnce(_engine);
+        _alarms.Outputs.Refresh();
+        Assert.Equal("1", Levels()[^1]);
+    }
+
+    /// <summary>One sample is enough, at each place in a part of the stream that the worker looks at in one go.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(510)]
+    [InlineData(511)]
+    [InlineData(512)]
+    [InlineData(513)]
+    [InlineData(1023)]
+    [InlineData(1299)]
+    public void PulseOfOneSample_SwitchesTheOutput(int at)
+    {
+        _alarms.BeginAdd(_signals[0]);
+        _alarms.EditLevel = "9";
+        _alarms.SaveCommand.Execute(null);
+        // Not added to the engine, so its worker does not run it in the middle of the samples.
+        var task = new OutputRuleTask(
+            [(_signals[0].Key, new Daqifi.Core.Automation.OutputRule(Daqifi.Core.Automation.LimitSide.Above, 3, 0, true, false, false))],
+            TimeSpan.FromMinutes(1), () => { });
+        _engine.StartRun();
+        task.Begin(_engine);
+        Send(0, [.. Enumerable.Range(0, 1300).Select(i => i == at ? 4.0 : 1.0)]);
+        task.RunOnce(_engine);
+        Assert.True(task.TakeLevel());
     }
 
     [Theory]
@@ -120,6 +205,8 @@ public sealed class AlarmOutputTests : IDisposable
         test.Send(0, 4);
         test.Eventually("1");
         test.Eventually("1", "0");
+        // The link was dead for longer than the shortest time between two switches.
+        Thread.Sleep(600);
         // The board can get the LOW only now, so the HIGH must not follow at once.
         var clock = System.Diagnostics.Stopwatch.StartNew();
         test.Send(0, 4);
@@ -180,6 +267,32 @@ public sealed class AlarmOutputTests : IDisposable
         Assert.Equal(["1", "0"], Levels());
     }
 
+    /// <summary>The user changes an alarm after the stop. No sample comes, and that is no silence.</summary>
+    [Fact]
+    public void AlarmThatIsAddedAfterTheStop_LeavesTheOutputAlone()
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromMilliseconds(200));
+        test.Start();
+        test._alarms.EndRun();
+        test.Add(atStop: OutputAtStop.High);
+        Assert.False(SpinWait.SpinUntil(() =>
+        {
+            test._alarms.Outputs.Refresh();
+            return test.Levels().Count > 0;
+        }, TimeSpan.FromSeconds(2)), "The output was switched without a stream.");
+    }
+
+    [Fact]
+    public void AlarmThatIsAddedAfterASuspend_WorksAtOnce()
+    {
+        Start();
+        _alarms.Outputs.Suspend();
+        _alarms.Outputs.Resume();
+        Add();
+        Send(0, 4);
+        Eventually("1");
+    }
+
     [Fact]
     public void AfterASuspend_TheAlarmLooksAgain()
     {
@@ -235,6 +348,34 @@ public sealed class AlarmOutputTests : IDisposable
         }, TimeSpan.FromSeconds(10)));
         Assert.Equal("Above 3.000 V  ·  DIO3 is an input", alarm.Row);
         Assert.DoesNotContain(_device.Sent.Skip(_sentBefore), c => c.StartsWith("DIO:PORT", StringComparison.OrdinalIgnoreCase));
+    }
+
+    /// <summary>The pin gives pulses for something that the user set up. A level would end them.</summary>
+    [Fact]
+    public void OutputWithPwm_IsLeftAlone_AndTheRowSaysWhy()
+    {
+        var alarm = Add();
+        _pin.IsPwmEnabled = true;
+        Assert.True(_pin.IsPwmEnabled);
+        _sentBefore = _device.Sent.Count;
+        Start();
+        Send(0, 4);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            _alarms.Outputs.Refresh();
+            return alarm.HasOutputProblem;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.Equal("Above 3.000 V  ·  DIO3 PWM is on", alarm.Row);
+        Assert.Empty(Levels());
+
+        // The next start tries again.
+        _alarms.EndRun();
+        _pin.IsPwmEnabled = false;
+        _sentBefore = _device.Sent.Count;
+        Start();
+        Assert.False(alarm.HasOutputProblem);
+        Send(0, 4);
+        Eventually("1");
     }
 
     [Fact]
@@ -554,9 +695,11 @@ public sealed class AlarmOutputTests : IDisposable
         }
     }
 
-    private AlarmViewModel Add(OutputAtStop atStop = OutputAtStop.Low)
+    private AlarmViewModel Add(OutputAtStop atStop = OutputAtStop.Low, AlarmKind kind = AlarmKind.Above, bool switchesBack = true)
     {
         _alarms.BeginAdd(_signals[0]);
+        _alarms.EditKind = AlarmsViewModel.KindChoices.First(c => c.Value == kind);
+        _alarms.EditOutputBack = AlarmsViewModel.BackChoices.First(c => c.Value == switchesBack);
         _alarms.EditLevel = "3";
         _alarms.EditOutput = _alarms.EditOutputs[1];
         _alarms.EditOutputStop = AlarmsViewModel.StopChoices.First(c => c.Value == atStop);
