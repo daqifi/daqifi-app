@@ -79,9 +79,8 @@ internal static class DestinationFailureClassifier
     /// sticks and memory cards are FAT32, which takes no file over 4 GB. A recording of a few hours can be longer as a file.
     /// </summary>
     /// <remarks>
-    /// On macOS and Linux .NET raises an <see cref="ArgumentOutOfRangeException"/> for this (measured with a limit on the file
-    /// size). Windows calls it a full disk, also when much space is free; that is from its documentation and is not measured.
-    /// So the exception alone says nothing. The unfinished file does: a write failed when it was as long as the drive allows.
+    /// On macOS and Linux .NET raises an <see cref="ArgumentOutOfRangeException"/> for this. Windows calls it a full disk, also
+    /// when much space is free. Measured on a FAT32 drive on each of the three, which call the format msdos, vfat and FAT32. So the exception alone says nothing. The unfinished file does: a write failed when it was as long as the drive allows.
     /// </remarks>
     /// <param name="staging">The unfinished file, closed and not yet deleted.</param>
     /// <param name="filepath">The file that the user chose.</param>
