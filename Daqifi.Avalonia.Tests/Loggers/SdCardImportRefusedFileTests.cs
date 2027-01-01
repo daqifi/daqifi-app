@@ -308,7 +308,7 @@ public sealed class SdCardImportRefusedFileTests : IDisposable
     private long SampleCountFor(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.LongCount(s => s.LoggingSessionID == sessionId);
+        return context.SamplesOf(sessionId).Count;
     }
 
     #endregion

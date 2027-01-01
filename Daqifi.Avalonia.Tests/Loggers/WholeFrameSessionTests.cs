@@ -285,7 +285,7 @@ public sealed class WholeFrameSessionTests : IDisposable
 
         var session = Stop();
         using var context = _contexts.CreateDbContext();
-        var samples = context.Samples.Where(s => s.LoggingSessionID == session.ID).ToList();
+        var samples = context.SamplesOf(session.ID).ToList();
         Assert.Equal(2 * others.Count, samples.Count(s => s.DeviceSerialNo == "SN-OTHER"));
         Assert.Equal(Channels, samples.Count(s => s.DeviceSerialNo != "SN-OTHER"));
     }
@@ -312,7 +312,7 @@ public sealed class WholeFrameSessionTests : IDisposable
 
         var session = Stop();
         using var context = _contexts.CreateDbContext();
-        var perChannel = context.Samples.Where(s => s.LoggingSessionID == session.ID)
+        var perChannel = context.SamplesOf(session.ID)
             .GroupBy(s => s.ChannelName).ToDictionary(g => g.Key, g => g.Count());
         Assert.Equal(7, perChannel[_channels[^1].RecordedName]);
         Assert.All(_channels.SkipLast(1), c => Assert.Equal(10, perChannel[c.RecordedName]));
@@ -366,7 +366,7 @@ public sealed class WholeFrameSessionTests : IDisposable
 
         var session = Stop();
         using var context = _contexts.CreateDbContext();
-        var points = context.Samples.Where(s => s.LoggingSessionID == session.ID)
+        var points = context.SamplesOf(session.ID)
             .GroupBy(s => s.TimestampTicks).Select(g => g.Count()).ToList();
         Assert.Equal([channels.Length, channels.Length], points);
     }
@@ -486,8 +486,9 @@ public sealed class WholeFrameSessionTests : IDisposable
 
         WaitForWriter();
         using var context = _contexts.CreateDbContext();
-        Assert.True(context.Samples.Any(), "No session recorded a sample; the test raced nothing.");
-        var partFrames = context.Samples
+        var samples = context.AllSamples();
+        Assert.True(samples.Count > 0, "No session recorded a sample; the test raced nothing.");
+        var partFrames = samples
             .GroupBy(s => new { s.LoggingSessionID, s.TimestampTicks })
             .Count(g => g.Count() != Channels);
         Assert.Equal(0, partFrames);
@@ -541,8 +542,9 @@ public sealed class WholeFrameSessionTests : IDisposable
 
         WaitForWriter();
         using var context = _contexts.CreateDbContext();
-        Assert.True(context.Samples.Any(), "No session recorded a sample; the test raced nothing.");
-        Assert.Equal(0, context.Samples
+        var samples = context.AllSamples();
+        Assert.True(samples.Count > 0, "No session recorded a sample; the test raced nothing.");
+        Assert.Equal(0, samples
             .GroupBy(s => new { s.LoggingSessionID, s.TimestampTicks })
             .Count(g => g.Count() != Channels));
     }
@@ -610,8 +612,7 @@ public sealed class WholeFrameSessionTests : IDisposable
     private void AssertWholeFrames(LoggingSession session, int frames)
     {
         using var context = _contexts.CreateDbContext();
-        var perTimestamp = context.Samples
-            .Where(s => s.LoggingSessionID == session.ID)
+        var perTimestamp = context.SamplesOf(session.ID)
             .GroupBy(s => s.TimestampTicks)
             .Select(g => new { g.Key, Channels = g.Select(s => s.ChannelName).Distinct().Count(), Samples = g.Count() })
             .ToList();

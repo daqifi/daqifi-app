@@ -374,14 +374,13 @@ public sealed class SdCardImportNaNTests : IDisposable
     private long SampleCountFor(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.LongCount(s => s.LoggingSessionID == sessionId);
+        return context.SamplesOf(sessionId).Count;
     }
 
     private List<double> StoredValues(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples
-            .Where(s => s.LoggingSessionID == sessionId)
+        return context.SamplesOf(sessionId)
             .OrderBy(s => s.TimestampTicks)
             .Select(s => s.Value)
             .ToList();

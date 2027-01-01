@@ -511,7 +511,7 @@ public sealed class DeleteReplacedSessionTests : IDisposable
     private List<string> StoredSerials(int id)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == id).Select(s => s.DeviceSerialNo).Distinct().ToList();
+        return context.SamplesOf(id).Select(s => s.DeviceSerialNo).Distinct().ToList();
     }
 
     private SessionDataRepository Repository() => new(TestDatabase.Contexts(DatabasePath), new RecordingAppLogger());
@@ -558,7 +558,11 @@ public sealed class DeleteReplacedSessionTests : IDisposable
 
     private string? StoredName(int id) => Scalar($"SELECT Name FROM Sessions WHERE ID = {id}") as string;
 
-    private long StoredSampleCount(int id) => (long)Scalar($"SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = {id}")!;
+    private long StoredSampleCount(int id)
+    {
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        return context.SamplesOf(id).Count;
+    }
 
     private long StoredMetadataCount(int id) => (long)Scalar($"SELECT COUNT(*) FROM SessionDeviceMetadata WHERE LoggingSessionID = {id}")!;
 

@@ -561,7 +561,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
     private List<double> Values(LoggingSession session, string channel)
     {
         using var context = _contexts.CreateDbContext();
-        return context.Samples.Where(s => s.LoggingSessionID == session.ID && s.ChannelName == channel)
+        return context.SamplesOf(session.ID).Where(s => s.ChannelName == channel)
             .OrderBy(s => s.TimestampTicks).Select(s => s.Value).ToList();
     }
 
@@ -575,7 +575,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         {
             Assert.Equal(
                 [ai1Name, "AI0"],
-                context.Samples.Where(s => s.LoggingSessionID == session.ID)
+                context.SamplesOf(session.ID)
                     .Select(s => s.ChannelName).Distinct().OrderByDescending(n => n).ToList());
             var stored = Assert.Single(context.SessionDeviceMetadata.Where(m => m.LoggingSessionID == session.ID).ToList());
             Assert.Equal(
@@ -654,7 +654,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
 
         using (var context = _contexts.CreateDbContext())
         {
-            var rows = context.Samples.Where(s => s.LoggingSessionID == session.ID).ToList();
+            var rows = context.SamplesOf(session.ID).ToList();
             Assert.Equal(10, rows.Count);
             Assert.All(rows, row => Assert.Equal((string.Empty, Serial), (row.DeviceName, row.DeviceSerialNo)));
             Assert.All(rows, row => Assert.Equal(
@@ -733,7 +733,7 @@ public sealed class ChannelRenameDuringLoggingTests : IDisposable
         Assert.Equal(["AI0"], stored.ReadChannels().Select(c => c.Name));
         Assert.Equal(
             [string.Empty],
-            context.Samples.Where(s => s.LoggingSessionID == session.ID).Select(s => s.DeviceSerialNo).Distinct().ToList());
+            context.SamplesOf(session.ID).Select(s => s.DeviceSerialNo).Distinct().ToList());
     }
 
     // ---- helpers -------------------------------------------------------------------------------

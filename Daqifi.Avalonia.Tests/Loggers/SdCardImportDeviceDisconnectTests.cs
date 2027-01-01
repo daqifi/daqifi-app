@@ -281,7 +281,7 @@ public sealed class SdCardImportDeviceDisconnectTests : IDisposable
     private List<DataSample> SamplesFor(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId).ToList();
+        return context.SamplesOf(sessionId).ToList();
     }
 
     #endregion
