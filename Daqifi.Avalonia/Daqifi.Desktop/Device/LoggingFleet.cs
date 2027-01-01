@@ -219,6 +219,12 @@ public static class LoggingFleet
         });
 
     /// <summary>
+    /// Ends the stream of every device, and nothing else: unlike <see cref="Stop"/>, it leaves a log on an SD card alone.
+    /// </summary>
+    public static FleetCommandResult StopStreams(IEnumerable<IStreamingDevice> devices, IAppLogger appLogger)
+        => Issue(devices, appLogger, "stop the stream of", device => device.StopStreaming());
+
+    /// <summary>
     /// Moves the whole fleet to <paramref name="mode"/>, or puts it back where it was.
     /// </summary>
     /// <remarks>
