@@ -75,6 +75,21 @@ public class SignalLabEngineTests
         Assert.Equal(2, task.Latest!.Value);
     }
 
+    /// <summary>A water meter: 7.5 pulses a second for each liter a minute.</summary>
+    [Fact]
+    public void Frequency_InAFormula_LooksAtTheSamplesBefore()
+    {
+        using var engine = new SignalLabEngine();
+        Assert.True(MathExpression.TryRead("freq(AI0, 1, 2.3) / 7.5 + 0 * AI0", ["AI0"], out var expression, out _));
+        var key = new SignalKey(Serial, "AI0");
+        var task = new MathTask(new SignalKey(Serial, "M1"), expression!, [key, key], "#FFFFFFFF");
+        engine.Add(task);
+        for (var n = 0; n < 3000; n++) { Send(engine, "AI0", n, n * 0.06 % 1 < 0.5 ? 3.3 : 0); }
+
+        Eventually(() => task.Computed + task.Rejected == 3000);
+        Assert.Equal(8, task.Latest!.Value, 0.01);
+    }
+
     /// <summary>The math channel stays when the user stops, sets a lower rate and starts again.</summary>
     [Fact]
     public void MathChannel_AtALowerRate_HasOneGap_NotOneForEachSample()

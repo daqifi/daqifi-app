@@ -29,6 +29,9 @@ internal sealed class SdCardFileDownloader(TimeSpan stallTimeout)
     /// </remarks>
     internal static readonly TimeSpan DefaultStallTimeout = TimeSpan.FromSeconds(90);
 
+    /// <summary>The clock of the stall timeout. Tests replace it, so that they do not wait.</summary>
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     /// <summary>
     /// Downloads <paramref name="fileName"/>, and reports each chunk to <paramref name="progress"/>.
     /// After a cancel, Core discards the rest of that file and puts the board back, and the next
@@ -44,7 +47,7 @@ internal sealed class SdCardFileDownloader(TimeSpan stallTimeout)
     internal async Task<SdCardDownloadResult> DownloadAsync(
         IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress, CancellationToken ct)
     {
-        using var stallCts = new CancellationTokenSource();
+        using var stallCts = new CancellationTokenSource(Timeout.InfiniteTimeSpan, Clock);
         // Core races the transfer against its token, so a cancel ends the download at once, also when
         // its worker is parked in serial I/O.
         using var goneCts = new CancellationTokenSource();

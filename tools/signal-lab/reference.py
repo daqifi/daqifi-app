@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Computes what the signal lab must show, from textbook definitions, with numpy only.
+"""Computes what the signal lab must show, from textbook definitions, with numpy and SciPy.
 
 The result is Daqifi.Avalonia.Tests/SignalLab/Reference/reference.json, which ReferenceTests.cs reads.
 Nothing here is a copy of the C# code. The order of preference for a reference value is:
@@ -13,6 +13,7 @@ from datetime import datetime
 from pathlib import Path
 
 import numpy as np
+import scipy.signal
 
 TICKS = 10_000_000  # The device time counts 100 ns.
 OUT = Path(__file__).resolve().parents[2] / "Daqifi.Avalonia.Tests/SignalLab/Reference/reference.json"
@@ -452,6 +453,34 @@ def over_time():
     checks.append(check("empty", 1, 0, "the samples are missing", 63))
     checks.append(check("empty", 0, 0, "there are samples", 58))
     runs.append(dict(name="tone that rises", signal="chirp", window="Hann", length=length, columns=columns, checks=checks))
+
+    # The user chose a range. The frames are from SciPy, so this also compares two programs that were not written together.
+    for name, low, high, is_log, length in [("60 to 130 Hz", 60, 130, False, 4096), ("20 to 400 Hz, logarithmic", 20, 400, True, 2048)]:
+        cells = {}
+        hop = min(length // 2, int(width / TICKS * 1000))
+        for first, end in [(0, 60_000), (60_000, 95_000)]:
+            hz, _, power = scipy.signal.spectrogram(
+                x[first:end], 1000.0, scipy.signal.get_window("hann", length), noverlap=length - hop, detrend="constant", scaling="spectrum", mode="psd")
+            edges = (np.geomspace if is_log else np.linspace)(low, high, rows + 1)
+            for n in range(power.shape[1]):
+                column = ticks[first + n * hop + length // 2] // width
+                best = np.zeros(rows)
+                for row in range(rows):
+                    inside = (hz >= edges[row]) & (hz < edges[row + 1])
+                    middle = (np.sqrt(edges[row] * edges[row + 1]) if is_log else (edges[row] + edges[row + 1]) / 2)
+                    best[row] = power[inside, n].max() if inside.any() else power[np.argmin(np.abs(hz - middle)), n]
+                cells[column] = np.maximum(cells.get(column, 0), best)
+        checks = []
+        for at in [8, 20, 35, 70, 90]:
+            column = last - columns + 1 + at
+            top = int(np.argmax(cells[column]))
+            for row in {3, max(4, top), 200, rows - 1}:
+                checks.append(check("cell", 10 * math.log10(cells[column][row]), 1e-4, "scipy.signal.spectrogram, kept with 7 digits", at * rows + row))
+            hz = 50 + 2 * ((column + 0.5) * width - ticks[0]) / TICKS
+            if low < hz < high:
+                checks.append(check("ridge", hz, edges[top + 1] - edges[top] + 2 * width / TICKS / 2,
+                                    "the frequency of the tone then: a row, and half of what it moves in a column", at))
+        runs.append(dict(name=name, signal="chirp", window="Hann", length=length, columns=columns, fromHz=low, toHz=high, isLog=is_log, checks=checks))
     OUTPUT["overTime"] = runs
 
 
