@@ -43,7 +43,7 @@ public sealed class SessionSampleWriter : IDisposable
     private readonly ManualResetEventSlim _consumerGate = new(true);
     private readonly int _pollMilliseconds;
     private readonly TimeSpan _tellFaultAfter;
-    private SavingFault? _fault;
+    private volatile SavingFault? _fault;
     private readonly CancellationTokenSource _consumerCts = new();
     private readonly IDbContextFactory<LoggingContext> _loggingContext;
     private readonly IAppLogger _appLogger;
@@ -135,6 +135,9 @@ public sealed class SessionSampleWriter : IDisposable
     /// time for each of the two, on the thread of the writer.
     /// </summary>
     internal event Action<SavingFault?>? FaultChanged;
+
+    /// <summary>What <see cref="FaultChanged"/> told last. It outlives a recording: the next one can have the same fault.</summary>
+    internal SavingFault? Fault => _fault;
 
     private void SetFault(SavingFault? fault)
     {

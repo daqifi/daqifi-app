@@ -161,6 +161,7 @@ public abstract class SessionSampleWriterDurabilityTests : IDisposable
         await Eventually.True(() => !told.IsEmpty, "nobody was told");
         var fault = Assert.Single(told);
         Assert.NotNull(fault);
+        Assert.Same(fault, writer.Fault);
         Assert.InRange(fault.Since, before, DateTime.Now - TimeSpan.FromMilliseconds(250));
         var attempts = _contexts.CreateCount;
         await Eventually.True(() => _contexts.CreateCount > attempts, "it does not try again");
@@ -169,6 +170,7 @@ public abstract class SessionSampleWriterDurabilityTests : IDisposable
         _contexts.FailCreates = false;
         await Eventually.True(() => told.Count == 2, "nobody was told of the return");
         Assert.Null(told.Last());
+        Assert.Null(writer.Fault);
         Assert.Equal(2, CountSamples());
     }
 

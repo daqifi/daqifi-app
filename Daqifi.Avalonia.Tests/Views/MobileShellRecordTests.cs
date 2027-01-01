@@ -1527,6 +1527,33 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.Equal("", _shell.RecordingOutcome);
     }
 
+    /// <summary>The writer lives longer than a recording and tells a fault one time only.</summary>
+    [Fact]
+    public void The_next_recording_tells_a_fault_that_goes_on_and_not_the_end_of_an_old_one()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var fault = new SavingFault(new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
+        _recorder.Tell(fault);
+
+        _shell.ToggleRecordingCommand.Execute(null);
+        _shell.ToggleRecordingCommand.Execute(null);
+
+        Assert.True(_shell.IsRecording);
+        Assert.Equal($"Not saved since {fault.Since:t}. Tap to read more.", _shell.RecordingOutcome);
+        _recorder.Tell(null);
+        Assert.Equal("The recording is being saved again. Nothing was lost.", _shell.RecordingOutcome);
+
+        // The fault ends between two recordings, and the news of it comes during the second.
+        _recorder.Tell(fault);
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.SavingFault = null;
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Tell(null);
+        Assert.Equal("", _shell.RecordingOutcome);
+    }
+
     private const long Megabyte = 1024 * 1024;
 
     /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
@@ -2146,9 +2173,14 @@ public sealed class MobileShellRecordTests : IDisposable
         public bool DeviceWasStreamingAtStart { get; private set; }
         public string? StartFailure { get; set; }
         private TaskCompletionSource<RecordingResult>? _pending;
-        public event Action<SavingFault?>? SavingFaultChanged;
+        public SavingFault? SavingFault { get; set; }
+        public event Action? SavingFaultChanged;
 
-        public void Tell(SavingFault? fault) => SavingFaultChanged?.Invoke(fault);
+        public void Tell(SavingFault? fault)
+        {
+            SavingFault = fault;
+            SavingFaultChanged?.Invoke();
+        }
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));

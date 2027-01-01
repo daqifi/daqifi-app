@@ -43,9 +43,12 @@ internal interface IMobileStreamRecorder
     string? Start(IReadOnlyList<IChannel> channels);
 
     /// <summary>
-    /// The database does not take the samples of the open session, or takes them again (null). On any thread.
+    /// Why the database does not take the samples now, or null. A fault can be older than the open session.
     /// </summary>
-    event Action<SavingFault?>? SavingFaultChanged { add { } remove { } }
+    SavingFault? SavingFault => null;
+
+    /// <summary><see cref="SavingFault"/> changed during the open session. On any thread.</summary>
+    event Action? SavingFaultChanged { add { } remove { } }
 
     /// <summary>
     /// Stores in the open session the rate that <paramref name="device"/> streams at. Call it after
@@ -130,9 +133,12 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         _sessionStore = sessionStore ?? new SessionStoreGate();
     }
 
-    public event Action<SavingFault?>? SavingFaultChanged;
+    public SavingFault? SavingFault =>
+        LoggingManager.Instance.Loggers.OfType<DatabaseLogger>().FirstOrDefault()?.SavingFault;
 
-    private void OnSavingFaultChanged(SavingFault? fault) => SavingFaultChanged?.Invoke(fault);
+    public event Action? SavingFaultChanged;
+
+    private void OnSavingFaultChanged(SavingFault? fault) => SavingFaultChanged?.Invoke();
 
     public string? Start(IReadOnlyList<IChannel> channels)
     {

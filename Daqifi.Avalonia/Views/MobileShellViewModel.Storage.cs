@@ -81,7 +81,9 @@ public partial class MobileShellViewModel
         Recorder.SavingFaultChanged -= OnSavingFaultChanged;
         Recorder.SavingFaultChanged += OnSavingFaultChanged;
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
+        // The fault of the recording before this one can go on.
         _saving = null;
+        ReadSavingFault();
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
         _lowStorage = isStorageLow ? check.AvailableMegabytes : null;
         notice = ComposeNotice();
@@ -112,15 +114,29 @@ public partial class MobileShellViewModel
     /// <summary>
     /// The result of the stop tells it too, but that can be hours later, and the samples are in memory until then.
     /// </summary>
-    private void OnSavingFaultChanged(SavingFault? fault) => PostToUiThread(() =>
+    private void OnSavingFaultChanged() => PostToUiThread(() =>
     {
-        if (!IsRecording) { return; }
-        const string again = "The recording is being saved again. Nothing was lost.";
-        _saving = fault is null
-            ? ("Saved again.", again, again)
-            : ($"Not saved since {fault.Since:t}.", $"Not saved since {fault.Since:t}. Tap to read more.", SavingFaultText.Describe(fault, onPhone: true));
-        RecordingOutcome = ComposeNotice();
+        if (IsRecording && ReadSavingFault()) { RecordingOutcome = ComposeNotice(); }
     });
+
+    /// <summary>
+    /// Takes the fault as it is now, so a call that waited since the recording before this one tells nothing old.
+    /// Returns whether there is something to tell: an end only after this recording told the fault.
+    /// </summary>
+    private bool ReadSavingFault()
+    {
+        if (Recorder.SavingFault is { } fault)
+        {
+            _saving = ($"Not saved since {fault.Since:t}.", $"Not saved since {fault.Since:t}. Tap to read more.",
+                SavingFaultText.Describe(fault, onPhone: true));
+            return true;
+        }
+
+        if (_saving is null) { return false; }
+        const string again = "The recording is being saved again. Nothing was lost.";
+        _saving = ("Saved again.", again, again);
+        return true;
+    }
 
     /// <summary>Why the check ended a recording. The stream goes on.</summary>
     private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
