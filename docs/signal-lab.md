@@ -173,7 +173,7 @@ groups, the spectrum works better than this at the same percentage.
   the recorded time is noise, and is left out. A moment counts by its samples, so a short part between two gaps counts as long as it is.
 - A recording to compare with is the one of the plot (`ComparedPart`, from `RecordingComparison`): the same channels by the same rules, and
   the same part of the time with the shift that the user gave. Its peaks are joined to those here by their mean frequency, with the same
-  limit. The table has 12 peaks of each recording, but the search uses all of them, so that a weak one is not called new. The levels are
+  limit. Two that are more than half a bin apart must also be within a factor of ten in level (`TimesToChange`). The table has 12 peaks of each recording, but the search uses all of them, so that a weak one is not called new. The levels are
   RMS values of sines, which do not depend on the length of a frame, so two sample rates can be compared. A line says when the widths of
   the bins differ.
 - On the phone the lab takes the place of the plot in the session viewer, and looks at the part that the

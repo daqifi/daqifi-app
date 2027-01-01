@@ -35,6 +35,12 @@ public sealed record PeakTracks(
     private const double BinsToMove = 3;
     private const double PartToMove = 0.03;
 
+    /// <summary>
+    /// A peak that is more than half a bin away from the one of another recording, and more than this many times as high or as low, is another one.
+    /// Else a strong new vibration is taken for weak noise beside it that grew.
+    /// </summary>
+    private const double TimesToChange = 10;
+
     /// <summary>A peak that moved goes on as it did for this many moments, so two that cross are not taken for each other.</summary>
     private const int MomentsToGoOn = 8;
 
@@ -106,14 +112,16 @@ public sealed record PeakTracks(
     }
 
     /// <summary>
-    /// The peaks of <paramref name="earlier"/> that are the same as those of this one: nearest in frequency, each one used one time. The array has
+    /// The peaks of <paramref name="earlier"/> that are the same as those of this one: nearest in frequency and not of quite another level, each one
+    /// used one time. The array has
     /// an index for each peak of <see cref="Tracks"/>, or -1.
     /// </summary>
     public int[] SameIn(PeakTracks earlier)
     {
         var width = Math.Max(BinWidthHz, earlier.BinWidthHz);
-        var (now, before) = (Tracks.Select(t => t.FrequencyHz).ToArray(), earlier.Tracks.Select(t => t.FrequencyHz).ToArray());
-        return Join(now, before, hz => Tolerance(hz, width));
+        return Join([.. Tracks.Select(t => t.FrequencyHz)], [.. earlier.Tracks.Select(t => t.FrequencyHz)], hz => Tolerance(hz, width),
+            (i, j) => Math.Abs(Tracks[i].FrequencyHz - earlier.Tracks[j].FrequencyHz) <= width / 2
+                || Tracks[i].Rms / earlier.Tracks[j].Rms is >= 1 / TimesToChange and <= TimesToChange);
     }
 
     /// <summary>The same peaks at other times.</summary>
@@ -125,12 +133,12 @@ public sealed record PeakTracks(
     private static double Tolerance(double hz, double binWidthHz) => Math.Max(BinsToMove * binWidthHz, PartToMove * hz);
 
     /// <summary>Joins the two nearest ones first. Gives the index in <paramref name="to"/> for each of <paramref name="from"/>, or -1.</summary>
-    private static int[] Join(double[] from, double[] to, Func<double, double> tolerance)
+    private static int[] Join(double[] from, double[] to, Func<double, double> tolerance, Func<int, int, bool>? canBeSame = null)
     {
         var joined = new int[from.Length];
         Array.Fill(joined, -1);
         var isTaken = new bool[to.Length];
-        var pairs = from.SelectMany((f, i) => to.Select((t, j) => (Distance: Math.Abs(f - t), From: i, To: j)).Where(p => p.Distance <= tolerance(f)));
+        var pairs = from.SelectMany((f, i) => to.Select((t, j) => (Distance: Math.Abs(f - t), From: i, To: j)).Where(p => p.Distance <= tolerance(f) && canBeSame?.Invoke(i, p.To) != false));
         foreach (var (_, i, j) in pairs.OrderBy(p => p.Distance))
         {
             if (joined[i] >= 0 || isTaken[j]) { continue; }

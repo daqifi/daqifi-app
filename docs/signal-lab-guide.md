@@ -220,8 +220,9 @@ compares it with an earlier recording.
 
 - The lab compares the same part of the time of both recordings, as the plot shows them. Move the earlier one in the plot when its machine
   started at another time.
-- Two peaks are the same one when they are less than three bins or 3 % apart. So when a machine runs at another speed, its peaks can be
-  **new** and **gone**. Compare recordings at the same speed and load, with the sensor at the same place.
+- Two peaks are the same one when they are less than three bins or 3 % apart. If one is also more than ten times as high (20 dB), they
+  must be less than half a bin apart, or a strong new peak would be compared with weak noise beside it. So when a machine runs at
+  another speed, its peaks can be **new** and **gone**. Compare recordings at the same speed and load, with the sensor at the same place.
 - At each time the app follows the eight strongest peaks that are 13 dB or more above the noise. **gone** can also mean that the peak is now below that.
 - In a long recording each point is the mean of some seconds, and the lab says how many. Zoom in to follow a fast change.
 - Something faster than half of the sample rate shows as a false peak. See [false peaks](#spectrum).
