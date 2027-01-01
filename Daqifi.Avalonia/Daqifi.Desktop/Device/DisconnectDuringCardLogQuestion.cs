@@ -25,6 +25,9 @@ public static class DisconnectDuringCardLogQuestion
     /// <summary>The title of <see cref="KeptStatus"/> on the desktop.</summary>
     public const string KeptTitle = "Still recording";
 
+    /// <summary>The title on the desktop when the log that <see cref="Stop"/> ended is, or can be, not complete.</summary>
+    public const string FaultTitle = "Check the recording";
+
     /// <summary>
     /// What the app says after <see cref="Keep"/>: the phone in its status line, the desktop in a message, because the
     /// tab with the devices has no place for a notice.
