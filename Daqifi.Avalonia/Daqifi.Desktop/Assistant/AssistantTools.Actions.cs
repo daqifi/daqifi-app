@@ -485,9 +485,14 @@ internal sealed partial class AssistantTools
         return await RunAsync(plan, work);
     }, cancellationToken);
 
-    /// <summary>How long the recording of a test has to be. The clock of a board and the way of its frames can make it a little
-    /// shorter than the test.</summary>
-    internal static double ShortestFor(double seconds) => seconds * 0.99 - Math.Min(1, seconds / 4);
+    /// <summary>If the samples of this input are as long as the test. The clock of the board and the way of its frames can make
+    /// them a little shorter.</summary>
+    internal static bool IsCovered(IRecording samples, SignalKey input, double seconds)
+    {
+        var shortest = TimeSpan.FromSeconds(seconds * 0.99 - Math.Min(1, seconds / 4)).Ticks;
+        return samples.Read(input, 0, DateTime.MaxValue.Ticks, 1, CancellationToken.None) is { Ticks: [var first, ..] }
+            && samples.Read(input, first + shortest, DateTime.MaxValue.Ticks, 1, CancellationToken.None) is { Ticks.Length: > 0 };
+    }
 
     private async Task<(string, TestRun?)> RunAsync(Plan plan, AssistantWork work)
     {
@@ -506,11 +511,13 @@ internal sealed partial class AssistantTools
         var silence = new BoardSilence(plan.Inputs.Select(c => c.Device), access.Time);
         try
         {
+            // The time of the test starts when each board sends. Two boards do not start at the same moment.
+            why = await WaitForDataAsync(BoardSilence.Limit, "start");
             // It writes first what the recording says when the app closes in the middle.
-            why = await AssistantTestRunner.RunAsync([.. plan.Steps.Select(s => s.At)], plan.Seconds,
-                () => LoggingManager.Instance.PersistTestEndAsync(session, AssistantViewModel.AppClosed), WhyOver, Drive, access.Time, stop);
+            if (why.Length == 0) { why = await AssistantTestRunner.RunAsync([.. plan.Steps.Select(s => s.At)], plan.Seconds,
+                () => LoggingManager.Instance.PersistTestEndAsync(session, AssistantViewModel.AppClosed), WhyOver, Drive, access.Time, stop); }
             // The last second counts too: each board has to send something after the end.
-            if (why.Length == 0) { why = await WaitForEndAsync(); }
+            if (why.Length == 0) { why = await WaitForDataAsync(silence.LongestWait, "end"); }
         }
         catch (OperationCanceledException)
         {
@@ -529,18 +536,21 @@ internal sealed partial class AssistantTools
         var saved = await SaveRecordingAsync(session);
         var left = await released;
         if (why.Length == 0 && left.Count > 0) { why = $"The board did not confirm the level at the end. Possibly still on: {string.Join(", ", left)}."; }
-        if (why.Length == 0 && saved is not null && !(saved.Duration is { } length && length.TotalSeconds >= ShortestFor(plan.Seconds)))
-        {
-            why = $"The recording has only {saved.Duration?.TotalSeconds ?? 0:0.0} s of the {plan.Seconds:0.###} s.";
-        }
-
         var run = new TestRun { EndedEarly = why.Length > 0, WhyEarly = why.Length > 0 ? why : null, Outputs = switched, PossiblyStillOn = left };
         if (saved is null) { return ("The test ended and no sample was saved.", run with { EndedEarly = true, WhyEarly = why.Length > 0 ? why : "No sample was saved." }); }
+        var opened = await Task.Run(() => Open(saved));
+        // Each input by itself: a second board that went on makes the recording long, and the first one can have stopped.
+        if (why.Length == 0 && await Task.Run(() => plan.Inputs.FirstOrDefault(c =>
+                !IsCovered(opened.Samples, new SignalKey(c.Channel.DeviceSerialNo, c.Channel.RecordedName), plan.Seconds))) is { } part)
+        {
+            why = $"The recording does not have {part.Id} for the whole time of the test.";
+            run = run with { EndedEarly = true, WhyEarly = why };
+        }
+
         await LoggingManager.Instance.PersistTestEndAsync(saved, why.Length > 0 ? why : null);
         run = run with { Recording = Describe(saved) };
         var (measured, test, set) = await Task.Run(() =>
         {
-            var opened = Open(saved);
             TestResult? result = null;
             LimitSet? set = null;
             if (limits.Count > 0)
@@ -559,15 +569,15 @@ internal sealed partial class AssistantTools
         return (why.Length > 0 ? $"The test ended early. {why} What was recorded is saved."
             : test is null ? "The test is done, and DAQiFi shows the recording." : $"The test is done: {test.Verdict}. DAQiFi shows the recording and the limits.", run);
 
-        async Task<string> WaitForEndAsync()
+        async Task<string> WaitForDataAsync(TimeSpan limit, string when)
         {
-            var hasEnd = silence.SentSinceNow();
+            var hasData = silence.SentSinceNow();
             var start = access.Time.GetTimestamp();
-            while (!hasEnd())
+            while (!hasData())
             {
                 if (stop.IsCancellationRequested) { return access.WhyStopped; }
                 if (WhyOver() is { Length: > 0 } over) { return over; }
-                if (access.Time.GetElapsedTime(start) > silence.LongestWait) { return "A board sent no data at the end of the test."; }
+                if (access.Time.GetElapsedTime(start) > limit) { return $"A board sent no data at the {when} of the test."; }
                 await Task.Delay(Tick);
             }
 

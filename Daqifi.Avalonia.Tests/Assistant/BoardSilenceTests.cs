@@ -1,6 +1,7 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Assistant;
+using Daqifi.SignalLab;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Assistant;
@@ -42,10 +43,32 @@ public sealed class BoardSilenceTests
         Assert.True(hasEnd());
     }
 
+    /// <summary>10 samples a second. The other board of the recording can go on, so the length of the recording says nothing.</summary>
     [Theory]
-    [InlineData(1, 0.74)]
-    [InlineData(20, 18.8)]
-    [InlineData(3600, 3563)]
-    public void INV_AI_12_A_recording_has_to_be_as_long_as_its_test(double test, double shortest) =>
-        Assert.Equal(shortest, AssistantTools.ShortestFor(test), 2);
+    [InlineData(20, 20.0, true)]
+    [InlineData(20, 19.0, true)]
+    [InlineData(20, 9.5, false)]
+    [InlineData(20, 18.0, false)]
+    [InlineData(1, 1.0, true)]
+    [InlineData(1, 0.5, false)]
+    [InlineData(20, 0.0, false)]
+    public void INV_AI_12_Each_input_has_to_be_as_long_as_the_test(double test, double recorded, bool isCovered)
+    {
+        var first = new DateTime(2027, 1, 1).Ticks;
+        var ticks = Enumerable.Range(0, recorded > 0 ? (int)(recorded * 10) + 1 : 0).Select(i => first + i * TimeSpan.TicksPerSecond / 10).ToArray();
+        Assert.Equal(isCovered, AssistantTools.IsCovered(new OneInput(ticks), new SignalKey("SN-1", "AI0"), test));
+    }
+
+    private sealed class OneInput(long[] ticks) : IRecording
+    {
+        public Guid? Id => null;
+
+        public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
+        {
+            var part = ticks.Where(t => t >= fromTicks && t <= toTicks).ToArray();
+            return new RecordedSamples(new double[Math.Min(most, part.Length)], [.. part.Take(most)], part.Length > most);
+        }
+
+        public bool ReadAll(SignalKey signal, long fromTicks, long toTicks, Action<RecordedSamples> take, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
 }

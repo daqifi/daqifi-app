@@ -161,8 +161,8 @@ internal static partial class HeadlessBench
                 $"{Message(lost)} Possibly still on: {(found.ValueKind == JsonValueKind.Object ? found.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
 
             // INV-AI-12, as on a real board with the power of its USB port cut: the link stays open, and nothing goes through.
-            var isSilent = false;
-            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: true, IsSilent: isSilent));
+            var (isSilent, isDemo) = (false, true);
+            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: isDemo, IsSilent: isSilent));
             ConnectAgain();
             waits = Ask("set_digital_output", """{"output":"DIO0","level":"high"}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
@@ -189,10 +189,29 @@ internal static partial class HeadlessBench
                     $"{Message(silent)} Possibly still on: {(told.ValueKind == JsonValueKind.Object ? told.GetProperty("possiblyStillOn").GetRawText() : "?")}", Capture(main, $"assistant-6-{name}"));
             }
 
+            // Two boards: the demo board goes on, and the one that is silent still counts as connected. The recording is long enough.
+            isDemo = false;
+            ConnectAgain();
+            Work("connect_demo_board");
+            var ids = Ask("list_channels").Value?.GetProperty("channels").EnumerateArray().Select(c => c.GetProperty("id").GetString()!)
+                .Where(id => id.Contains("AI0", StringComparison.Ordinal)).ToArray() ?? [];
+            // No question, so the call waits for the end of the test.
+            var call = link.CallAsync("run_test", JsonDocument.Parse($$"""{"name":"Two","channels":{{JsonSerializer.Serialize(ids)}},"durationSeconds":4,"limits":[{"channel":"{{ids[^1]}}","low":-50},{"channel":"{{ids[0]}}","low":-50}]}""").RootElement, CancellationToken.None);
+            PumpUntil(() => shell.IsRecording && !shell.IsStartingRun && !shell.IsWaitingForFirstSample, TimeSpan.FromSeconds(20));
+            PumpFor(TimeSpan.FromSeconds(1.5));
+            isSilent = true;
+            PumpUntil(() => call.IsCompleted, TimeSpan.FromSeconds(40));
+            var two = Finish(call.Result);
+            var ofTwo = two.Value is { } t && t.TryGetProperty("result", out var twoResult) ? twoResult : default;
+            var kept = LoggingManager.Instance.LoggingSessions.FirstOrDefault(s => s.Name == "Two");
+            Step(1, row, "one-silent-board-of-two", ids.Length == 2 && shell.ConnectedDevices.Count == 2 && State(two) == "failed" && ofTwo.ValueKind == JsonValueKind.Object
+                && ofTwo.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && kept?.TestEndedEarly is { Length: > 0 },
+                $"{Message(two)} The recording keeps: {kept?.TestEndedEarly}", null);
+
             void ConnectAgain()
             {
                 isSilent = false;
-                if (shell.ConnectedDevices.Count > 0) { shell.DisconnectDeviceCommand.Execute(shell.ConnectedDevices[0]); }
+                while (shell.ConnectedDevices.Count > 0) { shell.DisconnectDeviceCommand.Execute(shell.ConnectedDevices[0]); }
                 PumpUntil(() => shell.ConnectedDevices.Count == 0, TimeSpan.FromSeconds(20));
                 PumpFor(TimeSpan.FromSeconds(1));
                 pin = (DigitalChannel)ConnectSimulated(shell).DataChannels.First(c => c.PhysicalName == "DIO0");
