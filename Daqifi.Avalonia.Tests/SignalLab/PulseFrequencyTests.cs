@@ -92,6 +92,22 @@ public class PulseFrequencyTests
         for (var n = 0; n < 200; n++) { Assert.InRange(Run(60, 0.005), 55, 65); }
     }
 
+    /// <summary>
+    /// A sample is missing here and there, as over WiFi. Then a pulse looks a little late, and the value must not fall for it:
+    /// the flow of a water meter had dips of 5 % all over the graph.
+    /// </summary>
+    [Fact]
+    public void AMissingSampleNowAndThen_MakesNoDip()
+    {
+        Run(60, 3);
+        for (var n = 0; n < 300; n++)
+        {
+            _ticks += 2 * TimeSpan.TicksPerMillisecond;
+            _phase += 0.12;
+            for (var i = 0; i < 20 + n % 17; i++) { Assert.InRange(Run(60, 0.001), 59.5, 60.5); }
+        }
+    }
+
     [Fact]
     public void ANewClock_StartsAgain()
     {
