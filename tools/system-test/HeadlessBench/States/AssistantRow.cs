@@ -1,0 +1,138 @@
+using System.Text.Json;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using Daqifi.Desktop.Assistant;
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
+using Daqifi.Desktop.View;
+using Daqifi.Desktop.ViewModels;
+
+// --scripted assistant: no board and no AI. It calls the app as the program of an assistant does, over the real pipe, and
+// the demo board gives the signals. The answers of the person are real clicks.
+
+internal static partial class HeadlessBench
+{
+    private static void RunAssistantRow(Window main, DaqifiViewModel shell)
+    {
+        const string row = "ASSISTANT";
+        var link = AssistantLink.ToThisApp(() => "Claude");
+        try
+        {
+            // INV-AI-1
+            var closed = Ask("get_app_status");
+            shell.IsAppSettingsOpen = true;
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Step(1, row, "off-at-first", closed.Error == AssistantLink.NotRunning && !shell.Assistant.IsAllowed, closed.Error ?? "it answered", Capture(main, "assistant-0-off"));
+
+            shell.Assistant.IsAllowed = true;
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Capture(main, "assistant-1-settings");
+            PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
+            shell.CloseDrawers();
+            var bar = main.FindControl<AssistantBar>("AssistantBar")!;
+            var card = main.FindControl<AssistantQuestionCard>("AssistantQuestion")!;
+            Step(1, row, "bar", PumpUntil(() => bar.IsVisible, TimeSpan.FromSeconds(5)) && shell.Assistant.Headline == "Claude is connected", $"the bar says: {shell.Assistant.Headline}", null);
+
+            // A test without outputs needs no question.
+            var demo = Work("connect_demo_board");
+            var run = Work("run_test", """{"name":"Supply","channels":["AI0","AI3"],"durationSeconds":2,"limits":[{"channel":"AI0","low":0,"high":3}]}""");
+            var test = run.Value?.GetProperty("result").GetProperty("test").GetProperty("verdict").GetString();
+            var recording = run.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId").GetInt32() ?? -1;
+            PumpUntil(() => shell.DbLogger.Lab.Test.Verdict is not null, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromMilliseconds(500));
+            Step(1, row, "test", State(demo) == "done" && State(run) == "done" && test == "fail" && shell.DbLogger.Lab.Test is { IsFail: true, Name: "Supply" },
+                $"the assistant got '{test}', and Logged Data shows {shell.DbLogger.Lab.Test.VerdictText} for {shell.DbLogger.Lab.Test.Name}", Capture(main, "assistant-2-test"));
+
+            // INV-AI-8: what it reads is what the board sent.
+            var measured = Ask("measure_recording", $$"""{"recordingId":{{recording}},"channels":["AI0"]}""").Value?.GetProperty("channels")[0];
+            var curve = Ask("get_recording_samples", $$"""{"recordingId":{{recording}},"channel":"AI0","mostPoints":20}""").Value;
+            var low = curve?.GetProperty("points").EnumerateArray().Min(p => p.GetProperty("minimum").GetDouble());
+            Step(1, row, "read", measured?.GetProperty("samples").GetInt64() == curve?.GetProperty("samples").GetInt64() && measured?.GetProperty("minimum").GetDouble() == low,
+                $"{measured?.GetProperty("samples")} samples, lowest {low} V, the same in both tools", null);
+
+            // Outputs: an input is refused, a NO does nothing, a YES does the steps of the question.
+            var pin = shell.ConnectedDevices[0].DataChannels.OfType<DigitalChannel>().First();
+            const string steps = """{"name":"Relay","channels":["AI0"],"durationSeconds":2,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"},{"atSeconds":1,"output":"DIO0","level":"low"}],"levelsAfter":[{"output":"DIO0","level":"high"}]}""";
+            var onInput = Work("run_test", steps);
+            Step(1, row, "input-stays-input", State(onInput) == "failed" && !pin.IsOutput, Message(onInput), null);
+            pin.IsOutput = true;
+            var waits = Ask("run_test", steps);
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            PumpFor(TimeSpan.FromMilliseconds(300));
+            var question = Capture(main, "assistant-3-question");
+            var shown = shell.Assistant.Question?.Lines ?? [];
+            Click(main, card.FindControl<Button>("No")!);
+            var declined = Finish(waits);
+            Step(1, row, "no", State(waits) == "waiting_for_user" && State(declined) == "declined" && !pin.IsDigitalOn && !shell.IsRecording && shown.Count == 4,
+                $"the question had: {string.Join(" / ", shown)}", question);
+
+            waits = Ask("run_test", steps);
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            var sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            var ran = Finish(waits);
+            var marks = Ask("get_recording", $$"""{"recordingId":{{ran.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId")}}}""").Value?.GetProperty("marks").GetArrayLength();
+            Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && pin.IsDigitalOn, $"{marks} marks in the recording, and DIO0 has the level for after the test", null);
+
+            // INV-AI-5: a recording of the person.
+            shell.IsRecording = true;
+            PumpUntil(() => shell.IsRecording && !shell.IsStartingRun && !shell.IsWaitingForFirstSample, TimeSpan.FromSeconds(10));
+            waits = Ask("stop_recording");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            // INV-AI-4: STOP works during a question, and the recording of the person goes on.
+            Click(main, bar.GetVisualDescendants().OfType<Button>().Single());
+            PumpUntil(() => !card.IsVisible, TimeSpan.FromSeconds(5));
+            Step(1, row, "stop-keeps-persons-recording", State(waits) == "waiting_for_user" && shell.IsRecording && !shell.Assistant.IsAllowed && !card.IsVisible,
+                "STOP during the question closed it, and the recording went on", Capture(main, "assistant-4-stopped"));
+            shell.IsRecording = false;
+            PumpUntil(() => !LoggingManager.Instance.IsRecording, TimeSpan.FromSeconds(10));
+
+            // INV-AI-4: STOP in the middle of a test.
+            pin.IsDigitalOn = false;
+            shell.Assistant.IsAllowed = true;
+            PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
+            var before = LoggingManager.Instance.LoggingSessions.Count;
+            waits = Ask("run_test", """{"name":"Long","channels":["AI0"],"durationSeconds":60,"outputSteps":[{"atSeconds":0.3,"output":"DIO0","level":"high"}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            Click(main, card.FindControl<Button>("Yes")!);
+            sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            shell.Assistant.StopAssistantCommand.Execute(null);
+            var isLow = !pin.IsDigitalOn;
+            var saved = PumpUntil(() => LoggingManager.Instance.LoggingSessions.Count == before + 1, TimeSpan.FromSeconds(10));
+            var after = Ask("get_app_status");
+            Step(1, row, "stop-in-a-test", sawHigh && isLow && !shell.IsRecording && saved && after.Error is not null,
+                "the output was LOW at once, the recording is saved, and the assistant cannot connect", null);
+            PumpFor(TimeSpan.FromSeconds(4));
+            Step(1, row, "bar-goes", !bar.IsVisible, "the bar is gone some seconds after STOP", null);
+        }
+        finally
+        {
+            shell.Assistant.IsAllowed = false;
+            StopAndDisconnect(shell);
+            link.DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(5));
+        }
+
+        (JsonElement? Value, string? Error) Ask(string tool, string arguments = "{}")
+        {
+            var call = link.CallAsync(tool, JsonDocument.Parse(arguments).RootElement, CancellationToken.None);
+            PumpUntil(() => call.IsCompleted, TimeSpan.FromSeconds(40));
+            return call.IsCompletedSuccessfully ? call.Result : (null, "no answer");
+        }
+
+        (JsonElement? Value, string? Error) Work(string tool, string arguments = "{}") => Finish(Ask(tool, arguments));
+
+        (JsonElement? Value, string? Error) Finish((JsonElement? Value, string? Error) action)
+        {
+            for (var i = 0; i < 5 && State(action) is "running" or "waiting_for_user"; i++)
+            {
+                action = Ask("check_action", $$"""{"actionId":"{{action.Value?.GetProperty("actionId").GetString()}}"}""");
+            }
+
+            return action;
+        }
+
+        static string State((JsonElement? Value, string? Error) action) => action.Value?.GetProperty("state").GetString() ?? $"error: {action.Error}";
+
+        static string Message((JsonElement? Value, string? Error) action) => action.Value?.GetProperty("message").GetString() ?? action.Error ?? string.Empty;
+    }
+}

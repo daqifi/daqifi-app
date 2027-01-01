@@ -70,6 +70,23 @@ public sealed partial class RecordedLabViewModel
         _store.Save(state);
     }
 
+    /// <summary>Keeps a test, and selects it for a recording: the lab shows its result when the person opens it there.</summary>
+    internal void KeepTest(Guid recording, LimitSet test)
+    {
+        test = Test.Keep(test);
+        if (_recording?.Id == recording)
+        {
+            Tool = RecordedTool.Test;
+            Test.Selected = test;
+            return;
+        }
+
+        _store.Save((_store.Of(recording) ?? new RecordedLabState { Recording = recording }) with
+        {
+            Tool = RecordedTool.Limits, IsTest = true, TestId = test.Id, Signal = new SignalKey(test.Limits[0].DeviceSerial, test.Limits[0].Channel),
+        });
+    }
+
     /// <summary>The write that waits, for tests.</summary>
     internal Task Saving { get; private set; } = Task.CompletedTask;
 }

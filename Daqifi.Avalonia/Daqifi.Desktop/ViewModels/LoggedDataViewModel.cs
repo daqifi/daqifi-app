@@ -274,6 +274,9 @@ public sealed partial class LoggedDataViewModel : ObservableObject, ILoggingSess
     [RelayCommand]
     private Task DeleteLoggingSession(LoggingSession? session) => _list.DeleteSessionAsync(session);
 
+    /// <summary>Deletes a session that the person said yes to in another question: the one about an AI assistant.</summary>
+    internal Task DeleteConfirmedAsync(LoggingSession session) => _list.DeleteSessionAsync(session, isConfirmed: true);
+
     [RelayCommand(CanExecute = nameof(HasLoggingSessions))]
     private Task DeleteAllLoggingSession() => _list.DeleteAllSessionsAsync();
 

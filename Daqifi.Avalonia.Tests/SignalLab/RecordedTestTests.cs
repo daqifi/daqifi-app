@@ -342,6 +342,26 @@ public sealed class RecordedTestTests : IDisposable
         Assert.Equal((string.Empty, "Saved in Reports: Pump.pdf"), (tests.Problem, tests.Saved));
     }
 
+    /// <summary>A test that an AI assistant made: the user sees it when they open the recording.</summary>
+    [Fact]
+    public void KeptTest_IsTheOneOfItsRecording_AndIsThereOnce()
+    {
+        var (first, second) = (new ArrayRecording([1, 2, 3]) { Id = Guid.NewGuid() }, new ArrayRecording([1, 2, 9]) { Id = Guid.NewGuid() });
+        var lab = NewLab();
+        Open(lab, first);
+        lab.KeepTest(second.Id!.Value, new LimitSet(Guid.NewGuid(), "Supply", [Limit("AI0", 0, 5)]));
+        lab.KeepTest(second.Id!.Value, new LimitSet(Guid.NewGuid(), "Supply", [Limit("AI0", 0, 5)]));
+        Assert.Null(lab.Test.Selected);
+
+        lab.SetRecording(second, Signals);
+        Assert.Equal("Supply", lab.Test.Selected?.Name);
+
+        // On the recording that shows, at once. The test with other limits does not replace the first one.
+        lab.KeepTest(second.Id!.Value, new LimitSet(Guid.NewGuid(), "Supply", [Limit("AI0", 0, 10)]));
+        Assert.Equal("Supply (2)", lab.Test.Selected?.Name);
+        Assert.Equal(["Supply", "Supply (2)"], lab.Test.Tests.Select(t => t.Name));
+    }
+
     private static ReportFonts Fonts()
     {
         var assets = new StandardAssetLoader();

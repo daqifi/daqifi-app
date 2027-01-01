@@ -269,7 +269,8 @@ public partial class LoggingManager : ObservableObject
     /// Marks this moment of the recording that runs: the time of its newest sample. Null when nothing records, or
     /// no sample came yet.
     /// </summary>
-    internal SessionMark? AddMark()
+    /// <param name="name">What happened, or null for the next number.</param>
+    internal SessionMark? AddMark(string? name = null)
     {
         LoggingSession session;
         long ticks;
@@ -280,7 +281,7 @@ public partial class LoggingManager : ObservableObject
         }
 
         var marks = SessionMarks.Read(session.Marks);
-        var mark = new SessionMark(ticks, SessionMarks.NextName(marks));
+        var mark = new SessionMark(ticks, name ?? SessionMarks.NextName(marks));
         SessionMarks.Save(_loggingContext, session, [.. marks, mark]);
         return mark;
     }
