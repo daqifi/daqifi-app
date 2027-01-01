@@ -875,8 +875,20 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     }
 
+    /// <summary>
+    /// Set before <see cref="Disconnect"/>, when the user chose to let the device go on with its log on the SD card.
+    /// Otherwise the disconnect ends the log, because Core ends it with the stream.
+    /// </summary>
+    internal bool KeepsSdCardLogOnDisconnect { get; set; }
+
     private void StopStreamingBeforeTeardown()
     {
+        if (KeepsSdCardLogOnDisconnect && IsLoggingToSdCard)
+        {
+            AppLogger.Information($"Device {DeviceSerialNo} goes on with its SD card log after the disconnect.");
+            return;
+        }
+
         try
         {
             StopStreaming();

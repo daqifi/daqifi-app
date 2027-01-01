@@ -310,19 +310,27 @@ internal static partial class AvaloniaCapture
 
         CheckDialogQuestion("desktop, quit during a recording", "Quit DAQiFi?", MessageBoxImage.Warning, "Stop and Quit");
         CheckDialogQuestion("desktop, install an update", "Install the update?", MessageBoxImage.Question, null);
+        CheckDialogQuestion("desktop, disconnect during a log", DisconnectDuringCardLogQuestion.Title, MessageBoxImage.Warning, null,
+            choice: true);
     }
 
     /// <summary>A question in a window of its own. The main window is off while it shows.</summary>
-    private static void CheckDialogQuestion(string label, string title, MessageBoxImage icon, string? okLabel)
+    private static void CheckDialogQuestion(string label, string title, MessageBoxImage icon, string? okLabel, bool choice = false)
     {
         var problems = new List<string>();
         foreach (var (key, physical) in new[] { (Key.Enter, PhysicalKey.Enter), (Key.Escape, PhysicalKey.Escape) })
         {
-            var dialog = new MessageDialog("A recording is in progress.", title, MessageBoxButton.OKCancel, icon, okLabel);
+            var dialog = choice
+                ? new MessageDialog(DisconnectDuringCardLogQuestion.Text("Nyquist 1"), title, MessageBoxButton.YesNoCancel, icon,
+                    yesLabel: DisconnectDuringCardLogQuestion.Keep, noLabel: DisconnectDuringCardLogQuestion.Stop)
+                : new MessageDialog("A recording is in progress.", title, MessageBoxButton.OKCancel, icon, okLabel);
             Button? clicked = null;
             dialog.AddHandler(Button.ClickEvent, (_, e) => clicked = e.Source as Button);
             dialog.Show();
             Pump();
+            problems.AddRange(dialog.GetVisualDescendants().OfType<Button>()
+                .Where(b => b.IsEffectivelyVisible && (b.TranslatePoint(default, dialog)?.X < 0 || b.DesiredSize.Width > b.Bounds.Width + 0.5))
+                .Select(b => $"{Describe(b)} is cut"));
             dialog.KeyPress(key, RawInputModifiers.None, physical, null);
             Pump();
             if (clicked?.Name != "CancelButton") { problems.Add($"{key} pushes {Describe(clicked)}, not Cancel"); }
@@ -458,6 +466,7 @@ internal static partial class AvaloniaCapture
             shell.TakeOverQuestionOverlay, () => AskToTakeOver(shell.TakeOverQuestionOverlay));
         CheckConfirmQuestionFits("take over", mobile, shell.TakeOverQuestionOverlay, host,
             (TakeOverQuestion.Title, LongTakeOver.Text, "TAKE OVER", true));
+        CheckDisconnectChoiceFits(mobile, shell.TakeOverQuestionOverlay, host);
         CheckTakeOverNamesTheBoard(mobile, shell); // TakeOverNamesTheBoard.cs
         NavClick(mobile, "NavStorage"); // the checks after this one start on the SD card page
         SelectTab("DeviceLogsTab");

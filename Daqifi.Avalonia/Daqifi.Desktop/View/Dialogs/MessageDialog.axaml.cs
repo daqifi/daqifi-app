@@ -22,7 +22,7 @@ public partial class MessageDialog : Window
     /// <see cref="MessageBoxResult.Yes"/> (#1214). Only for <see cref="MessageBoxButton.OK"/>.</param>
     public MessageDialog(
         string messageBoxText, string caption, MessageBoxButton button, MessageBoxImage icon,
-        string? okLabel = null, string? actionLabel = null)
+        string? okLabel = null, string? actionLabel = null, string? yesLabel = null, string? noLabel = null)
         : this()
     {
         Title = caption;
@@ -49,15 +49,26 @@ public partial class MessageDialog : Window
         var cancel = this.FindControl<Button>("CancelButton")!;
         cancel.IsVisible =
             button is MessageBoxButton.OKCancel or MessageBoxButton.YesNoCancel;
-        if (button is MessageBoxButton.OKCancel)
+        var yes = this.FindControl<Button>("YesButton")!;
+        var hasNamedChoices = yesLabel is not null && noLabel is not null;
+        if (hasNamedChoices)
+        {
+            yes.Content = yesLabel;
+            this.FindControl<Button>("NoButton")!.Content = noLabel;
+            // Three buttons with their own texts are wider than the box.
+            Width = 520;
+            this.FindControl<TextBlock>("MessageText")!.MaxWidth = 430;
+        }
+        if (button is MessageBoxButton.OKCancel || (button is MessageBoxButton.YesNoCancel && hasNamedChoices))
         {
             // A question before an action, for example "Stop and Quit". Return gives the safe answer, as
             // in the questions of the panes, also when a key is still down as the dialog opens.
             ok.IsDefault = false;
+            yes.IsDefault = false;
             cancel.IsDefault = true;
             Opened += (_, _) => cancel.Focus();
         }
-        this.FindControl<Button>("YesButton")!.IsVisible =
+        yes.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
         this.FindControl<Button>("NoButton")!.IsVisible =
             button is MessageBoxButton.YesNo or MessageBoxButton.YesNoCancel;
@@ -66,9 +77,8 @@ public partial class MessageDialog : Window
         {
             // The action is the next step, so it is the primary button and Enter takes it. OK only
             // closes the dialog, and so does Escape, so OK looks like Cancel.
-            var action = this.FindControl<Button>("YesButton")!;
-            action.Content = actionLabel;
-            action.IsVisible = true;
+            yes.Content = actionLabel;
+            yes.IsVisible = true;
             ok.Theme = cancel.Theme;
             ok.IsDefault = false;
         }
