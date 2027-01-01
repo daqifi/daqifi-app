@@ -593,6 +593,10 @@ public sealed class AlarmOutputTests : IDisposable
         test._isConnected = true;
         test._alarms.CheckTasks();
         Assert.True(pin.IsLevelUnknown);
+        // A frame alone does not say that this board got the level from before the cut: it can have restarted.
+        test._again.SendFrame();
+        test._alarms.CheckTasks();
+        Assert.True(pin.IsLevelUnknown);
         foreach (var isHigh in new[] { false, true })
         {
             test.Send(0, isHigh ? 4 : 1);
