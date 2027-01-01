@@ -76,6 +76,7 @@ public sealed class WorkbookExporterTests : IDisposable
     {
         var session = Seed("=HYPERLINK(\"x\") <&> \u0001", times: 10, utcOffsetMinutes: -210);
         session.GapCount = 2;
+        session.PartialSourceLogPath = "log.csv";
 
         var sheet = (await ExportAsync(session, window: 4))["Recording"];
 
@@ -84,6 +85,7 @@ public sealed class WorkbookExporterTests : IDisposable
         Assert.Contains(sheet, row => row is ["Samples", "15"]);
         Assert.Contains(sheet, row => row[0].Contains("average of 4 rows", StringComparison.Ordinal));
         Assert.Contains(sheet, row => row[0].Contains("2 gaps", StringComparison.Ordinal));
+        Assert.Contains(sheet, row => row[0].StartsWith("Some data of the original file", StringComparison.Ordinal));
         // From all samples, not from the averages. AI0 is 0 to 9, and DIO3 is there at each second time.
         Assert.Equal(["AI0 (V)", "10", "0", "9", "4.5"], sheet[^2]);
         Assert.Equal(["DIO3 (0/1)", "5", "0", "1", "0.4"], sheet[^1]);

@@ -79,6 +79,7 @@ public sealed class CsvExportImportTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         Assert.Equal(0, result.RowsSkipped);
+        Assert.False(result.Session.IsPartialImport);
         var outcome = SdCardImportReport.DescribeImport("source.csv", result);
         Assert.Equal("Import Complete", outcome.Title);
         Assert.DoesNotContain("could not be read", outcome.Message);
@@ -397,6 +398,17 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(3, result.RowsSkipped);
         Assert.Equal(3, result.SamplesImported);
         Assert.Equal("Partial Import", SdCardImportReport.DescribeImport("edited.csv", result).Title);
+
+        // The report goes away. The mark stays, also after a restart, and no log on a card counts as imported for it.
+        using var context = Contexts().CreateDbContext();
+        Assert.All([result.Session, context.Sessions.Single(s => s.ID == result.Session.ID)], session =>
+        {
+            Assert.True(session.IsPartialImport);
+            Assert.Contains("edited.csv", session.PartialImportTooltip, StringComparison.Ordinal);
+            Assert.Contains("partial import", session.AccessibilitySummary, StringComparison.Ordinal);
+            Assert.Contains("original file", session.ImportNote, StringComparison.Ordinal);
+            Assert.Null(session.SourceLogBytes);
+        });
     }
 
     /// <summary>One device whose channels have " · " in their names is still one device.</summary>

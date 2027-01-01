@@ -98,7 +98,9 @@ public partial class SdCardSessionImporter
         }
         else
         {
-            persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file));
+            var leftOutOf = rowsSkipped > 0 ? fileName : null;
+            persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file), leftOutOf);
+            if (persisted) { session.PartialSourceLogPath = leftOutOf; }
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null ? RelativeTimeStart : null,
                 writer.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,

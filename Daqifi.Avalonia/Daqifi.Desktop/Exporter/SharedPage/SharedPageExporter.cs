@@ -141,7 +141,7 @@ public sealed class SharedPageExporter(IDbContextFactory<LoggingContext> context
             Title = session.Name,
             IncludeBoard = includeBoard,
             UtcOffset = source.UtcOffsetAtStart(LocalZone) ?? TimeSpan.Zero,
-            IsIncomplete = session.IsIncompleteImport,
+            ImportNote = session.ImportNote,
             CsvDelimiter = DaqifiSettings.Instance.CsvDelimiter[0],
             AppVersion = AppVersion.Semantic,
             MaxBytes = MaxBytes,

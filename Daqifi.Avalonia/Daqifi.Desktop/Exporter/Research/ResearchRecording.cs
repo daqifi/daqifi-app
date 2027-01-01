@@ -114,7 +114,7 @@ internal sealed class ResearchRecording
         }
 
         if (session.HasGaps) { notes.Add(session.GapsTooltip); }
-        if (session.IsIncompleteImport) { notes.Add("The import of this recording did not finish, so its end is missing."); }
+        if (session.ImportNote is { } note) { notes.Add(note); }
         return notes.Count == 0 ? null : string.Join(" ", notes);
     }
 }
