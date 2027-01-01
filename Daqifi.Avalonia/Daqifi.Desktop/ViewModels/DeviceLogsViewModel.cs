@@ -1277,7 +1277,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             var failure = result.LaterPartFailure is { } ex ? HandleImportFailure(ex, PathOfNext(laterParts, result), device) : null;
             outcome = SdCardImportReport.WithPartsToImport(
-                SdCardImportReport.DescribeImport(file.DisplayName, result), file, NotIn(result, otherParts), failure);
+                SdCardImportReport.DescribeImport(file.DisplayName, result), SdCardLogPart.FirstOf(file, DeviceFiles), NotIn(result, otherParts), failure);
         }
         catch (OperationCanceledException ex)
         {

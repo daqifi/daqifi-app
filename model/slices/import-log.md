@@ -49,6 +49,7 @@ Check a change against each entry.
 | Another computer started the log, so its names are not known | The person imports it | Use the plain channel names. Say that names and scales are not known. |
 | The board split one recording into three logs | The person imports the first one, or IMPORT ALL | Make one session of the three. Say that some seconds between two logs can be missing. Show all three as imported. |
 | The board split one recording into three logs | The person imports the second one | Import only that one, and name its part. Name the first one, which brings all three. Do not say complete. |
+| The board split one recording into three logs, and the first or the second one is empty | The person imports the first one | Make one session of the logs with data. The start is the time in the name of the first one. |
 | The board split one recording into three logs, and cannot send the second one | The person imports the first one | Import the first one. Name the two others, and say why the second one did not come. Do not say complete. |
 | The second of three logs is not on the card any more | The person imports the first one | Import the first one alone, and name the third. Nothing says when the third began. |
 | The app already has the first of three logs | The person starts IMPORT ALL | Import the two others, each on its own. Do not import the first one again. |

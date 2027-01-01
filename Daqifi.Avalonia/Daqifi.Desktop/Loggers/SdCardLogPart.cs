@@ -67,6 +67,21 @@ internal sealed partial record SdCardLogPart(string RecordingName, DateTime Reco
         static bool IsNamed(SdCardFile file, string name) => string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase);
     }
 
+    /// <summary>
+    /// The first log of the recording of <paramref name="part"/>, a later one, when its import brings all logs with data. Null
+    /// otherwise. It can be empty: firmware 3.10.0 often goes on in a new log before it wrote anything.
+    /// </summary>
+    internal static SdCardFile? FirstOf(SdCardFile part, IReadOnlyCollection<SdCardFile> listed)
+    {
+        if (Of(part.FileName) is not { } place) { return null; }
+
+        var name = place.RecordingName + Path.GetExtension(part.FileName);
+        return listed.FirstOrDefault(file => string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase)) is { } first
+            && OthersOf(first, listed).SequenceEqual(FollowingPartsOf(first, listed))
+            ? first
+            : null;
+    }
+
     [GeneratedRegex(@"^(?<recording>log_(?<start>[0-9]{8}_[0-9]{6}))-(?<number>[1-9][0-9]{0,3})(\.[^.]*)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PartName();

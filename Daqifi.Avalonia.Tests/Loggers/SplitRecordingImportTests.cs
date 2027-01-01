@@ -78,6 +78,20 @@ public sealed class SplitRecordingImportTests : IDisposable
         Assert.All(_tempFiles, file => Assert.False(File.Exists(file)));
     }
 
+    /// <summary>On a real board (firmware 3.10.0), three of five split recordings had an empty log, two of them as the first one.</summary>
+    [Fact]
+    public async Task A_recording_with_an_empty_first_log_is_one_session()
+    {
+        _card[First] = [];
+
+        var result = await ImportAsync(null, Second, Third);
+
+        Assert.Equal([0, 0.1, 0.2, 0.3, 0.4], Seconds(result.Session.ID));
+        Assert.Equal(Start, result.Session.SessionStart);
+        Assert.StartsWith("SD Import - log_20261224_101500 ", result.Session.Name + " ", StringComparison.Ordinal);
+        Assert.Equal([Second, Third], result.LaterParts);
+    }
+
     /// <summary>The cut is inside of the recording and not at its end, and no reading may come from the bytes of two logs.</summary>
     [Fact]
     public async Task A_cut_end_of_the_first_log_is_reported_and_costs_only_its_last_reading()

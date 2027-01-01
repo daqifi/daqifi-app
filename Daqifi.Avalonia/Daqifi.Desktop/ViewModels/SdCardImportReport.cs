@@ -69,11 +69,11 @@ internal static class SdCardImportReport
     /// another log: the card then has the only copy of the rest.
     /// </summary>
     /// <param name="outcome">The words for the import.</param>
-    /// <param name="imported">The log that the user picked.</param>
+    /// <param name="first">The log whose import brings all of the recording (<see cref="SdCardLogPart.FirstOf"/>), or null.</param>
     /// <param name="otherParts">The logs of its recording that are not in the same session.</param>
     /// <param name="failure">Why the next log of the recording could not be downloaded, or null.</param>
     internal static SdCardOutcome WithPartsToImport(
-        SdCardOutcome outcome, SdCardFile imported, IReadOnlyList<SdCardFile> otherParts, SdCardFailure? failure = null)
+        SdCardOutcome outcome, SdCardFile? first, IReadOnlyList<SdCardFile> otherParts, SdCardFailure? failure = null)
     {
         var open = otherParts.Where(part => !part.IsImported).ToList();
         if (open.Count == 0) { return outcome; }
@@ -84,9 +84,6 @@ internal static class SdCardImportReport
         if (missing.Count > 0)
         {
             // The import of the first log takes the others with it, and then it is one recording.
-            SdCardFile[] recording = [imported, .. otherParts];
-            var first = otherParts.FirstOrDefault(part => SdCardLogPart.Of(part.FileName) is null
-                && SdCardLogPart.FollowingPartsOf(part, recording).Count == otherParts.Count);
             message += "\n\n" + (failure is null ? "" : CouldNotGet(missing[0], failure) + "\n\n")
                 + OtherParts(missing, first is null
                     ? $"To have all of it, import {(missing.Count == 1 ? "this log" : "these logs")} too:"

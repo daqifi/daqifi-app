@@ -425,6 +425,25 @@ public sealed class ImportedLogMarkTests : IDisposable
             _messages.Shown[^1].Text, StringComparison.Ordinal);
     }
 
+    /// <summary>Firmware 3.10.0 often leaves an empty log, and mostly as the first one. It does not count as a log that is missing.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task An_empty_log_does_not_change_which_import_brings_all(int empty)
+    {
+        var vm = await Pane(FileA);
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles([.. Enumerable.Range(0, 4).Reverse().Select(n =>
+            new SdCardFileInfo(n == 0 ? FileA : Part(n), n == 0 ? StartA : null, n == empty ? 0 : LogBytes))]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == Part(3)));
+
+        Assert.EndsWith(
+            $"This recording has 2 more logs on the SD card. To have all of it in one recording, import {FileA}. Not in the app now:\n" +
+            string.Join("\n", new[] { FileA, Part(1), Part(2) }.Where((_, n) => n != empty).Select(name => $"  • {name}")),
+            _messages.Shown[^1].Text, StringComparison.Ordinal);
+    }
+
     /// <summary>One bad log must not cost the ones before it, and nothing says when the one after it began.</summary>
     [Fact]
     public async Task A_part_that_cannot_be_downloaded_ends_the_join_and_is_named()
