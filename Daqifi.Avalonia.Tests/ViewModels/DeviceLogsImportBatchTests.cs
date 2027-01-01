@@ -831,7 +831,7 @@ public sealed class DeviceLogsImportBatchTests : IDisposable
             IStreamingDevice device,
             string fileName,
             IProgress<ImportProgress>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default, IReadOnlyList<string>? laterParts = null)
         {
             Requested.Add(fileName);
             Devices.Add(device);

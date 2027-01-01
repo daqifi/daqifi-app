@@ -351,7 +351,7 @@ public sealed class DeviceLogsWifiFirmwareGateTests : IDisposable
             IStreamingDevice device,
             string fileName,
             IProgress<ImportProgress>? progress = null,
-            CancellationToken ct = default)
+            CancellationToken ct = default, IReadOnlyList<string>? laterParts = null)
         {
             Imports++;
             return Task.FromException<SdCardImportResult>(new InvalidOperationException("No download was expected."));

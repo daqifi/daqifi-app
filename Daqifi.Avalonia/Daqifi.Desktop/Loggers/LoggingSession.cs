@@ -151,6 +151,13 @@ public class LoggingSession : ObservableObject
     /// </summary>
     public string? PartialSourceLogPath { get; set; }
 
+    /// <summary>
+    /// The later logs of the same recording that this session holds too, when the device split it: one line for each, its
+    /// size and its path (<see cref="SdCardLogSource.LaterPartsText"/>). Null without one. An earlier version of the
+    /// app does not know it, and shows only the first log as imported. Downstream addition.
+    /// </summary>
+    public string? SourceLogLaterParts { get; set; }
+
     /// <summary>The serial number of the device whose SD card <see cref="SourceLogPath"/> is on. Downstream addition (#1209).</summary>
     public string? SourceDeviceSerial { get; set; }
 
@@ -251,7 +258,9 @@ public class LoggingSession : ObservableObject
     /// <summary>What the partial-import chip says on hover. Empty without the chip. Downstream addition.</summary>
     [NotMapped]
     public string PartialImportTooltip => IsPartialImport
-        ? $"{LEFT_OUT_NOTE} Keep the original file, {PartialSourceLogPath}."
+        ? SourceLogLaterParts is null
+            ? $"{LEFT_OUT_NOTE} Keep the original file, {PartialSourceLogPath}."
+            : $"{LEFT_OUT_NOTE} Keep the original files, {PartialSourceLogPath} and its later parts."
         : string.Empty;
 
     private const string LEFT_OUT_NOTE = "Some data of the original file is not in this recording, because the app could not use it.";

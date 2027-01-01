@@ -119,8 +119,19 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// Shows the progress of <paramref name="file"/> on the busy overlay until it is disposed. It
     /// writes only while Cancel is offered: "Cancelling..." and "Saving ..." must stay.
     /// </summary>
-    private SdCardLogProgress ShowProgress(SdCardFile file, string verb, string? place = null) =>
-        new(file, verb, place,
+    /// <param name="file">The log, the first one of a recording.</param>
+    /// <param name="verb">What the app does with it.</param>
+    /// <param name="place">Which log of how many.</param>
+    /// <param name="laterParts">The later logs that the app downloads with it.</param>
+    private SdCardLogProgress ShowProgress(
+        SdCardFile file, string verb, string? place = null, IReadOnlyList<SdCardFile>? laterParts = null) =>
+        new(laterParts is not { Count: > 0 } ? file : new SdCardFile
+            {
+                FileName = $"{file.DisplayName} and {laterParts.Count} more",
+                SizeInBytes = laterParts.Sum(part => part.SizeInBytes) is { } bytes && laterParts.All(part => part.SizeInBytes != null)
+                    ? file.SizeInBytes + bytes : null,
+            },
+            verb, place,
             (message, percent) =>
             {
                 if (!CanCancelBusyOperation) { return; }
@@ -1245,16 +1256,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         LoggingSession? importedSession = null;
         var showDialog = true;
         var otherParts = SdCardLogPart.OthersOf(file, DeviceFiles);
+        var laterParts = SdCardLogPart.FollowingPartsOf(file, DeviceFiles);
 
         try
         {
             var ct = BeginCancellableBusy();
-            using var progress = ShowProgress(file, "Importing");
+            using var progress = ShowProgress(file, "Importing", laterParts: laterParts);
 
             var importer = ResolveImporter();
 
             var result = await Task.Run(() =>
-                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
+                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct, PathsOf(laterParts)));
 
             if (result.SessionPersisted)
             {
@@ -1263,7 +1275,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 await MarkImportedAsync(device);
             }
 
-            outcome = SdCardImportReport.WithPartsToImport(SdCardImportReport.DescribeImport(file.DisplayName, result), otherParts);
+            var failure = result.LaterPartFailure is { } ex ? HandleImportFailure(ex, NextOf(laterParts, result).RelativePath, device) : null;
+            outcome = SdCardImportReport.WithPartsToImport(
+                SdCardImportReport.DescribeImport(file.DisplayName, result), SdCardLogPart.FirstOf(file, DeviceFiles), NotIn(result, otherParts), failure);
         }
         catch (OperationCanceledException ex)
         {
@@ -1327,6 +1341,10 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // Read again, so that a log whose session the user deleted is not left out (#1286).
             await MarkImportedAsync(device);
             var filesToImport = listed.Where(file => !file.IsImported && !file.IsImportedWithDataLeftOut).ToList();
+            // Only parts of a recording whose first log is new: the app would have the first one two times.
+            var laterPartsOf = filesToImport.ToDictionary(file => file, file => (IReadOnlyList<SdCardFile>)
+                [.. SdCardLogPart.FollowingPartsOf(file, listed).TakeWhile(filesToImport.Contains)]);
+            var done = new HashSet<SdCardFile>();
             var outcome = new ImportAllOutcome
             {
                 TotalCount = filesToImport.Count, AlreadyImportedCount = listed.Count(file => file.IsImported),
@@ -1337,14 +1355,39 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
             for (var i = 0; i < filesToImport.Count; i++)
             {
-                if (!await ImportFileOfBatch(importer, device, filesToImport[i], $"file {i + 1} of {filesToImport.Count}", outcome, ct))
-                {
-                    break;
-                }
+                var file = filesToImport[i];
+                if (done.Contains(file) || IsLaterPartOfAnother(file)) { continue; }
+                if (!await ImportWithLaterParts(file)) { break; }
             }
 
             await MarkImportedAsync(device);
             report = SdCardImportReport.DescribeImportAll(outcome);
+
+            // The list is newest first, and the parts of a recording have one time, so a part can come before the first log.
+            bool IsLaterPartOfAnother(SdCardFile file) =>
+                laterPartsOf.Any(recording => !done.Contains(recording.Key) && recording.Value.Contains(file));
+
+            async Task<bool> ImportWithLaterParts(SdCardFile file)
+            {
+                var laterParts = laterPartsOf[file];
+                done.Add(file);
+                var (goesOn, inApp) = await ImportFileOfBatch(
+                    importer, device, file, laterParts, $"file {done.Count} of {filesToImport.Count}", outcome, ct);
+                done.UnionWith(laterParts.Take(inApp));
+                if (!goesOn) { return false; }
+
+                // A log that could not be downloaded, and the ones after it, are imported on their own.
+                foreach (var part in laterParts.Skip(inApp))
+                {
+                    done.Add(part);
+                    if (!(await ImportFileOfBatch(importer, device, part, [], $"file {done.Count} of {filesToImport.Count}", outcome, ct)).GoesOn)
+                    {
+                        return false;
+                    }
+                }
+
+                return true;
+            }
         }
         catch (Exception ex)
         {
@@ -1365,17 +1408,17 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
     /// <summary>
     /// Imports one file of <see cref="ImportAllFiles"/> and records in <paramref name="outcome"/> how it ended.
-    /// False when the batch must stop at this file.
     /// </summary>
-    private async Task<bool> ImportFileOfBatch(
-        ISdCardSessionImporter importer, IStreamingDevice device, SdCardFile file, string place, ImportAllOutcome outcome,
-        CancellationToken ct)
+    /// <returns>False when the batch must stop at this file, and how many of <paramref name="laterParts"/> are in its session.</returns>
+    private async Task<(bool GoesOn, int LaterParts)> ImportFileOfBatch(
+        ISdCardSessionImporter importer, IStreamingDevice device, SdCardFile file, IReadOnlyList<SdCardFile> laterParts,
+        string place, ImportAllOutcome outcome, CancellationToken ct)
     {
         // The user cancelled (#1252). The files imported before this one stay imported.
         if (ct.IsCancellationRequested)
         {
             outcome.Cancelled = true;
-            return false;
+            return (false, 0);
         }
 
         // Re-check connectivity for every file, not just once before the loop: the device
@@ -1389,15 +1432,15 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         if (!device.IsConnected)
         {
             outcome.DisconnectedMidBatch = true;
-            return false;
+            return (false, 0);
         }
 
         try
         {
-            using var progress = ShowProgress(file, "Importing", place);
+            using var progress = ShowProgress(file, "Importing", place, laterParts);
 
             var result = await Task.Run(() =>
-                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct));
+                importer.ImportFromDeviceAsync(device, file.RelativePath, progress, ct, PathsOf(laterParts)));
 
             outcome.RecordIncompleteData(file.DisplayName, result);
             if (result.SessionPersisted)
@@ -1406,7 +1449,18 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             }
 
             outcome.RecordImport(file.DisplayName, result);
-            return true;
+
+            // A card or a computer that fails would fail for each log after it too. Any other log is tried on its own.
+            if (result.LaterPartFailure is { } laterPartFailure
+                && Classify(laterPartFailure, device) is { IsCardUnavailable: true } or { IsStorageUnavailable: true })
+            {
+                var part = NextOf(laterParts, result);
+                outcome.AbortingFailure = HandleImportFailure(laterPartFailure, part.RelativePath, device);
+                outcome.AbortedOnFile = part.DisplayName;
+                return (false, result.LaterParts.Count);
+            }
+
+            return (true, result.LaterParts.Count);
         }
         catch (OperationCanceledException ex) when (ct.IsCancellationRequested)
         {
@@ -1417,7 +1471,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                 outcome.KeptParts.Add((file.DisplayName, kept.Amount));
             }
 
-            return false;
+            return (false, 0);
         }
         catch (Exception ex)
         {
@@ -1434,16 +1488,28 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             {
                 outcome.AbortingFailure = failure;
                 outcome.AbortedOnFile = file.DisplayName;
-                return false;
+                return (false, 0);
             }
 
             // Anything else may be specific to this file — an empty log, one corrupt
             // directory entry, a rejected command. Skip it and keep going, and name it in
             // the summary so the user can retry it on its own.
             outcome.RecordSkip(file.DisplayName, failure.Guidance);
-            return true;
+            return (true, 0);
         }
     }
+
+    /// <summary>The names of the later logs for the importer, or null for a log of its own.</summary>
+    private static IReadOnlyList<string>? PathsOf(IReadOnlyList<SdCardFile> laterParts) =>
+        laterParts.Count == 0 ? null : [.. laterParts.Select(part => part.RelativePath)];
+
+    /// <summary>The later log that the import could not download.</summary>
+    private static SdCardFile NextOf(IReadOnlyList<SdCardFile> laterParts, SdCardImportResult result) =>
+        laterParts[result.LaterParts.Count];
+
+    /// <summary>The logs of <paramref name="parts"/> that are not in the session of <paramref name="result"/>.</summary>
+    private static List<SdCardFile> NotIn(SdCardImportResult? result, IEnumerable<SdCardFile> parts) =>
+        [.. parts.Where(part => result?.LaterParts.Contains(part.RelativePath) != true)];
 
     /// <summary>
     /// The save dialog of a CSV export is open. An automatic listing waits for its end, or the export
@@ -1506,16 +1572,20 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             try
             {
                 var ct = BeginCancellableBusy();
-                using var progress = ShowProgress(file, "Exporting");
                 var otherParts = SdCardLogPart.OthersOf(file, DeviceFiles);
+                var laterParts = SdCardLogPart.FollowingPartsOf(file, DeviceFiles);
+                using var progress = ShowProgress(file, "Exporting", laterParts: laterParts);
 
-                var (result, written, earlierContentLost) = await WriteCsv(device, file, destination, progress, ct);
+                var (result, written, earlierContentLost) = await WriteCsv(device, file, laterParts, destination, progress, ct);
 
                 // The full path where there is one (the desktop), so the user can find the file (#1318).
                 savedPath = written ? LocalPathOf(destination) : null;
-                report = SdCardImportReport.WithPartsToExport(
-                    SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone),
-                    otherParts);
+                report = result?.LaterPartFailure is { } ex
+                    ? SdCardImportReport.DescribeCsvExportWithoutALaterPart(
+                        file.DisplayName, NextOf(laterParts, result).DisplayName, HandleImportFailure(ex, NextOf(laterParts, result).RelativePath, device))
+                    : SdCardImportReport.WithPartsToExport(
+                        SdCardImportReport.DescribeCsvExport(file.DisplayName, savedPath ?? destination.Name, written, result, earlierContentLost, IsOnPhone),
+                        NotIn(result, otherParts));
             }
             catch (OperationCanceledException)
             {
@@ -1553,7 +1623,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
     /// write took the earlier content of the picked file.
     /// </returns>
     private async Task<(SdCardImportResult? Result, bool Written, bool EarlierContentLost)> WriteCsv(
-        IStreamingDevice device, SdCardFile file, IStorageFile destination, SdCardLogProgress progress, CancellationToken ct)
+        IStreamingDevice device, SdCardFile file, IReadOnlyList<SdCardFile> laterParts, IStorageFile destination,
+        SdCardLogProgress progress, CancellationToken ct)
     {
         if (LocalPathOf(destination) is { } localPath)
         {
@@ -1562,8 +1633,8 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
             // the user picked to replace (review of PR #939). The picked file's stream
             // would truncate it before the first byte.
             var exported = await Task.Run(() => _csvExporter.ExportAsync(
-                device, file.RelativePath, localPath, progress, ct));
-            return (exported, exported.SessionPersisted, EarlierContentLost: false);
+                device, file.RelativePath, localPath, progress, ct, PathsOf(laterParts)));
+            return (exported, IsWhole(exported), EarlierContentLost: false);
         }
 
         // A file with no usable path (Android, iOS). The writer stages the CSV and copies
@@ -1576,7 +1647,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
         {
             try
             {
-                result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, ct)
+                result = _csvExporter.ExportAsync(device, file.RelativePath, staging, progress, ct, PathsOf(laterParts))
                     .GetAwaiter().GetResult();
 
                 // The copy into the picked file does not stop on a cancel, so Cancel goes
@@ -1586,7 +1657,7 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
                     throw new OperationCanceledException(ct);
                 }
 
-                return result.SessionPersisted;
+                return IsWhole(result);
             }
             catch (Exception ex)
             {
@@ -1602,6 +1673,9 @@ public partial class DeviceLogsViewModel : ObservableObject, IDisposable
 
         return (result, outcome == StorageExportWriter.ReplaceOutcome.Written,
             outcome == StorageExportWriter.ReplaceOutcome.EarlierContentLost);
+
+        // Otherwise the exporter wrote no file.
+        static bool IsWhole(SdCardImportResult result) => result is { SessionPersisted: true, LaterPartFailure: null };
     }
 
     /// <summary>

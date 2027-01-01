@@ -105,7 +105,7 @@ internal sealed class ImportAllOutcome
             TimestampWarningCount++;
         }
 
-        ImportedCount++;
+        ImportedCount += 1 + result.LaterParts.Count;
     }
 
     /// <summary>Records a note about a file that imported successfully.</summary>

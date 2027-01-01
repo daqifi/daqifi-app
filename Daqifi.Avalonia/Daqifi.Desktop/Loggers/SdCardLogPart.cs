@@ -44,6 +44,44 @@ internal sealed partial record SdCardLogPart(string RecordingName, DateTime Reco
             : (file.FileName, 1);
     }
 
+    /// <summary>
+    /// The later parts in <paramref name="listed"/> that follow <paramref name="log"/>, the first log of a recording, with none
+    /// missing between them: the app can join these. None for a later part, and none from the first place where two folders
+    /// hold a log of the same name, because nothing says which one is of this recording. An empty log is left out, and the
+    /// parts after it still follow.
+    /// </summary>
+    internal static IReadOnlyList<SdCardFile> FollowingPartsOf(SdCardFile log, IReadOnlyCollection<SdCardFile> listed)
+    {
+        // Without the time of the board in its name, "pump-1.bin" can be a name that a user gave.
+        if (Of(log.FileName) != null || listed.Count(file => IsNamed(file, log.FileName)) > 1) { return []; }
+
+        var parts = new List<SdCardFile>();
+        for (var number = 1; ; number++)
+        {
+            var name = $"{Path.GetFileNameWithoutExtension(log.FileName)}-{number}{Path.GetExtension(log.FileName)}";
+            var named = listed.Where(file => IsNamed(file, name)).ToList();
+            if (Of(name) is null || named.Count != 1) { return parts; }
+            if (!named[0].IsEmpty) { parts.Add(named[0]); }
+        }
+
+        static bool IsNamed(SdCardFile file, string name) => string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// The first log of the recording of <paramref name="part"/>, a later one, when its import brings all logs with data. Null
+    /// otherwise. It can be empty: firmware 3.10.0 often goes on in a new log before it wrote anything.
+    /// </summary>
+    internal static SdCardFile? FirstOf(SdCardFile part, IReadOnlyCollection<SdCardFile> listed)
+    {
+        if (Of(part.FileName) is not { } place) { return null; }
+
+        var name = place.RecordingName + Path.GetExtension(part.FileName);
+        return listed.FirstOrDefault(file => string.Equals(file.FileName, name, StringComparison.OrdinalIgnoreCase)) is { } first
+            && OthersOf(first, listed).SequenceEqual(FollowingPartsOf(first, listed))
+            ? first
+            : null;
+    }
+
     [GeneratedRegex(@"^(?<recording>log_(?<start>[0-9]{8}_[0-9]{6}))-(?<number>[1-9][0-9]{0,3})(\.[^.]*)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex PartName();

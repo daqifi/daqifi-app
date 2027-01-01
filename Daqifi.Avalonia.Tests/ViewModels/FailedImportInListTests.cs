@@ -433,7 +433,7 @@ public sealed class FailedImportInListTests : IDisposable
             Import { get; init; }
 
         public Task<SdCardImportResult> ImportFromDeviceAsync(
-            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default) =>
+            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default, IReadOnlyList<string>? laterParts = null) =>
             Import(new SdCardSessionImporter(Contexts), device, fileName, progress, ct);
     }
 

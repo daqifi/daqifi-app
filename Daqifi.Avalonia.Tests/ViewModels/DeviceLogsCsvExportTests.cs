@@ -86,7 +86,8 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
     [Fact]
     public async Task The_CSV_of_one_part_names_the_other_logs_of_the_recording()
     {
-        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
+        // Not "-1": a log between them is missing, so nothing says when this one began.
+        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-2{Path.GetExtension(TheFile)}";
         Usb();
         var vm = await OpenPane();
         vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = "P001/" + part });
@@ -101,6 +102,33 @@ public sealed class DeviceLogsCsvExportTests : IDisposable
             $"This recording has 1 more log on the SD card. Each log needs its own CSV:\n  • {part} (P001)",
             vm.ImportOutcomeMessage, StringComparison.Ordinal);
         Assert.Equal("Export Complete", Assert.Single(_dialogs.Shown).Caption);
+    }
+
+    /// <summary>Review of PR #1850: a CSV of only the first log must not replace one that has all of the recording.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_CSV_with_all_logs_stays_when_a_later_log_fails(bool phone)
+    {
+        var part = $"{Path.GetFileNameWithoutExtension(TheFile)}-1{Path.GetExtension(TheFile)}";
+        var device = Usb();
+        var download = device.OnDownload!;
+        device.OnDownload = (name, ct) => name == part ? throw new IOException("The port said no.") : download(name, ct);
+        var vm = await OpenPane(onPhone: phone);
+        vm.DeviceFiles.Add(new SdCardFile { FileName = part, RelativePath = part, SizeInBytes = 9 });
+        var destination = Path.Combine(_directory, "earlier.csv");
+        File.WriteAllText(destination, PreviousCsv);
+        vm.PickCsvFile = name => Pick(name, destination);
+        vm.LocalPathOf = _ => phone ? null : destination;
+
+        await vm.ExportFileToCsvCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == TheFile));
+
+        Assert.Equal(1, _downloads);
+        Assert.Equal(PreviousCsv, File.ReadAllText(destination));
+        Assert.True(vm.ImportOutcomeIsFailure);
+        Assert.StartsWith(
+            $"Could not export all of {TheFile}, so no CSV was saved.\n\nThe app could not get {part}. ", vm.ImportOutcomeMessage, StringComparison.Ordinal);
+        Assert.Equal("Export Failed", Assert.Single(_dialogs.Shown).Caption);
     }
 
     /// <summary>

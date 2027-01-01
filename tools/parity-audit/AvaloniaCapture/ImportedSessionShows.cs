@@ -143,7 +143,7 @@ internal static partial class AvaloniaCapture
         }
 
         public async Task<SdCardImportResult> ImportFromDeviceAsync(
-            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default)
+            IStreamingDevice device, string fileName, IProgress<ImportProgress>? progress = null, CancellationToken ct = default, IReadOnlyList<string>? laterParts = null)
         {
             await _end.Task;
             return new SdCardImportResult

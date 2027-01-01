@@ -39,6 +39,8 @@ public sealed class ImportedLogMarkTests : IDisposable
     private readonly HashSet<string> _damaged = [];
     private readonly HashSet<string> _cut = [];
     private readonly HashSet<string> _longer = [];
+    private readonly HashSet<string> _unreadable = [];
+    private Func<string, Exception> _error = name => new SdCardFileNotFoundException(name, -256, [], null);
     private bool _listsSizes = true;
     private RecordingStreamingDevice? _device;
     private DeviceLogsViewModel? _pane;
@@ -388,8 +390,157 @@ public sealed class ImportedLogMarkTests : IDisposable
         Assert.Equal([FileA, part], _downloads);
         Assert.Equal("Nothing to Import", _messages.Shown[^1].Title);
         Assert.All(vm.DeviceFiles, f => Assert.True(f.IsImported));
-        Assert.Equal(
-            ["SD Import - log_20261224_101500", "SD Import - log_20261224_101500 (part 2)"], Stored().Select(s => s.Name).Order());
+        var session = Assert.Single(Stored());
+        Assert.Equal("SD Import - log_20261224_101500", session.Name);
+        Assert.Equal(4000, session.SampleCount);
+    }
+
+    /// <summary>The app had three recordings with one start, and the user had to put them together.</summary>
+    [Fact]
+    public async Task An_import_of_the_first_log_takes_the_later_parts_with_it()
+    {
+        var vm = await PaneWithParts(3);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
+
+        Assert.Equal([FileA, Part(1), Part(2)], _downloads);
+        var (title, text) = _messages.Shown[^1];
+        Assert.Equal("Import Complete", title);
+        Assert.StartsWith($"Imported {FileA} — {6000:N0} samples from 2 channels.", text, StringComparison.Ordinal);
+        Assert.Contains(SdCardImportGuidance.PartsJoined(3), text, StringComparison.Ordinal);
+        Assert.Equal(6000, Assert.Single(Stored()).SampleCount);
+        Assert.All(vm.DeviceFiles, file => Assert.True(file.IsImported));
+    }
+
+    [Fact]
+    public async Task An_import_of_a_later_part_names_the_log_that_brings_all_of_them()
+    {
+        var vm = await PaneWithParts(3);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == Part(1)));
+
+        Assert.Equal([Part(1)], _downloads);
+        Assert.Equal("More Logs to Import", _messages.Shown[^1].Title);
+        Assert.EndsWith(
+            $"This recording has 2 more logs on the SD card. To have all of it in one recording, import {FileA}. Not in the app now:\n  • {FileA}\n  • {Part(2)}",
+            _messages.Shown[^1].Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>Firmware 3.10.0 often leaves an empty log, and mostly as the first one. It does not count as a log that is missing.</summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task An_empty_log_does_not_change_which_import_brings_all(int empty)
+    {
+        var vm = await Pane(FileA);
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles([.. Enumerable.Range(0, 4).Reverse().Select(n =>
+            new SdCardFileInfo(n == 0 ? FileA : Part(n), n == 0 ? StartA : null, n == empty ? 0 : LogBytes))]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == Part(3)));
+
+        Assert.EndsWith(
+            $"This recording has 2 more logs on the SD card. To have all of it in one recording, import {FileA}. Not in the app now:\n" +
+            string.Join("\n", new[] { FileA, Part(1), Part(2) }.Where((_, n) => n != empty).Select(name => $"  • {name}")),
+            _messages.Shown[^1].Text, StringComparison.Ordinal);
+    }
+
+    /// <summary>One bad log must not cost the ones before it, and nothing says when the one after it began.</summary>
+    [Fact]
+    public async Task A_part_that_cannot_be_downloaded_ends_the_join_and_is_named()
+    {
+        var vm = await PaneWithParts(4);
+        _unreadable.Add(Part(2));
+
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
+
+        var (title, text) = _messages.Shown[^1];
+        Assert.Equal("More Logs to Import", title);
+        Assert.Contains($"The app could not get {Part(2)}. ", text, StringComparison.Ordinal);
+        Assert.EndsWith($"import these logs too:\n  • {Part(2)}\n  • {Part(3)}", text, StringComparison.Ordinal);
+        Assert.Equal(4000, Assert.Single(Stored()).SampleCount);
+        Assert.Equal([FileA, Part(1)], vm.DeviceFiles.Where(f => f.IsImported).Select(f => f.FileName).Order(StringComparer.Ordinal).Reverse());
+    }
+
+    /// <summary>IMPORT ALL goes on with the logs after the bad one, and a second one tries only what is missing.</summary>
+    [Fact]
+    public async Task Import_all_imports_the_parts_after_a_bad_one_on_their_own()
+    {
+        var vm = await PaneWithParts(4);
+        _unreadable.Add(Part(2));
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, Part(1), Part(2), Part(2), Part(3)], _downloads);
+        Assert.Equal("Partial Import", _messages.Shown[^1].Title);
+        Assert.StartsWith("Imported 3 of 4 files.", _messages.Shown[^1].Text, StringComparison.Ordinal);
+        Assert.Equal([2000L, 4000L], Stored().Select(s => s.SampleCount!.Value).Order());
+
+        _unreadable.Clear();
+        _downloads.Clear();
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([Part(2)], _downloads);
+    }
+
+    /// <summary>A card that does not answer does so for each log: a second request would only wait again.</summary>
+    [Fact]
+    public async Task Import_all_stops_at_a_part_when_the_card_fails_and_keeps_the_parts_before_it()
+    {
+        var vm = await PaneWithParts(4);
+        _unreadable.Add(Part(2));
+        _error = name => new SdCardTransferStalledException(name, bytesReceived: 0, SdCardTransferStallReason.TransferTimeout, TimeSpan.FromSeconds(90));
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, Part(1), Part(2)], _downloads);
+        Assert.Equal("Import Stopped", _messages.Shown[^1].Title);
+        Assert.Contains($"Import stopped at {Part(2)}: ", _messages.Shown[^1].Text, StringComparison.Ordinal);
+        Assert.Equal(4000, Assert.Single(Stored()).SampleCount);
+    }
+
+    /// <summary>An earlier version imported the first log alone. IMPORT ALL must not import it a second time.</summary>
+    [Fact]
+    public async Task Import_all_imports_only_the_parts_that_are_new()
+    {
+        var vm = await Pane(FileA);
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+        _device!.SdCardFiles = Parts(3);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        await vm.ImportAllFilesCommand.ExecuteAsync(null);
+
+        Assert.Equal([FileA, Part(2), Part(1)], _downloads); // in the order of the list
+        Assert.Equal(3, Stored().Count);
+    }
+
+    /// <summary>A part that grew on the card has readings that the app has not.</summary>
+    [Fact]
+    public async Task A_later_part_that_changed_loses_its_mark()
+    {
+        var vm = await PaneWithParts(2);
+        await vm.ImportFileCommand.ExecuteAsync(vm.DeviceFiles.Single(f => f.FileName == FileA));
+
+        _device!.SdCardFiles = AbstractStreamingDevice.MapSdCardFiles(
+            [new SdCardFileInfo(FileA, StartA, LogBytes), new SdCardFileInfo(Part(1), null, LogBytes + 20)]);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+
+        Assert.True(vm.DeviceFiles.Single(f => f.FileName == FileA).IsImported);
+        Assert.False(vm.DeviceFiles.Single(f => f.FileName == Part(1)).IsImported);
+    }
+
+    private static string Part(int number) => $"{Path.ChangeExtension(FileA, null)}-{number}.csv";
+
+    /// <summary>A recording in <paramref name="logs"/> logs, as Core lists it: a later part has no time. The last one comes first.</summary>
+    private static List<SdCardFile> Parts(int logs) => [.. AbstractStreamingDevice.MapSdCardFiles(
+        [.. Enumerable.Range(1, logs - 1).Reverse().Select(n => new SdCardFileInfo(Part(n), null, LogBytes)), new SdCardFileInfo(FileA, StartA, LogBytes)])];
+
+    private async Task<DeviceLogsViewModel> PaneWithParts(int logs)
+    {
+        var vm = await Pane(FileA);
+        _device!.SdCardFiles = Parts(logs);
+        await vm.RefreshFilesCommand.ExecuteAsync(null);
+        return vm;
     }
 
     /// <summary>The person decides on this text whether to erase what can be the only copy.</summary>
@@ -575,6 +726,7 @@ public sealed class ImportedLogMarkTests : IDisposable
             OnDownload = (name, _) =>
             {
                 _downloads.Add(name);
+                if (_unreadable.Contains(name)) { throw _error(name); }
                 var file = Path.Combine(_directory, Guid.NewGuid().ToString("N") + ".csv");
                 File.WriteAllText(file, Log(damaged: _damaged.Contains(name), longer: _longer.Contains(name))[..^(_cut.Contains(name) ? 6 : 0)], Encoding.ASCII);
                 return Task.FromResult(new SdCardDownloadResult
