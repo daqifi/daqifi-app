@@ -2,7 +2,7 @@
 
 # DAQiFi app user guide
 
-This guide is for the DAQiFi app 4.3.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
+This guide is for the DAQiFi app 4.4.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
 
 You don't need a device to follow most of it. Click **TRY THE DEMO** on Live Graph, and a simulated Nyquist sends you live signals that you can record and export. The pictures show this demo wherever possible.
 
@@ -137,7 +137,7 @@ Tick **Start a recording** to record each time the alarm goes off. An alarm work
 
 ### Math channels
 
-Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. The app computes math channels live. A recording has the channels they are made from, and not the result.
+Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. For a sensor that gives pulses, `freq(AI0, 1, 2)` is their frequency in Hz. The app computes math channels live. A recording has the channels they are made from, and not the result.
 
 ![A math channel in yellow, and an alarm below it](images/user-guide/math-alarm.png)
 
@@ -178,11 +178,17 @@ With firmware 3.10.0, a recording on the card can miss samples, be split into se
 
 ![A device that logs to its SD card](images/user-guide/sd-logging.png)
 
-To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. If the device split a recording into several files, the app names the ones that are left. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. **IMPORT ALL** stops when the disk of your computer is full, and names the file where it stopped.
+
+Copy your recordings off the card regularly. Before you delete one from the card, the app says if it has all of it or only a part, or that it doesn't show it as imported. A recording marked **PARTIAL IMPORT** in **Logged Data** is not complete, so keep its original file. Point at the mark to see what is missing.
 
 The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
 
 ![Recordings on the SD card](images/user-guide/sd-list.png)
+
+The device can go on recording without the app. Press **DISCONNECT** while it records, and the app asks what you want. **Keep recording** leaves the recording running if the device has a battery or its own power supply. To stop it later, connect again and take over. **Stop and disconnect** ends it now.
+
+After the recording, the app tells you if a part of it did not reach the card, and about how much. If this happens again, record to the computer.
 
 **START LIVE PREVIEW** on Live Graph sets the device back to **STREAM TO APP**.
 
@@ -234,7 +240,18 @@ A **Web page** is one file that anybody can open in a browser, without the app a
 
 ![A recording as a web page](images/user-guide/web-page.png)
 
-**EXPORT ALL** makes one file per recording in a folder that you choose, as Excel workbooks or CSV files. It leaves out a recording that is too long for a workbook, and says which one.
+Four more types are for programs that analyze data. They are quicker to open than a CSV file, and they keep the units, the time zone and the name and serial number of the device:
+
+| File type | For | How to open it |
+| --- | --- | --- |
+| **HDF5** (.h5) | Python, and many other programs | `h5py.File("run.h5")["AI0"][:]` |
+| **MATLAB** (.mat) | MATLAB, GNU Octave | `load("run.mat"); plot(time, AI0)` |
+| **Parquet** (.parquet) | pandas, R, DuckDB, Spark | `pandas.read_parquet("run.parquet")` |
+| **TDMS** (.tdms) | LabVIEW, DIAdem | Open the file in DIAdem, or use **TDMS Read** in LabVIEW |
+
+The channels have the names that you gave them. In all four, the time since the start is there in seconds: the column is `seconds` in a Parquet file, and `time` in the others. For a long recording, HDF5 makes the smallest file.
+
+**EXPORT ALL** makes one file per recording in a folder that you choose, all of the same type. With Excel workbooks, it leaves out a recording that is too long for a workbook, and says which one.
 
 ## Signal lab
 
@@ -243,11 +260,15 @@ The button with the curve, above the graph, opens the signal lab. It works on th
 | Your question | Tool |
 | --- | --- |
 | Which frequencies are in the signal? Is there hum at 50 or 60 Hz? | **SPECTRUM** |
+| How strong is the vibration from 10 to 100 Hz? | **BANDS**, in a recording |
+| Does this peak grow, and was it there last month? | **PEAKS**, in a recording |
 | How much noise is there? What are the mean and the RMS value? | **HISTOGRAM** |
 | What did the signal do at the moment it crossed a level? | **CAPTURE** |
 | How long is it from here to there? | Cursors, the button with the ruler |
 | When was the signal past a limit, and for how long? | **LIMITS**, in a recording |
 | Does this recording pass? | **TEST**, in a recording |
+
+In a narrow window, the names of the tools are not there. Choose the tool from the list with its icon, beside the channel.
 
 ### Spectrum
 
@@ -255,9 +276,31 @@ The list at the right has the largest peaks. In the picture, the signal has its 
 
 ![The spectrum of a live signal](images/user-guide/spectrum.png)
 
-**THD** says how strong the harmonics are, and **SNR** how far the signal is above the noise. **TIME** shows how the frequencies change.
+**THD** says how strong the harmonics are, and **SNR** how far the signal is above the noise. **TIME** shows how the frequencies change, in a recording from its start to its end. With **FROM** and **TO** in the settings you see only a part of the frequencies, which helps with two tones that are near to each other.
 
 The spectrum shows frequencies up to half of your sample rate. A faster signal appears at a wrong, lower place. If you doubt a peak, change the rate: a real one stays where it is.
+
+### Bands
+
+A machine makes many frequencies that come and go. A band puts the ones that are near to each other into one number, which is easier to follow.
+
+Open a recording, then the signal lab, then **BANDS**. Each bar is the mean level of one band, and the white line above it is the highest. Click a bar to see how that band changes with time. The settings have octaves, third-octaves and **My bands**, where you write your own, such as `10-100; 100-400`. **EXPORT CSV** is there too.
+
+![The vibration of a pump in third-octaves](images/user-guide/bands.png)
+
+**LINEAR** shows the RMS value in the unit of the channel. For **dB**, the settings say which value is 0 dB. This is not a certified sound level meter.
+
+### Peaks
+
+A peak that grows from month to month can be the first sign of a loose part or a worn bearing. Record the machine now and again, at the same speed and load and with the sensor at the same place.
+
+1. Open the newer recording, then the signal lab, then **PEAKS**. Each line is the frequency of one peak, and the table has the strongest first. **THERE** is how much of the time the peak is there.
+2. Click **Compare** in the row of the older recording.
+3. Look at **CHANGE**. With +6 dB, a peak is twice as high as before. **new** means that the older recording doesn't have it, and **gone** that only the older one has it.
+
+![The peaks of a pump, compared with a month before](images/user-guide/peaks.png)
+
+In the picture, the peak at 29.5 Hz is twice as high as in December, and the one at 118 Hz is new. The lower graph shows that it grows during the recording. The app shows what changed, and doesn't know if that is bad for your machine.
 
 ### Capture
 
@@ -281,7 +324,7 @@ The test says **PASS** or **FAIL**, and when the signal first went past a limit.
 
 ![A recording that fails its test](images/user-guide/test.png)
 
-The [signal lab guide](https://github.com/daqifi/daqifi-app/blob/v4.3.0/docs/signal-lab-guide.md) explains every tool in more detail.
+The [signal lab guide](signal-lab-guide.md) explains every tool in more detail.
 
 ## Profiles
 
@@ -289,11 +332,27 @@ A profile remembers which channels are on and at which rate. Make one for each s
 
 Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT SETTINGS** takes what you have now, or you choose the channels yourself and click **SAVE PROFILE**. Click a profile to use it. Its gear lets you change, copy or delete it. **DEACTIVATE** turns off the channels of the profile, and doesn't bring back the ones you had before.
 
+### Use a ready-made setup
+
+The app has setups for a freezer monitor, a thermocouple logger, a water flow meter and a vibration monitor. A setup brings the inputs with their names and units, the rate, the alarms and the math channels.
+
+1. Stop the stream, open **Profiles**, and click **READY-MADE SETUPS**.
+2. Choose one, and wire the sensors as it says under **WIRING**.
+3. Leave out the inputs that you don't need, change the levels of the alarms, and choose °C or °F.
+4. Read **WHAT CHANGES**, then click **SET UP THE BOARD**.
+5. Click **START** on **Live Graph**, and compare each value with a second instrument before you rely on it.
+
+![The setup for a freezer monitor](images/user-guide/setup.png)
+
+A setup doesn't switch any output on. It turns off your own alarms on the same inputs, because those inputs then show other values. They stay in the list, so you can turn them on again.
+
+To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. What an alarm switches or records is not saved in it. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
+
 ## The phone app
 
 The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
 
-This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, streams, records and exports to CSV. It doesn't have the demo, the sensor setup, alarms, the signal lab, a length for recordings, Excel workbooks, the comparison or several devices at once. The app shows its version at the top of the start page.
+This chapter shows version 4.4.0. The stores still have 4.0.2, which connects, streams, records and exports to CSV. It doesn't have the demo, the sensor setup, alarms, the signal lab, a length for recordings, file types other than CSV, the comparison, ready-made setups or several devices at once. The app shows its version at the top of the start page.
 
 1. Switch the Nyquist on.
 2. In the WiFi settings of the phone, join the network that starts with `DAQiFi`. If the device is on your own WiFi already, join that one.
@@ -302,9 +361,11 @@ This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, s
 
 ![The start page, and a recording that runs](images/user-guide/phone-live.png)
 
-Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
+Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet, but a ready-made setup can bring one. The setups are under **Profiles**, as on the computer.
 
-Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
+![A ready-made setup on the phone, and the list with its math channel](images/user-guide/phone-setup.png)
+
+Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** and choose the type of file: CSV, HDF5, MATLAB, Parquet or TDMS. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
 
 To compare two recordings, open one, tap the icon with the two halves beside **CLOSE**, and choose the other one. The sensor setup is under **Channels**, as on the computer, and an alarm can switch an output here too.
 
@@ -316,7 +377,7 @@ With a device connected, stop the stream and tap **ADD DEVICE** below the list o
 
 ![Choosing the channels of the second device, and a recording of both](images/user-guide/phone-two.png)
 
-The buttons with the names choose which device you set up, and each one keeps its own channels and rate. **START STREAMING** and **REC** work on all of them, and one recording holds them all. If one device drops out, the others go on, and the app tells you which one is gone.
+The buttons with the names choose which device you set up, and each one keeps its own channels and rate. **START STREAMING** and **REC** work on all of them, and one recording holds them all. If one device does not start or drops out, the others go on. A notice names it, and a tap on the notice shows the reason.
 
 ### Only on a computer
 
@@ -356,11 +417,17 @@ Is the white light on? If not, hold the power button for about a second. Then tr
 
 Wait a few seconds and try again. If that doesn't help, switch the device off and on, wait 30 seconds, and connect again. After a program crashed while it used the device over USB, WiFi can fail for up to 2 minutes. Connecting once over USB ends that sooner.
 
-If the app says that another program gets data from the device, somebody else uses it. If you take over, their stream or recording ends.
+If the app says that another program gets data from the device, somebody else uses it. If you take over, their stream or recording ends. The other program can also be this app: if it uses the same device over USB already, a second connection over WiFi ends your own recording. The question then names the device that the app uses.
 
 ### The connection was lost during a recording
 
 The recording up to that moment is in **Logged Data**. Connect again from the **Devices** tab. On WiFi, bring the device nearer to the access point. For a long recording, use USB.
+
+With several devices, one can come back while the others still run. The app then says that it is connected again but sends no data in this run. Click **STOP** and then **START** to get its data.
+
+### The recording is not being saved
+
+The app tells you when it can't write to its database, and since when. Keep the app open, because the samples since then are only in memory. Make sure that the disk has free space and is connected. The app tries again by itself, and then saves those samples too.
 
 ### Samples are missing
 
