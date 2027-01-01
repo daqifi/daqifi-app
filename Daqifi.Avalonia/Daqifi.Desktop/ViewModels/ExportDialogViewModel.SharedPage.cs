@@ -1,11 +1,9 @@
 using System.Globalization;
 using System.IO;
-using Avalonia.Platform.Storage;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Exporter.SharedPage;
-using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Logger;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -36,12 +34,12 @@ public partial class ExportDialogViewModel
     /// <summary>The read of <see cref="PageContents"/> that the last choice of the page started. For the tests.</summary>
     internal Task PageContentsTask { get; private set; } = Task.CompletedTask;
 
-    /// <summary>True to export one HTML file that shows the recording in a browser.</summary>
-    [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsAverageQuantityValid))]
-    [NotifyPropertyChangedFor(nameof(ExportAsCsv))]
-    [NotifyCanExecuteChangedFor(nameof(ExportLoggingSessionsCommand))]
-    private bool _exportAsPage;
+    /// <summary>True to export one HTML file that shows the recording in a browser. Another type of file when it goes off.</summary>
+    public bool ExportAsPage
+    {
+        get => FileType == ExportFileType.Page;
+        set => Choose(ExportFileType.Page, value);
+    }
 
     /// <summary>
     /// True to put the label and the serial number of the board in the page. Off at each open, and not
@@ -52,7 +50,7 @@ public partial class ExportDialogViewModel
     [NotifyPropertyChangedFor(nameof(PageNameWarning))]
     private bool _pageIncludesBoard;
 
-    /// <summary>True for the export of one session. Export All writes a workbook or a CSV file for each session.</summary>
+    /// <summary>True for the export of one session. Export All writes one of the other types for each session.</summary>
     public bool CanExportAsPage => !_writesIntoFolder;
 
     /// <summary>What the file always has, one fact on a line.</summary>
@@ -102,45 +100,6 @@ public partial class ExportDialogViewModel
     public string? PageTooLong => IsPageTooLong
         ? $"This recording is too long for one page: about {Megabytes(_pageContents!.EstimatedBytes!.Value)}. The limit is {Megabytes(_pageContents.MaxBytes)}, because Safari takes long to open more. Export a CSV file."
         : null;
-
-    partial void OnExportAsPageChanged(bool value)
-    {
-        MovePathToFileType();
-        if (value && _pageContents == null) { PageContentsTask = ReadPageContentsAsync(); }
-    }
-
-    private string CompleteFilePath(string text) =>
-        ExportAsPage ? ExportFileNamer.CompletePagePath(text)
-        : ExportAsWorkbook ? ExportFileNamer.CompleteWorkbookPath(text)
-        : ExportFileNamer.CompleteCsvPath(text);
-
-    /// <summary>
-    /// Gives the path in the box the extension of the chosen type. The new name can be taken, and nobody
-    /// was asked to replace that file, so it gets the first free one, as the suggested path does.
-    /// </summary>
-    private void MovePathToFileType()
-    {
-        // The box has the folder, and a folder can have a name that ends in ".csv".
-        if (_writesIntoFolder) { return; }
-
-        var path = ExportFilePath;
-        var extension = ExportAsPage ? ExportFileNamer.PageExtension
-            : ExportAsWorkbook ? ExportFileNamer.WorkbookExtension
-            : ExportFileNamer.CsvExtension;
-        var old = new[] { ExportFileNamer.CsvExtension, ExportFileNamer.PageExtension, ExportFileNamer.WorkbookExtension }
-            .FirstOrDefault(e => e != extension && path.EndsWith("." + e, StringComparison.OrdinalIgnoreCase));
-        if (old == null)
-        {
-            // Check it again: what completes the path has changed.
-            ExportFilePath = path;
-            return;
-        }
-
-        var moved = path[..^old.Length] + extension;
-        ExportFilePath = Path.IsPathFullyQualified(moved) && Path.GetDirectoryName(moved) is { } folder
-            ? FreeCsvPath(folder, Path.GetFileName(moved)) ?? moved
-            : moved;
-    }
 
     private async Task ReadPageContentsAsync()
     {
@@ -223,20 +182,6 @@ public partial class ExportDialogViewModel
         SharedPageNotPossibleException problem => $"This recording cannot be a web page. {problem.Reason} Export a CSV file.",
         _ => null,
     };
-
-    private FilePickerSaveOptions PagePickerOptions(string destination)
-    {
-        var sessionId = _sessionsIds[0];
-        return new FilePickerSaveOptions
-        {
-            Title = "Export as a web page",
-            SuggestedFileName = ExportLocationError is null && destination.EndsWith("." + ExportFileNamer.PageExtension, StringComparison.OrdinalIgnoreCase)
-                ? Path.GetFileName(destination)
-                : Path.ChangeExtension(SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId), ExportFileNamer.PageExtension),
-            DefaultExtension = ExportFileNamer.PageExtension,
-            FileTypeChoices = [new FilePickerFileType("Web page") { Patterns = ["*." + ExportFileNamer.PageExtension] }.IgnoringCase()],
-        };
-    }
 
     private static string ChannelText(SharedPageContents contents)
     {

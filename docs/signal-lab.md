@@ -53,6 +53,9 @@ Five rules hold the design together:
   the average. A frame is at the time of its middle, so with 4,096 samples at 1 kHz the newest column is 2 s old. A live signal
   gets at most 20 frames in a second: at a high rate with a short frame, what is between two frames does not show. A recording
   has no such holes.
+- The user can give the lowest and the highest frequency. The 256 rows of the picture then share that range, so two tones that
+  are in one row of the whole picture can be two lines. The frames decide how near two tones can be: a range shows no more detail
+  than the bins have. The curve has the same range. The numbers and the list of peaks are of all frequencies.
 
 **Lost samples.** On a weak WiFi link, some frames of the stream do not come. The simulated board lost a part of the frames, each
 one by chance, and the bench counted the pictures (state `signal-lab-link`, 4,096 samples in a frame, 40 s at 1,000 Hz and 240 s at 100 Hz):
@@ -140,9 +143,12 @@ groups, the spectrum works better than this at the same percentage.
 
 - The lab below the plot of a recording has the spectrum, the histogram, the triggers, the limits and a test. It
   looks at the part that the plot shows, or at the part between the cursors.
-- It reads each sample of that part from the database, up to 1,048,576 of one channel. The points of the
+- It reads each sample of that part from the database. The points of the
   plot are not enough: the plot of a long recording has only some of the samples, and a spectrum of
   those has frequencies that are not in the signal.
+- The spectrum has no longest part. It looks at the samples in blocks: one time for the gaps, which decide the length of a frame
+  (`SampleParts`), and one time for the frames (`FrameCutter`). Up to 4,194,304 samples (70 minutes at 1 kHz, 67 MB) stay in
+  the memory, so the second time and each other setting need no read. The histogram has the first 4,194,304.
 - The spectrum is the mean of frames that overlap by a half (the method of Welch). A frame never goes
   across a gap. When the parts between the gaps are too short, the frames are shorter, so that at least 80 % of the
   samples are in the spectrum. A line in the lab says how many are not. The last frame of a part ends with
@@ -230,6 +236,8 @@ it does not know for a damaged file.
   between them would look correct and be wrong.
 - A math channel stays on its device while that one has a channel on. The editor has a box for the device
   when there are two or more.
+- `freq(channel, low, high)` is the one function that looks back: `PulseFrequency` changes the samples of that input to a
+  frequency before the formula gets them, so the formula itself stays a function of one frame.
 - **A math channel is not recorded.** The recording keeps the real channels, and the app can compute the
   math channel again from them. A wrong formula can then be corrected after the test. The UI says this.
 

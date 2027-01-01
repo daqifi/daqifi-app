@@ -1314,10 +1314,6 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             {
                 Status = "Connection cancelled.";
             }
-            else if (device.LastConnectError is BoardNotTakenException notTaken)
-            {
-                Status = $"Could not connect to {label}. {notTaken.Message}";
-            }
             else if (device.LastConnectError is WifiIdentityException mismatch)
             {
                 RejectStaleTarget(endpoint, device.Port, mismatch);
@@ -1856,16 +1852,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Refresh the Sentry device context: the tags were set at connect time, when no
             // channel was enabled yet, so daqifi.active_channels reported 0 on events raised
             // mid-stream (observed on DAQIFI-DESKTOP-21).
-            // Count through ConnectionManager's helper, not inputs.Count. The two agree while no
-            // output is active, but the tag is set from three paths and must mean one thing
-            // regardless of which fired last.
-            foreach (var device in boards.Select(board => board.Device))
-            {
-                AppLogger.Instance.SetDeviceContext(
-                    device.DevicePartNumber, device.DeviceSerialNo, device.DeviceVersion,
-                    device.ConnectionType == ConnectionType.Usb ? "usb" : "wifi",
-                    ConnectionManager.ActiveChannelCount(device));
-            }
+            foreach (var board in boards) { ConnectionManager.TagEventsWith(board.Device); }
         }
         Status = silent is not null ? (boards.Count > 1 ? $"{silent.Name} did not enter streaming." : "Device did not enter streaming.")
             : IsWaitingForFirstSample ? "Waiting for the first sample…"

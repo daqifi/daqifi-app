@@ -918,18 +918,19 @@
                         Background="{DynamicResource SurfaceRaised}"
                         BorderBrush="{DynamicResource StatusAmber}"
                         BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <i:Icon Value="mdi-alert-outline"
+                    <DockPanel>
+                        <i:Icon DockPanel.Dock="Left" Value="mdi-alert-outline"
                                 FontSize="16"
                                 Foreground="{DynamicResource StatusAmber}"
-                                VerticalAlignment="Top"/>
+                                VerticalAlignment="Top"
+                                Margin="0,0,10,0"/>
                         <TextBlock Text="{Binding StreamStallMessage}"
                                    AutomationProperties.AutomationId="StreamStallText"
                                    Foreground="{DynamicResource TextPrimary}"
                                    FontSize="{DynamicResource FontSizeCaption}"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center"/>
-                    </StackPanel>
+                    </DockPanel>
                 </Border>
 
                 <!-- The second start of an SD card log, after a board in standby refused the first (#1641). -->
@@ -942,19 +943,19 @@
                         Background="{DynamicResource SurfaceRaised}"
                         BorderBrush="{DynamicResource BorderBright}"
                         BorderThickness="1">
-                    <StackPanel Orientation="Horizontal" Spacing="10">
-                        <i:Icon Value="mdi-timer-sand"
+                    <DockPanel>
+                        <i:Icon DockPanel.Dock="Left" Value="mdi-timer-sand"
                                 FontSize="16"
                                 Foreground="{DynamicResource TextSecondary}"
-                                VerticalAlignment="Top"/>
+                                VerticalAlignment="Top"
+                                Margin="0,0,10,0"/>
                         <TextBlock Text="{Binding CardLogRetryMessage}"
                                    AutomationProperties.AutomationId="CardLogRetryText"
                                    Foreground="{DynamicResource TextPrimary}"
                                    FontSize="{DynamicResource FontSizeCaption}"
-                                   MaxWidth="500"
                                    TextWrapping="Wrap"
                                    VerticalAlignment="Center"/>
-                    </StackPanel>
+                    </DockPanel>
                 </Border>
 
                 <!-- What a recording saved, after REC off (#1224), as the phone's recording banner

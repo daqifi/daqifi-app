@@ -1,7 +1,7 @@
 # Signal lab: how exact the numbers are
 
 Each number of the signal lab was compared with a second calculation, made with numpy from textbook
-definitions. The reference is the true value of the test signal where there is one, not a second
+definitions, or with SciPy. The reference is the true value of the test signal where there is one, not a second
 estimate. `ReferenceTests` does this again in each test run, and
 [its README](../Daqifi.Avalonia.Tests/SignalLab/Reference/README.md) says how to make the reference.
 
@@ -49,6 +49,7 @@ converter, the amplifier and the clock of the board comes on top of it. So does 
 | THD + noise | the first signal, in dB below the peak | 39.58 dB | 39.57 dB | 0.02 dB | 0.1 dB |
 | Recording, mean of frames | tone and noise with two gaps | 16 frames | numpy.fft | < 1e-9 V | 1e-9 V |
 | Spectrum over time, 20 cells | tone from 50 to 250 Hz in 100 s, with a gap | | numpy.fft | < 0.00001 dB | 0.0001 dB |
+| Spectrum over time, 40 cells of two ranges | the same, 60 to 130 Hz, and 20 to 400 Hz logarithmic | | scipy.signal.spectrogram | < 0.00001 dB | 0.0001 dB |
 | Spectrum over time, frequency | the same, at 5 times | | the tone then | 2.0 Hz | 3 Hz: a row, and what the tone moves in a column |
 | Recording at two rates | 6000 samples at 1 kHz, 4000 at 500 Hz | 77.70000 Hz | 77.7 Hz | < 1e-8 Hz | 0.05 Hz |
 | Sample rate | 3518 Hz | 3518.0001 Hz | 3518 Hz | 0.0001 Hz | 0.0003 Hz |
