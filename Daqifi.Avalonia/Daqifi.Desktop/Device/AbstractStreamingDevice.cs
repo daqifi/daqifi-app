@@ -250,8 +250,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     public IReadOnlyList<SdCardFile> SdCardFiles => _sdCardFiles.AsReadOnly();
 
-    public int Id { get; set; }
-
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(DisplayIdentifier))]
     private string _name = string.Empty;
@@ -1452,7 +1450,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// through an app-initiated <see cref="Disconnect"/>. See <see cref="OnCoreStatusChanged"/>
     /// for which Core statuses count.
     /// </summary>
-    /// <inheritdoc cref="IDevice.ConnectionLost" />
+    /// <inheritdoc cref="IStreamingDevice.ConnectionLost" />
     public event EventHandler<ConnectionLostEventArgs>? ConnectionLost;
 
     /// <summary>

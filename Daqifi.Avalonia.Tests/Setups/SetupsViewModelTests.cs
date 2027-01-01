@@ -18,7 +18,9 @@ namespace Daqifi.Avalonia.Tests.Setups;
 [Collection(ConnectionManagerSingletonCollection.Name)]
 public sealed class SetupsViewModelTests : IDisposable
 {
-    private const string Serial = "SETUPS-1";
+
+    /// <summary>A board of its own for each test: the app remembers the names and the scaling of a board's inputs.</summary>
+    private readonly string _serial = $"SETUPS-{Guid.NewGuid():N}";
     private readonly List<CoreBackedBenchDevice> _devices = [];
     private readonly SignalLabEngine _engine = new();
     private readonly SignalLabViewModel _lab;
@@ -56,8 +58,9 @@ public sealed class SetupsViewModelTests : IDisposable
         _engine.Dispose();
     }
 
-    private CoreBackedBenchDevice Connect(string serial = Serial, int analog = 4)
+    private CoreBackedBenchDevice Connect(string? serial = null, int analog = 4)
     {
+        serial ??= _serial;
         var device = new CoreBackedBenchDevice(analog, digitalChannels: 4) { Name = serial, DeviceSerialNo = serial };
         device.Metadata = device.Metadata with { Capabilities = new DeviceCapabilities { MaximumSampleRateHz = 1000 }, PartNumber = "Nq1" };
         for (var i = 0; i < analog; i++) { device.AddAnalogInput(i, $"AI{i}"); }
@@ -104,7 +107,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Assert.Equal(1, device.StreamingFrequency);
         var freezer = Channel(device, "AI0");
         Assert.Equal(("(x - 0.5) * 100", "°C", true), (freezer.ScaleExpression, freezer.ScaledUnit, freezer.AppliesScaling));
-        var key = new SignalKey(Serial, "AI0");
+        var key = new SignalKey(_serial, "AI0");
         Assert.Equal(new AlarmDefinition(key, "Freezer", AlarmKind.Above, -12, 2), _lab.Alarms.Alarms[0].Definition);
         Assert.Equal(3, _lab.Alarms.Alarms.Count);
         Assert.Equal("Freezer monitor", _pane.ActiveProfileName);
@@ -136,8 +139,8 @@ public sealed class SetupsViewModelTests : IDisposable
     public void AnAlarmOfTheUser_OnAnInputOfTheSetup_IsTurnedOff_AndStaysInTheList()
     {
         var device = Connect();
-        var pump = new AlarmDefinition(new SignalKey(Serial, "AI0"), "Tank", AlarmKind.Above, 3, Output: new AlarmOutput(new SignalKey(Serial, "DIO3"), "DIO3"));
-        var other = new AlarmDefinition(new SignalKey(Serial, "AI3"), "Other", AlarmKind.Above, 3);
+        var pump = new AlarmDefinition(new SignalKey(_serial, "AI0"), "Tank", AlarmKind.Above, 3, Output: new AlarmOutput(new SignalKey(_serial, "DIO3"), "DIO3"));
+        var other = new AlarmDefinition(new SignalKey(_serial, "AI3"), "Other", AlarmKind.Above, 3);
         _lab.Alarms.Load([pump, other]);
 
         Choose("Freezer monitor");
@@ -187,7 +190,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Apply();
         Assert.Equal(1000, device.StreamingFrequency);
         var flow = Assert.Single(_lab.Math.Channels);
-        Assert.Equal(("Flow (L/min)", "freq(AI0, 1, 2.3) / 7.5", Serial), (flow.Name, flow.Formula, flow.Definition.Device));
+        Assert.Equal(("Flow (L/min)", "freq(AI0, 1, 2.3) / 7.5", _serial), (flow.Name, flow.Formula, flow.Definition.Device));
         _lab.SetChannels(device.DataChannels.Where(c => c.IsActive));
         Assert.NotNull(flow.Task);
     }
@@ -200,7 +203,7 @@ public sealed class SetupsViewModelTests : IDisposable
     {
         Connect();
         var formula = SetupLibrary.BuiltIn.Single(e => e.Setup.Name == "Water flow meter").Setup.Math[0].Formula;
-        _lab.Math.Load([new("Air (CFM)", formula, "#FFFFD54F", isVisible, Serial)]);
+        _lab.Math.Load([new("Air (CFM)", formula, "#FFFFD54F", isVisible, _serial)]);
         Choose("Water flow meter");
         Assert.Equal(isVisible, Setups.Changes.Any(line => line.StartsWith("Hides your math channel Air (CFM),", StringComparison.Ordinal)));
         Apply();
@@ -216,7 +219,7 @@ public sealed class SetupsViewModelTests : IDisposable
     public void TheMathOfASetup_WithANumber_IsFoundAgain()
     {
         Connect();
-        _lab.Math.Load([new("Flow (L/min)", "AI0 * 2", "#FFFFD54F", Device: Serial)]);
+        _lab.Math.Load([new("Flow (L/min)", "AI0 * 2", "#FFFFD54F", Device: _serial)]);
         for (var i = 0; i < 2; i++)
         {
             Choose("Water flow meter");
@@ -358,7 +361,7 @@ public sealed class SetupsViewModelTests : IDisposable
     public void WhileAStreamIsOn_NothingChanges()
     {
         var device = Connect();
-        _lab.Alarms.Load([new AlarmDefinition(new SignalKey(Serial, "AI0"), "Tank", AlarmKind.Above, 3)]);
+        _lab.Alarms.Load([new AlarmDefinition(new SignalKey(_serial, "AI0"), "Tank", AlarmKind.Above, 3)]);
         Choose("Freezer monitor");
         LoggingManager.Instance.Active = true;
         Setups.ApplyCommand.Execute(null);
@@ -431,7 +434,7 @@ public sealed class SetupsViewModelTests : IDisposable
         Setups.Inputs[1].IsChosen = false;
         Apply();
         var alarm = _lab.Alarms.Alarms[0];
-        alarm.Definition = alarm.Definition with { Output = new AlarmOutput(new SignalKey(Serial, "DIO3"), "DIO3"), StartsRecording = true };
+        alarm.Definition = alarm.Definition with { Output = new AlarmOutput(new SignalKey(_serial, "DIO3"), "DIO3"), StartsRecording = true };
 
         Setups.OpenCommand.Execute(null);
         Setups.BeginSaveCommand.Execute(null);
@@ -441,7 +444,7 @@ public sealed class SetupsViewModelTests : IDisposable
 
         Assert.True(Setups.IsSetupShown);
         var text = Setups.Setup!.Write();
-        Assert.DoesNotContain(Serial, text);
+        Assert.DoesNotContain(_serial, text);
         Assert.DoesNotContain("DIO3", text);
         Assert.Equal(["Sensor on the top shelf.", "Door on the left."], Setups.Setup.Notes);
         Assert.Equal(["AI0 Freezer", "DIO0 Door open"], Setups.Setup.Inputs.Select(i => $"{i.Terminal} {i.Name}"));
