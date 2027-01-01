@@ -42,7 +42,7 @@
                                         <views:DeviceNameText Label="{Binding Device}" OneLine="True" MaxWidth="90"
                                                               IsVisible="{Binding NamesDevice}"
                                                               TextElement.FontSize="{DynamicResource FontSizeMicro}"
-                                                              TextElement.Foreground="{DynamicResource TextSecondary}"/>
+                                                              Opacity="0.75"/>
                                     </StackPanel>
                                 </StackPanel>
                             </DataTemplate>

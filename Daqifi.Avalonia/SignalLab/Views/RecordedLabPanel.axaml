@@ -68,7 +68,7 @@
                                         <views:DeviceNameText Label="{Binding Device}" OneLine="True" MaxWidth="150"
                                                               IsVisible="{Binding NamesDevice}" VerticalAlignment="Center"
                                                               TextElement.FontSize="{DynamicResource FontSizeCaption}"
-                                                              TextElement.Foreground="{DynamicResource TextSecondary}"/>
+                                                              Opacity="0.75"/>
                                     </StackPanel>
                                 </Grid>
                             </DataTemplate>
