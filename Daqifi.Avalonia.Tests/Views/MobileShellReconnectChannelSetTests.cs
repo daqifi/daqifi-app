@@ -96,6 +96,48 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.DoesNotContain("ENAble:VOLTage:DC 15", transport.SentText, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// The system can end the app on a phone at any time, and then no board leaves. The start of a
+    /// run has written the set, and a new process with the same settings file gives it back.
+    /// </summary>
+    [Fact]
+    public async Task After_a_restart_of_the_app_the_same_board_gets_its_inputs_back()
+    {
+        var settings = TestSettings.Private();
+        _shell.ChannelSets = new ChannelSetMemory(() => settings);
+        Connect(NewDevice(out _));
+        Select(0, 3);
+        _shell.StreamToggleCommand.Execute(null);
+        await Eventually.True(() => _shell.IsStreaming && !_shell.IsStartingStream);
+
+        var restarted = NewShell();
+        restarted.ChannelSets = new ChannelSetMemory(() => settings);
+        var again = NewDevice(out _);
+        again.AdoptInto(restarted);
+
+        Assert.Equal([(ChannelType.Analog, 0), (ChannelType.Analog, 3)], ActiveChannels(again));
+    }
+
+    /// <summary>A board with no input on starts after a restart as a new one does: every analog input (#838).</summary>
+    [Fact]
+    public void After_a_restart_a_board_that_was_cleared_starts_with_every_analog_input()
+    {
+        var settings = TestSettings.Private();
+        _shell.ChannelSets = new ChannelSetMemory(() => settings);
+        Connect(NewDevice(out _));
+        Select(1);
+        _shell.DisconnectCommand.Execute(null);
+        Assert.NotNull(settings.RememberedChannelSet(Serial));
+        Connect(NewDevice(out _));
+        Select();
+        _shell.DisconnectCommand.Execute(null);
+
+        _shell.ChannelSets = new ChannelSetMemory(() => settings);
+        Connect(NewDevice(out _));
+
+        Assert.Equal([0, 1, 2, 3], SelectedInPicker());
+    }
+
     /// <summary>The WiFi drop: the device reports the connection gone, and the next connect gets the set back.</summary>
     [Fact]
     public void After_a_drop_the_same_board_gets_its_inputs_back()

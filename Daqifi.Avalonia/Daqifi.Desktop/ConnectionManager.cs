@@ -66,12 +66,12 @@ public partial class ConnectionManager : ObservableObject
     private readonly Action<IChannel>? _subscribeChannel;
 
     /// <summary>
-    /// The inputs the app had selected on each board when it last left this run, by serial number
-    /// (#878). <see cref="Connect"/> turns them on again when the same board connects again, after
+    /// The inputs the app had selected on each board when it was last used, by serial number
+    /// (#878), also in an earlier run of the app. <see cref="Connect"/> turns them on again when the same board connects again, after
     /// the #165 clear, and an active profile is applied again after that (#829), so the profile
     /// wins. The phone shell keeps its set here too (#1200).
     /// </summary>
-    internal ChannelSetMemory ChannelSets { get; } = new();
+    internal ChannelSetMemory ChannelSets { get; }
 
     /// <summary>
     /// The device objects whose set <see cref="RememberChannelSet"/> has recorded since they last
@@ -289,6 +289,7 @@ public partial class ConnectionManager : ObservableObject
     private ConnectionManager()
     {
         ConnectedDevices = new List<IStreamingDevice>();
+        ChannelSets = new ChannelSetMemory(_settings);
 
         // Upstream constructed a WMI device watcher here to notice a USB unplug, and this port
         // later chose a watcher per platform (#90). Both are gone (#441): Core's serial transport
@@ -319,6 +320,7 @@ public partial class ConnectionManager : ObservableObject
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
         _settings = () => settings;
+        ChannelSets = new ChannelSetMemory(_settings);
         _subscribeChannel = subscribeChannel ?? (_ => { });
     }
 
@@ -756,8 +758,8 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// Records which inputs of <paramref name="device"/> the app has selected as it leaves, so a
-    /// connect of the same board later in this run can turn them on again (#878). An empty set is
-    /// recorded too: a board the user cleared comes back cleared. Once per departure: the first
+    /// later connect of the same board can turn them on again (#878). An empty set is
+    /// recorded too: a board the user cleared comes back cleared in this run. Once per departure: the first
     /// call after a connect records, and later calls for the same device object do nothing.
     /// </summary>
     /// <remarks>
@@ -804,8 +806,28 @@ public partial class ConnectionManager : ObservableObject
     }
 
     /// <summary>
-    /// Turns on again the inputs that were active when this board last left this run (#878), the
-    /// way the Channels pane turns one on: on the device and in the logger. A board this run has
+    /// Records the inputs of a device whose recording has just started, so that they are kept also
+    /// when the app ends without a disconnect. Its departure still records the last set
+    /// (<see cref="RememberChannelSet"/>). Best effort: a failure is logged.
+    /// </summary>
+    internal void RememberRunningChannelSet(IStreamingDevice device)
+    {
+        if (_subscribedChannels == null && App.ServiceProvider is null) { return; }
+
+        try
+        {
+            var running = ChannelsToRelease(device);
+            if (running.Count > 0) { ChannelSets.Remember(device.DeviceSerialNo, running.Select(c => (c.Type, c.Index))); }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.DeviceDisplayName}.");
+        }
+    }
+
+    /// <summary>
+    /// Turns on again the inputs that were active when this board was last used (#878), the
+    /// way the Channels pane turns one on: on the device and in the logger. A board the app has
     /// not seen keeps the empty set the connect left it with (#165).
     /// </summary>
     /// <remarks>
@@ -840,7 +862,7 @@ public partial class ConnectionManager : ObservableObject
 
             AppLogger.Instance.Information(
                 $"Turned on {channels.Count} channel(s) of {device.DeviceDisplayName} again, the set that was " +
-                "active when it last disconnected in this session (issue #878).");
+                "active when it was last used (issue #878).");
         }
         catch (Exception ex)
         {
