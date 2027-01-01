@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
+using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.Loggers;
 
@@ -21,6 +22,27 @@ internal sealed partial record SdCardLogPart(string RecordingName, DateTime Reco
         && DateTime.TryParseExact(name.Groups["start"].Value, "yyyyMMdd_HHmmss", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
             ? new SdCardLogPart(name.Groups["recording"].Value, start, int.Parse(name.Groups["number"].Value, CultureInfo.InvariantCulture) + 1)
             : null;
+
+    /// <summary>
+    /// The other logs in <paramref name="listed"/> that are parts of the recording of <paramref name="log"/>, in their
+    /// order. Without empty logs, and without a log of the same name in another folder: that can be another recording.
+    /// </summary>
+    internal static IReadOnlyList<SdCardFile> OthersOf(SdCardFile log, IEnumerable<SdCardFile> listed)
+    {
+        var (recording, position) = Place(log);
+        return [.. listed
+            .Where(file => !file.IsEmpty)
+            .Select(file => (File: file, Place: Place(file)))
+            .Where(other => other.Place.Position != position
+                && string.Equals(other.Place.Recording, recording, StringComparison.OrdinalIgnoreCase))
+            .OrderBy(other => other.Place.Position)
+            .Select(other => other.File)];
+
+        // With the extension: the same recording name in another format is not a part.
+        static (string Recording, int Position) Place(SdCardFile file) => Of(file.FileName) is { } part
+            ? (part.RecordingName + Path.GetExtension(file.FileName), part.Position)
+            : (file.FileName, 1);
+    }
 
     [GeneratedRegex(@"^(?<recording>log_(?<start>[0-9]{8}_[0-9]{6}))-(?<number>[1-9][0-9]{0,3})(\.[^.]*)?$",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
