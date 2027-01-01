@@ -1,10 +1,10 @@
 # Reference numbers for the signal lab
 
 `reference.json` has test signals (as formulas, not as samples) and the numbers that the signal lab must
-show for them. `tools/signal-lab/reference.py` computes them with numpy, from textbook definitions and not
+show for them. `tools/signal-lab/reference.py` computes them with numpy and SciPy, from textbook definitions and not
 from the C# code. `ReferenceTests` makes the same signals and compares.
 
-To make the file again, from the root of the repository (needs Python 3 and numpy 2, nothing else):
+To make the file again, from the root of the repository (needs Python 3, numpy 2 and SciPy):
 
 ```
 python3 tools/signal-lab/reference.py

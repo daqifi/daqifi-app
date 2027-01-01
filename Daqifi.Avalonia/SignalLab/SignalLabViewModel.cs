@@ -298,6 +298,7 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Window = Spectrum.Window.Value, Length = Spectrum.Length.Value,
         Averaging = Spectrum.Averaging.Value.Mode, AverageFrames = Spectrum.Averaging.Value.Frames,
         IsDecibels = Spectrum.IsDecibels, IsLogFrequency = Spectrum.IsLogFrequency, IsOverTime = Spectrum.IsOverTime,
+        SpectrumFromHz = Spectrum.FromHz, SpectrumToHz = Spectrum.ToHz,
         HistogramSeconds = Histogram.Span.Value,
         TriggerKind = Capture.Kind.Value, TriggerMode = Capture.Mode.Value,
         CaptureSamples = Capture.Samples.Value, PercentBefore = Capture.Before.Value,

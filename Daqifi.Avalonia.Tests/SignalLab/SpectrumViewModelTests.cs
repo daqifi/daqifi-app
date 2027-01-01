@@ -125,6 +125,23 @@ public class SpectrumViewModelTests
         Assert.True(_spectrum.IsOverTime);
     }
 
+    /// <summary>The boxes take what the axis can show. What they can't show, the lab says.</summary>
+    [Theory]
+    [InlineData("20", "150", 20.0, 150.0, "")]
+    [InlineData("", "", null, null, "")]
+    [InlineData("0", "150", null, 150.0, "")]
+    [InlineData("-5", "fast", null, null, "")]
+    [InlineData("150", "20", 150.0, 20.0, "The first number must be lower")]
+    [InlineData("600", "", 600.0, null, "At this sample rate there is nothing above 500.0 Hz")]
+    public void Range_IsWhatTheUserTyped(string from, string to, double? fromHz, double? toHz, string hint)
+    {
+        _spectrum.ShowRecorded(Frame(Tone(50, 1)));
+        (_spectrum.FromText, _spectrum.ToText) = (from, to);
+        Assert.Equal(new FrequencyRange(fromHz, toHz), _spectrum.Range);
+        Assert.StartsWith(hint, _spectrum.RangeHint);
+        Assert.Equal(hint.Length == 0, _spectrum.RangeHint.Length == 0);
+    }
+
     private static SpectrumFrame Frame(double[] signal, WindowKind window = WindowKind.Hann, SpectrumAveraging averaging = SpectrumAveraging.None) =>
         new SpectrumAnalyzer(new SpectrumSettings(Length, window, averaging)).Add(signal, 1000, Length);
 

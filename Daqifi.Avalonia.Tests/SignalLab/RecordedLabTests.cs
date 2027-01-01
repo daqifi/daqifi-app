@@ -421,17 +421,63 @@ public sealed class RecordedLabTests : IDisposable
         lab.SetRange(T0, end);
         await lab.Work;
         Assert.Equal("0.000 V", lab.Histogram.Maximum);
-        Assert.StartsWith("This is only the first 1048.6 s of the part.", lab.Warning);
+        Assert.StartsWith("This is only the first 4194.3 s of the part.", lab.Warning);
 
-        lab.IsSpectrum = true;
-        await lab.Work;
-        Assert.StartsWith("This is only the first 1048.6 s of the part.", lab.Warning);
-
-        lab.IsHistogram = true;
         lab.SetRange(end - 6000 * TimeSpan.TicksPerMillisecond, end);
         await lab.Work;
         Assert.Equal("9.000 V", lab.Histogram.Maximum);
         Assert.Empty(lab.Warning);
+    }
+
+    /// <summary>More samples than the lab keeps. The tone is only in the last ones, which an earlier version left out.</summary>
+    [Fact]
+    public async Task Spectrum_HasAllOfALongRecording()
+    {
+        var values = new double[RecordedLabViewModel.MostSamples + 50_000];
+        Signals.Sine(40_000, Rate, 200, 1).CopyTo(values, values.Length - 40_000);
+        var recording = new ArrayRecording(values);
+        var lab = Lab(recording);
+        lab.Spectrum.IsPeakHold = true;
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + values.Length * TimeSpan.TicksPerMillisecond);
+        await lab.Work;
+        Assert.Equal("200.00 Hz", lab.Spectrum.Peaks[0].Frequency);
+        Assert.StartsWith(values.Length.ToString("N0"), lab.Range);
+        Assert.Empty(lab.Warning);
+
+        // One read for the gaps and one for the frames, which made the picture over time too.
+        Assert.Equal(2, recording.Reads);
+        lab.Spectrum.IsOverTime = true;
+        await lab.Work;
+        Assert.Equal(2, recording.Reads);
+        var cells = new float[600 * Spectrogram.Rows];
+        lab.Spectrum.OverTime!.Copy(cells);
+        // 7 s in each column, so the 40 s of the tone are in the last seven. The window leaves little of the very last one.
+        Assert.Equal([.. Enumerable.Range(593, 6)], Enumerable.Range(0, 600).Where(c => cells[c * Spectrogram.Rows + 102] > -20));
+    }
+
+    /// <summary>The user changes between the curves. The same frame stays: to compute the one of an hour again takes seconds.</summary>
+    [Fact]
+    public async Task Spectrum_IsNotComputedAgain_ForAnotherLook()
+    {
+        var lab = Lab(new ArrayRecording(Signals.Sine(10_000, Rate, 50, 2)));
+        lab.SetRange(T0, T0 + 10 * TimeSpan.TicksPerSecond);
+        lab.Spectrum.IsOverTime = true;
+        lab.IsOpen = true;
+        await lab.Work;
+        var (frame, overTime) = (lab.Spectrum.Frame, lab.Spectrum.OverTime);
+        lab.Spectrum.IsDecibelCurve = true;
+        await lab.Work;
+        lab.Spectrum.IsLinearCurve = true;
+        await lab.Work;
+        lab.Spectrum.IsOverTime = true;
+        await lab.Work;
+        Assert.Same(frame, lab.Spectrum.Frame);
+        Assert.Same(overTime, lab.Spectrum.OverTime);
+
+        lab.Spectrum.ToText = "100";
+        await lab.Work;
+        Assert.Equal(new FrequencyScale(0, 100, IsLog: false), lab.Spectrum.OverTime!.Copy(new float[600 * Spectrogram.Rows]).Scale);
     }
 
     private static void Seed(string path)

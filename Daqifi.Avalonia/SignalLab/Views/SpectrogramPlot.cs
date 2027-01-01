@@ -39,7 +39,7 @@ public sealed class SpectrogramPlot : LabPlot
     private uint[] _pixels = [];
     private WriteableBitmap? _bitmap;
     private (Spectrogram?, long Version, bool IsLog, double Low, double High) _drawn;
-    private (long EndTicks, double MaximumHz) _extent;
+    private (long EndTicks, FrequencyScale Scale) _extent;
 
     static SpectrogramPlot()
     {
@@ -69,7 +69,7 @@ public sealed class SpectrogramPlot : LabPlot
     {
         if (Spectrogram is not { } spectrogram) { return; }
         Paint(spectrogram);
-        if (_bitmap is null || _extent.MaximumHz <= 0) { return; }
+        if (_bitmap is null || _extent.Scale.ToHz <= 0) { return; }
 
         var axis = Layout("888.8 kHz", AxisFontSize, AxisBrush).Width;
         var left = Math.Ceiling(axis) + 14;
@@ -88,18 +88,14 @@ public sealed class SpectrogramPlot : LabPlot
         if (Pointer is { } pointer && area.Contains(pointer)) { DrawReadout(context, spectrogram, area, pointer); }
     }
 
-    private double LowestHz => IsLogFrequency ? _extent.MaximumHz / Spectrogram.Rows : 0;
+    /// <summary>
+    /// The axis. The rows of live samples have equal steps, so a logarithmic axis picks from them and can start only at the first one.
+    /// </summary>
+    private FrequencyScale Axis => _extent.Scale.IsLog == IsLogFrequency ? _extent.Scale
+        : new FrequencyScale(IsLogFrequency ? Math.Max(_extent.Scale.FromHz, _extent.Scale.ToHz / Spectrogram.Rows) : _extent.Scale.FromHz, _extent.Scale.ToHz, IsLogFrequency);
 
-    /// <summary>The frequency at a part of the height, 0 at the bottom.</summary>
-    private double Hz(double part) => IsLogFrequency
-        ? LowestHz * Math.Pow(_extent.MaximumHz / LowestHz, part)
-        : part * _extent.MaximumHz;
-
-    private double PartOf(double hz) => IsLogFrequency
-        ? Math.Log(hz / LowestHz) / Math.Log(_extent.MaximumHz / LowestHz)
-        : hz / _extent.MaximumHz;
-
-    private int RowAt(double part) => Math.Clamp((int)(Hz(part) / _extent.MaximumHz * Spectrogram.Rows), 0, Spectrogram.Rows - 1);
+    /// <summary>The row of the cells at a part of the height, 0 at the bottom.</summary>
+    private int RowAt(double part) => Math.Clamp((int)(_extent.Scale.PartOf(Axis.Hz(part)) * Spectrogram.Rows), 0, Spectrogram.Rows - 1);
 
     /// <summary>Makes the picture again when there is a new column, another range or another axis.</summary>
     private void Paint(Spectrogram spectrogram)
@@ -108,6 +104,8 @@ public sealed class SpectrogramPlot : LabPlot
         var hasNew = _drawn.Item1 != spectrogram || _drawn.Version != version;
         if (hasNew)
         {
+            // Another part of a recording, or other frequencies. Nothing draws it again later, when the old range may go.
+            if (_drawn.Item1 != spectrogram) { _range.Reset(); }
             if (_cells.Length != spectrogram.Columns * Spectrogram.Rows)
             {
                 _cells = new float[spectrogram.Columns * Spectrogram.Rows];
@@ -154,7 +152,7 @@ public sealed class SpectrogramPlot : LabPlot
         var (highest, count) = (double.NegativeInfinity, 0);
         for (var i = 0; i < _cells.Length; i++)
         {
-            // Row 0 has 0 Hz, which is always empty.
+            // Row 0 can have 0 Hz, which is always empty.
             if (i % Spectrogram.Rows == 0 || float.IsNaN(_cells[i])) { continue; }
             highest = Math.Max(highest, _cells[i]);
             _levels[LevelOf(_cells[i])]++;
@@ -174,10 +172,11 @@ public sealed class SpectrogramPlot : LabPlot
 
     private void DrawAxes(DrawingContext context, Spectrogram spectrogram, Rect area)
     {
+        var axis = Axis;
         var lines = IsLogFrequency
-            ? AxisScale.LogLines(LowestHz, _extent.MaximumHz).Where(l => l.IsDecade).Select(l => l.Value)
-            : AxisScale.Lines(0, _extent.MaximumHz, AxisScale.Step(_extent.MaximumHz, (int)Math.Clamp(area.Height / 40, 2, 8)));
-        foreach (var hz in lines) { DrawValueLine(context, area, area.Bottom - area.Height * PartOf(hz), SpectrumPlot.ShortFrequency(hz), withLine: hz > 0); }
+            ? LogLines(axis)
+            : AxisScale.Lines(axis.FromHz, axis.ToHz, AxisScale.Step(axis.ToHz - axis.FromHz, (int)Math.Clamp(area.Height / 40, 2, 8)));
+        foreach (var hz in lines) { DrawValueLine(context, area, area.Bottom - area.Height * axis.PartOf(hz), SpectrumPlot.ShortFrequency(hz), withLine: hz > axis.FromHz); }
 
         // The same clock as the plot of a recording has.
         var from = StartMs(spectrogram);
@@ -186,6 +185,13 @@ public sealed class SpectrogramPlot : LabPlot
         var hasHours = ElapsedTimeFormat.NeedsHours(from, from + span);
         DrawPlaces(context, area, AxisScale.Lines(from, from + span, step)
             .Select(ms => (area.Left + area.Width * (ms - from) / span, ElapsedTimeFormat.Format(ms, step, hasHours, CultureInfo.CurrentCulture), false)));
+    }
+
+    /// <summary>The decades, or also the lines between them when the axis is too short for two decades.</summary>
+    private static IEnumerable<double> LogLines(FrequencyScale axis)
+    {
+        var lines = AxisScale.LogLines(axis.FromHz, axis.ToHz).ToList();
+        return lines.Where(l => l.IsDecade || lines.Count(x => x.IsDecade) < 2).Select(l => l.Value);
     }
 
     /// <summary>The time of the left edge, in milliseconds from the 0 of the axis.</summary>
@@ -216,8 +222,10 @@ public sealed class SpectrogramPlot : LabPlot
 
         var line = new Pen(AxisText);
         context.DrawLine(line, new Point(pointer.X, area.Top), new Point(pointer.X, area.Bottom));
-        var hz = (row + 0.5) * _extent.MaximumHz / Spectrogram.Rows;
-        var y = Math.Clamp(area.Bottom - area.Height * PartOf(hz), area.Top, area.Bottom);
+        var scale = _extent.Scale;
+        var hz = scale.Hz((row + 0.5) / Spectrogram.Rows);
+        var height = scale.Hz((row + 1.0) / Spectrogram.Rows) - scale.Hz((double)row / Spectrogram.Rows);
+        var y = Math.Clamp(area.Bottom - area.Height * Axis.PartOf(hz), area.Top, area.Bottom);
         context.DrawLine(line, new Point(area.Left, y), new Point(area.Right, y));
 
         var interval = spectrogram.TicksPerColumn / (double)TimeSpan.TicksPerMillisecond;
@@ -225,7 +233,7 @@ public sealed class SpectrogramPlot : LabPlot
         var value = Cell(row);
         var power = float.IsNaN(value) ? "no samples" : $"{value.ToString("F0", CultureInfo.CurrentCulture)} dB{Unit}";
         // A row is as wide as this, so more digits would say too much.
-        var label = Layout($"{LabFormat.Frequency(hz, 10 * _extent.MaximumHz / Spectrogram.Rows)}   {power}   {ElapsedTimeFormat.FormatPrecise(ms, CultureInfo.CurrentCulture, sampleIntervalMs: interval)}", LabelFontSize, TextBrush);
+        var label = Layout($"{LabFormat.Frequency(hz, 10 * height)}   {power}   {ElapsedTimeFormat.FormatPrecise(ms, CultureInfo.CurrentCulture, sampleIntervalMs: interval)}", LabelFontSize, TextBrush);
         var chip = ChipFor(label, new Point(pointer.X + 10, area.Top + 4), area);
         if (pointer.X + 10 + chip.Width > area.Right) { chip = ChipFor(label, new Point(pointer.X - 10 - chip.Width, area.Top + 4), area); }
         DrawChip(context, label, chip);
