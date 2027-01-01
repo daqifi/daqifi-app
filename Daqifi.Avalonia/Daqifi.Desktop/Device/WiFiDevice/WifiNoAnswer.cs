@@ -64,6 +64,19 @@ public static class WifiNoAnswer
     };
 
     /// <summary>
+    /// What happened and what to do, for a connect that reached the board and then failed. Null when the
+    /// board was not reached (the network advice of each screen fits then) and for a board that is not
+    /// the one of the list (<see cref="WifiIdentityException"/>: each screen has its own list to refresh).
+    /// </summary>
+    internal static string? Explain(IStreamingDevice device) =>
+        device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
+        : IsConnectFailure(device) ? $"{Problem} {Recovery}"
+        : ClosedAtOnce(device) ? ClosedRecovery
+        : device is DaqifiStreamingDevice wifi && AnsweredProblem(wifi.LastConnectError) is { } problem
+            ? $"{problem} {AnsweredRecovery}"
+        : null;
+
+    /// <summary>
     /// Whether the last connect of <paramref name="device"/> ended because the board closed the
     /// connection during setup.
     /// </summary>
