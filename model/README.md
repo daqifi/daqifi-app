@@ -1,6 +1,6 @@
 # Event model of the DAQiFi app
 
-This page is the map: who acts, which workflows the app has, and which of them get written rules. Six workflows are modelled.
+This page is the map: who acts, which workflows the app has, and which of them get written rules. Seven workflows are modelled.
 Everything here is a proposal (`draft`) until the maintainer approves it.
 
 The aim is better decisions with little text. Many defects of December 2026 were not wrong code for a known rule. Nobody had written the rule.
@@ -17,6 +17,7 @@ The Experimenter does all of these. "Alone" shows what the app does when nobody 
 | Import from the SD card | One log, all logs, a file from the disk | One log, all logs | – | **[import-log](slices/import-log.md)** |
 | Log to the SD card | Yes, over USB | On Android, over USB | The board goes on alone | **[start-card-log](slices/start-card-log.md)**. Its rules about the board are in daqifi-core. |
 | Update the firmware | Yes, over USB | No | Cannot be stopped safely half-way | **[update-firmware](slices/update-firmware.md)**. Its rules about the board are in daqifi-core. |
+| Let an assistant work in the app | Yes | No | The app finishes a test that the person allowed, and asks nothing while nobody is there | **[connect-assistant](slices/connect-assistant.md)**. Not built yet. |
 | Export | Yes | Yes | – | Later, only for "complete" and "saved". The file format needs tests, not a model. |
 | Choose channels, rate and names | Yes | Yes | Gives them back after a reconnect | No own model. INV-CON-8 and INV-REC-3 hold the rules that matter. |
 | Watch live | Yes | Yes | – | No |
