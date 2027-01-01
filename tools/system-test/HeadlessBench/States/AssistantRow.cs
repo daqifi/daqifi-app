@@ -178,8 +178,9 @@ internal static partial class HeadlessBench
                 $"{Message(lost)} Possibly still on: {(found.ValueKind == JsonValueKind.Object ? found.GetProperty("possiblyStillOn").GetRawText() : "?")}", null);
 
             // INV-AI-12, as on a real board with the power of its USB port cut: the link stays open, and nothing goes through.
-            var (isSilent, isDemo) = (false, true);
-            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: isDemo, IsSilent: isSilent));
+            var (isSilent, isDemo, hidesLevels) = (false, true, false);
+            var levels = new System.Collections.Concurrent.ConcurrentQueue<(bool IsHigh, TimeSpan At)>();
+            using var port = ServeSimulatedBoard(() => new Daqifi.Demo.SimulatedBoard.Behaviour(IsDemo: isDemo, IsSilent: isSilent, HidesLevels: hidesLevels), TakeLevel);
             ConnectAgain();
             waits = Ask("set_digital_output", """{"output":"DIO0","level":"high"}""");
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
@@ -206,6 +207,19 @@ internal static partial class HeadlessBench
                     $"{Message(silent)} Possibly still on: {(told.ValueKind == JsonValueKind.Object ? told.GetProperty("possiblyStillOn").GetRawText() : "?")}", Capture(main, $"assistant-6-{name}"));
             }
 
+            // The board sends its inputs and never its levels. The output must go LOW at the end that the question showed.
+            hidesLevels = true;
+            ConnectAgain();
+            waits = Ask("run_test", """{"name":"Hidden","channels":["AI0"],"durationSeconds":2,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"}],"limits":[{"channel":"AI0","low":-50}]}""");
+            PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
+            levels.Clear();
+            Click(main, card.FindControl<Button>("Yes")!);
+            var hidden = Finish(waits);
+            hidesLevels = false;
+            var high = levels.SkipWhile(l => !l.IsHigh).Take(2).ToArray();
+            var held = high is [var up, { IsHigh: false } down] ? (down.At - up.At).TotalSeconds : double.NaN;
+            Step(1, row, "end-in-time", State(hidden) == "failed" && held is > 1.3 and < 1.9, $"DIO0 was HIGH for {held:0.000} s of the 1.5 s. {Message(hidden)}", null);
+
             // Two boards: the demo board goes on, and the one that is silent still counts as connected. The recording is long enough.
             isDemo = false;
             ConnectAgain();
@@ -224,6 +238,11 @@ internal static partial class HeadlessBench
             Step(1, row, "one-silent-board-of-two", ids.Length == 2 && shell.ConnectedDevices.Count == 2 && State(two) == "failed" && ofTwo.ValueKind == JsonValueKind.Object
                 && ofTwo.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && kept?.TestEndedEarly is { Length: > 0 },
                 $"{Message(two)} The recording keeps: {kept?.TestEndedEarly}", null);
+
+            void TakeLevel(string line)
+            {
+                if (line.Contains("DIO:PORT:STATE 0,", StringComparison.OrdinalIgnoreCase)) { levels.Enqueue((line.EndsWith('1'), System.Diagnostics.Stopwatch.GetElapsedTime(0))); }
+            }
 
             void ConnectAgain()
             {

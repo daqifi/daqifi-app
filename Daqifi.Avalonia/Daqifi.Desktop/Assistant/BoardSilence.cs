@@ -32,8 +32,12 @@ internal sealed class BoardSilence(IEnumerable<IStreamingDevice> mustSend, TimeP
         return _boards.Find(b => time.GetElapsedTime(b.At) >= Limit)?.Board;
     }
 
-    /// <summary>How long the next data of a good board can take.</summary>
-    public TimeSpan LongestWait => TimeSpan.FromSeconds(_boards.Select(b => 2.0 / Math.Max(1, b.Board.RunningStreamingFrequency)).Append(1).Max());
+    /// <summary>If a board sent nothing for a second, or for two sample periods: the end of its part is missing.</summary>
+    public bool IsLate()
+    {
+        _ = Find();
+        return _boards.Exists(b => time.GetElapsedTime(b.At).TotalSeconds > Math.Max(1, 2.0 / Math.Max(1, b.Board.RunningStreamingFrequency)));
+    }
 
     /// <summary>If each board sent something after this moment.</summary>
     public Func<bool> SentSinceNow()

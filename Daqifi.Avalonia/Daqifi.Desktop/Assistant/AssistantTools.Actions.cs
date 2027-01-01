@@ -522,13 +522,12 @@ internal sealed partial class AssistantTools
         try
         {
             // The time of the test starts when each board sends. Two boards do not start at the same moment.
-            why = await WaitForDataAsync(BoardSilence.Limit, "start");
+            why = await WaitForStartAsync();
             // It writes first what the recording says when the app closes in the middle.
             if (why.Length == 0) { why = await AssistantTestRunner.RunAsync([.. plan.Steps.Select(s => s.At)], plan.Seconds,
                 () => LoggingManager.Instance.PersistTestEndAsync(session, AssistantViewModel.AppClosed), WhyOver, Drive, access.Time, stop); }
-            // The last second counts too: each board has to send something after the end.
-            if (why.Length == 0) { why = await WaitForDataAsync(silence.LongestWait, "end"); }
-            // No result without each level.
+            // Without a wait: the outputs get their level for the end at the time that the person allowed, whatever is missing.
+            if (why.Length == 0 && silence.IsLate()) { why = "A board sent no data at the end of the test."; }
             if (why.Length == 0 && switched.Find(s => !s.IsConfirmed) is { } open) { why = NotConfirmed(open.Output, open.Level); }
         }
         catch (OperationCanceledException)
@@ -581,16 +580,15 @@ internal sealed partial class AssistantTools
         return (why.Length > 0 ? $"The test ended early. {why} What was recorded is saved."
             : test is null ? "The test is done, and DAQiFi shows the recording." : $"The test is done: {test.Verdict}. DAQiFi shows the recording and the limits.", run);
 
-        async Task<string> WaitForDataAsync(TimeSpan limit, string when)
+        async Task<string> WaitForStartAsync()
         {
             var hasData = silence.SentSinceNow();
             var start = access.Time.GetTimestamp();
-            while (!hasData() || switched.Exists(s => !s.IsConfirmed))
+            while (!hasData())
             {
                 if (stop.IsCancellationRequested) { return access.WhyStopped; }
                 if (WhyOver() is { Length: > 0 } over) { return over; }
-                if (access.Time.GetElapsedTime(start) > limit && !hasData()) { return $"A board sent no data at the {when} of the test."; }
-                // A level that is not confirmed yet has its own limit, which WhyOver tells.
+                if (access.Time.GetElapsedTime(start) > BoardSilence.Limit) { return "A board sent no data at the start of the test."; }
                 await Task.Delay(Tick);
             }
 

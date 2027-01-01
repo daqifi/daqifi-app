@@ -33,14 +33,28 @@ public sealed class BoardSilenceTests
     }
 
     [Fact]
-    public void The_end_of_a_test_needs_data_of_each_board()
+    public void INV_AI_12_A_board_that_is_late_at_the_end_is_found_without_a_wait()
+    {
+        (_first.StreamingFrequency, _second.StreamingFrequency) = (100, 100);
+        var silence = new BoardSilence([_first, _second], _clock);
+        _clock.Advance(TimeSpan.FromSeconds(0.9));
+        Assert.False(silence.IsLate());
+        _first.ReceivedStreamFrameCount++;
+        _clock.Advance(TimeSpan.FromSeconds(0.2));
+        Assert.True(silence.IsLate());
+        _second.ReceivedStreamFrameCount++;
+        Assert.False(silence.IsLate());
+    }
+
+    [Fact]
+    public void The_start_of_a_test_needs_data_of_each_board()
     {
         var silence = new BoardSilence([_first, _second], _clock);
-        var hasEnd = silence.SentSinceNow();
+        var hasStart = silence.SentSinceNow();
         _first.ReceivedStreamFrameCount++;
-        Assert.False(hasEnd());
+        Assert.False(hasStart());
         _second.ReceivedStreamFrameCount++;
-        Assert.True(hasEnd());
+        Assert.True(hasStart());
     }
 
     /// <summary>10 samples a second. The other board of the recording can go on, so the length of the recording says nothing.</summary>

@@ -23,11 +23,11 @@ internal static partial class HeadlessBench
         : IPAddress.Loopback;
 
     /// <summary>Starts the simulated board. It waits for the app until the caller stops the listener or the process ends.</summary>
-    private static TcpListener ServeSimulatedBoard(Func<SimulatedBoard.Behaviour> behaviour)
+    private static TcpListener ServeSimulatedBoard(Func<SimulatedBoard.Behaviour> behaviour, Action<string>? log = null)
     {
         var listener = new TcpListener(BoardAddress, BoardPort);
         listener.Start();
-        new Thread(() => SimulatedBoard.Serve(listener, behaviour, static _ => { })) { IsBackground = true, Name = "simulated boards" }.Start();
+        new Thread(() => SimulatedBoard.Serve(listener, behaviour, log ?? (static _ => { }))) { IsBackground = true, Name = "simulated boards" }.Start();
         return listener;
     }
 
