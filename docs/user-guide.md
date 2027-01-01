@@ -142,6 +142,8 @@ The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to
 
 Click the flag beside **REC** to mark a moment while you record, such as when you switched on a pump. You can name the marker afterwards.
 
+With several devices connected, one recording holds them all. Each device keeps time with its own clock, so in a long recording their times slowly move apart. Two Nyquists in our test were 9 milliseconds apart after 30 minutes, which would be about 0.4 seconds in a day.
+
 ### Record without watching
 
 The clock beside **REC** has two settings. **STOP A RECORDING AFTER** gives each recording a length in seconds, minutes or hours. **Start at an alarm** waits for an alarm, and then starts to record. If you set both, each new alarm makes one more recording, so you can leave a test alone overnight.
