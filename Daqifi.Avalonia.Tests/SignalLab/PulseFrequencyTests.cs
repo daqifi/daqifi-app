@@ -66,6 +66,16 @@ public class PulseFrequencyTests
         Assert.InRange(Run(50, 2), 49.5, 50.5);
     }
 
+    /// <summary>The last two pulses stay until there is another one, so their distance must not hide the stop.</summary>
+    [Fact]
+    public void AStopAfterPulsesThatWereTooFast_IsZero_AndComesBack()
+    {
+        for (var n = 0; n < 6; n++) { _frequency.Next(_ticks += 10_000, n % 2 == 0 ? 0 : 3.3); }
+        Assert.Equal(double.NaN, Run(0, 9.9));
+        Assert.Equal(0, Run(0, 0.2));
+        Assert.InRange(Run(60, 2), 59.7, 60.3);
+    }
+
     [Fact]
     public void NoiseBetweenTheLevels_IsNoPulse()
     {

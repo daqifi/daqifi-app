@@ -78,9 +78,10 @@ public sealed class PulseFrequency(PulseLevels levels)
             return now - Math.Max(_startedAt, _newest) > (_pulses.Count == 0 ? LongestStart : LongestPause) ? 0 : _hertz;
         }
 
-        if (_tooClose > 0) { return double.NaN; }
+        // First, because the last two pulses stay here until the next one, also when they were too close.
         var pause = now - _newest;
         if (pause > LongestPause) { return 0; }
+        if (_tooClose > 0) { return double.NaN; }
         var mean = (_pulses.Count - 1) / (_newest - _pulses.Peek().At) * TicksPerSecond;
         // The next pulse is late, so the signal is slower now. Without this, the last value stays for ten seconds.
         return Math.Min(mean, TicksPerSecond / Math.Max(pause, 1));
