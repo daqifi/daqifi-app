@@ -26,6 +26,16 @@ public partial class DevicesPanePrototype : UserControl
     {
         InitializeComponent();
         FirmwareRunPanel.PropertyChanged += OnFirmwareRunPanelPropertyChanged;
+        SettingsDrawer.PropertyChanged += OnSettingsDrawerPropertyChanged;
+    }
+
+    /// <summary>
+    /// The drawer begins at its top each time, also for another device. It is at the close and not at the open, where a
+    /// notification can ask for a section.
+    /// </summary>
+    private void OnSettingsDrawerPropertyChanged(object? sender, AvaloniaPropertyChangedEventArgs e)
+    {
+        if (e.Property == IsVisibleProperty && e.NewValue is false) { SettingsDrawerScroll.ScrollToHome(); }
     }
 
     /// <summary>
