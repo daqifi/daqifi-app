@@ -1473,6 +1473,31 @@ public sealed class MobileShellRecordTests : IDisposable
         Assert.False(_shell.HasRecordingOutcome);
     }
 
+    /// <summary>The samples can be only in memory for hours before the stop says it.</summary>
+    [Fact]
+    public void A_recording_that_is_not_saved_says_so_while_it_runs()
+    {
+        StartStream();
+        PublishStreamSample();
+        _shell.ToggleRecordingCommand.Execute(null);
+        var since = new DateTime(2027, 1, 1, 23, 15, 0);
+
+        _recorder.Tell(new SavingFault(since, new IOException("The file is locked.")));
+
+        Assert.True(_shell.IsRecording);
+        Assert.Equal($"Not saved since {since:t}. Tap to read more.", _shell.RecordingOutcome);
+        Assert.True(_shell.CanTapRecordingOutcome);
+        Assert.Contains("on this phone. (The file is locked.)", _shell.RecordingOutcomeDetails, StringComparison.Ordinal);
+
+        _recorder.Tell(null);
+        Assert.Equal("The recording is being saved again. Nothing was lost.", _shell.RecordingOutcome);
+
+        // The next recording has its own result.
+        _shell.ToggleRecordingCommand.Execute(null);
+        _recorder.Tell(new SavingFault(since, new IOException("The file is locked.")));
+        Assert.Equal("Saving the recording…", _shell.RecordingOutcome);
+    }
+
     private const long Megabyte = 1024 * 1024;
 
     /// <summary>#1144: REC during the recording ends it and saves it. The stream continues.</summary>
@@ -2092,6 +2117,9 @@ public sealed class MobileShellRecordTests : IDisposable
         public bool DeviceWasStreamingAtStart { get; private set; }
         public string? StartFailure { get; set; }
         private TaskCompletionSource<RecordingResult>? _pending;
+        public event Action<SavingFault?>? SavingFaultChanged;
+
+        public void Tell(SavingFault? fault) => SavingFaultChanged?.Invoke(fault);
 
         /// <summary>Plays the writer finishing: the last stopped recording's outcome becomes known.</summary>
         public void Complete(RecordingResult result) => Assert.True(_pending?.TrySetResult(result));

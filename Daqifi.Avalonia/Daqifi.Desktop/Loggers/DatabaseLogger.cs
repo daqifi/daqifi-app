@@ -974,6 +974,13 @@ public partial class DatabaseLogger : ObservableObject, ILogger, IDisposable
         return _sampleWriter.WaitForIdle(timeout, sessionId);
     }
 
+    /// <inheritdoc cref="SessionSampleWriter.FaultChanged"/>
+    internal event Action<SavingFault?>? SavingFaultChanged
+    {
+        add => _sampleWriter.FaultChanged += value;
+        remove => _sampleWriter.FaultChanged -= value;
+    }
+
     /// <inheritdoc cref="SessionSampleWriter.HasUnsavedSamples"/>
     public bool HasUnsavedSamples => _sampleWriter.HasUnsavedSamples;
 

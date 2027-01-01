@@ -552,7 +552,7 @@ text.
 `recording-notice-fits` shows the notice of low storage together with a channel whose scale expression
 the app refuses, during a recording, on two phone sizes in portrait and in landscape, at text 1.0 and
 1.3. The drawn text must name both, and a tap on it must show the full text with all channels inside
-the window.
+the window. The notice of a recording that the database does not take must show since when.
 
 `small-window-controls` (#1302) poses a
 connected device at the window sizes that Android split screen and pop-up windows give on a Galaxy

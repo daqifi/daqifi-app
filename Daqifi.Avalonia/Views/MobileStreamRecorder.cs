@@ -43,6 +43,11 @@ internal interface IMobileStreamRecorder
     string? Start(IReadOnlyList<IChannel> channels);
 
     /// <summary>
+    /// The database does not take the samples of the open session, or takes them again (null). On any thread.
+    /// </summary>
+    event Action<SavingFault?>? SavingFaultChanged { add { } remove { } }
+
+    /// <summary>
     /// Stores in the open session the rate that <paramref name="device"/> streams at. Call it after
     /// the device started: the start can lower the rate (#980). Runs on any thread, never throws.
     /// </summary>
@@ -125,6 +130,10 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         _sessionStore = sessionStore ?? new SessionStoreGate();
     }
 
+    public event Action<SavingFault?>? SavingFaultChanged;
+
+    private void OnSavingFaultChanged(SavingFault? fault) => SavingFaultChanged?.Invoke(fault);
+
     public string? Start(IReadOnlyList<IChannel> channels)
     {
         // The session row is saved below, on this thread. The claim stops a rewrite of the database
@@ -173,6 +182,13 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
                        + "Free some storage space and try again.";
             }
 
+            // One time, also after a start that failed.
+            foreach (var logger in manager.Loggers.OfType<DatabaseLogger>())
+            {
+                logger.SavingFaultChanged -= OnSavingFaultChanged;
+                logger.SavingFaultChanged += OnSavingFaultChanged;
+            }
+
             return null;
         }
         catch (Exception ex)
@@ -216,6 +232,8 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
 
         if (session is null) { return Task.FromResult(new RecordingResult(null, 0, null)); }
         var writer = manager.Loggers.OfType<DatabaseLogger>().FirstOrDefault();
+        // The logger lives as long as the app, and this recorder only as long as its screen.
+        if (writer is not null) { writer.SavingFaultChanged -= OnSavingFaultChanged; }
         return Task.Run(() => ConfirmCommitted(session, writer));
     }
 

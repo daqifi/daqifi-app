@@ -34,6 +34,9 @@ internal static partial class AvaloniaCapture
         }
 
         var (savedWidth, savedHeight) = ((int)host.Width, (int)host.Height);
+        var savingFault = typeof(MobileShellViewModel).GetMethod("OnSavingFaultChanged", hidden)!;
+        var fault = Activator.CreateInstance(savingFault.GetParameters()[0].ParameterType,
+            new DateTime(2027, 1, 1, 23, 15, 0), new IOException("The file is locked."));
         vm.IsConnected = vm.IsStreaming = vm.IsRecording = true;
         try
         {
@@ -74,6 +77,19 @@ internal static partial class AvaloniaCapture
                 Console.WriteLine($"[{(fits && opens ? "OK" : "FAIL")}]{(fits && opens ? "  " : "")} {name} {width}x{height} " +
                                   $"@{scale.ToString("0.0", CultureInfo.InvariantCulture)}x, {count} channel(s): drawn '{drawn}', " +
                                   $"tap {(opens ? "shows" : "does NOT show")} the full text");
+
+                // A recording that is not saved: what is wrong and since when must be drawn, and the tap gives the rest.
+                if (count > 1) { continue; }
+                savingFault.Invoke(vm, [fault]);
+                Pump();
+                Pump();
+                var line = shell.GetVisualDescendants().OfType<TextBlock>()
+                    .FirstOrDefault(t => t.IsEffectivelyVisible && t.Text == vm.RecordingOutcome);
+                var seen = line is null ? "" : string.Concat(line.TextLayout.TextLines.SelectMany(l => l.TextRuns).Select(run => run.Text.ToString()));
+                var tells = seen.StartsWith($"Not saved since {new DateTime(2027, 1, 1, 23, 15, 0):t}", StringComparison.Ordinal);
+                if (!tells) { _failed = true; }
+                Console.WriteLine($"[{(tells ? "OK" : "FAIL")}]{(tells ? "  " : "")} {name} {width}x{height} "
+                                  + $"@{scale.ToString("0.0", CultureInfo.InvariantCulture)}x, not saved: drawn '{seen}'");
             }
         }
         finally

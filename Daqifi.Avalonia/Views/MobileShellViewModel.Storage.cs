@@ -68,6 +68,8 @@ public partial class MobileShellViewModel
             return failure;
         }
 
+        Recorder.SavingFaultChanged -= OnSavingFaultChanged;
+        Recorder.SavingFaultChanged += OnSavingFaultChanged;
         _rawChannels = LoggingManager.RefusedScalingNames(channels);
         isStorageLow = check.Level != DiskSpaceLevel.Ok;
         notice = isStorageLow ? LowStorageNotice(check.AvailableMegabytes) : LoggingManager.RefusedScalingNotice(channels) ?? "";
@@ -94,6 +96,20 @@ public partial class MobileShellViewModel
         });
         return null;
     }
+
+    /// <summary>
+    /// The result of the stop tells it too, but that can be hours later, and the samples are in memory until then.
+    /// </summary>
+    private void OnSavingFaultChanged(SavingFault? fault) => PostToUiThread(() =>
+    {
+        if (!IsRecording) { return; }
+        _recordingNotice = fault is null
+            ? (SavesAgain, SavesAgain)
+            : ($"Not saved since {fault.Since:t}. Tap to read more.", fault.Describe(onPhone: true));
+        RecordingOutcome = _recordingNotice.Summary;
+    });
+
+    private const string SavesAgain = "The recording is being saved again. Nothing was lost.";
 
     /// <summary>Why the check ended a recording. The stream goes on.</summary>
     private const string StorageAlmostFull = "The storage is almost full, so the recording stopped.";
