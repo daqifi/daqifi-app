@@ -4,6 +4,7 @@ using Daqifi.Avalonia.Tests.ViewModels;
 using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Desktop.Assistant;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
 using Xunit;
@@ -31,6 +32,8 @@ public sealed class AssistantToolsTests : IDisposable
 
     public void Dispose()
     {
+        // The tools turn an output on to read it back, and all tests share this list.
+        foreach (var channel in _boards.SelectMany(b => b.DataChannels)) { LoggingManager.Instance.Unsubscribe(channel); }
         _shell.ConnectedDevices.Clear();
         _assistant.Dispose();
         _shell.Dispose();

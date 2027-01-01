@@ -6,6 +6,7 @@ using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views;
 using Daqifi.Demo;
 using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
@@ -20,12 +21,27 @@ public sealed class AlarmOutputTests : IDisposable
 {
     private readonly SignalLabEngine _engine = new();
     private readonly ObservableCollection<LabSignal> _signals = [];
-    private readonly CoreBackedBenchDevice _device = new(analogInputs: 2, digitalChannels: 4) { DeviceSerialNo = "SN-RULE" };
+    private readonly LinkedDevice _device = new() { DeviceSerialNo = "SN-RULE" };
     private readonly DigitalChannel _pin;
     private readonly AlarmsViewModel _alarms;
     private readonly List<string> _leftOn = [];
     private long _tick = 1_000_000;
     private bool _isConnected = true;
+
+    /// <summary>A device whose link the test can cut: it then still takes each command, as a dead link does.</summary>
+    private sealed class LinkedDevice() : CoreBackedBenchDevice(analogInputs: 2, digitalChannels: 4), IStreamingDevice
+    {
+        private bool _isSilent;
+        private long _frames;
+
+        public void Cut() => _isSilent = true;
+
+        public void SendFrame() => (_isSilent, _frames) = (false, _frames + 1);
+
+        public override bool IsStreamSilent => _isSilent;
+
+        long IStreamingDevice.ReceivedStreamFrameCount => _frames;
+    }
 
     /// <summary>The commands of the setup.</summary>
     private int _sentBefore;
@@ -253,6 +269,7 @@ public sealed class AlarmOutputTests : IDisposable
         test.Eventually("1", "0");
         if (hasNewSample)
         {
+            test._device.SendFrame();
             test.Send(0, 1);
             Assert.True(SpinWait.SpinUntil(() => test._alarms.Outputs.TaskOf(AlarmOutputs.KeyOf(test._pin)) is OutputRuleTask { IsSilent: false }, TimeSpan.FromSeconds(10)));
         }
@@ -261,6 +278,191 @@ public sealed class AlarmOutputTests : IDisposable
         test._isConnected = saysItIsConnected;
         test._alarms.EndRun();
         Assert.Equal(hasNewSample ? 0 : 1, test._leftOn.Count);
+    }
+
+    /// <summary>
+    /// The link of the board with the output died, and its silence is too short for the alarm, or the input of the alarm
+    /// is on another board. LOW then goes into the dead link without an error.
+    /// </summary>
+    [Theory]
+    [InlineData("stop")]
+    [InlineData("disconnect")]
+    [InlineData("off")]
+    [InlineData("suspend")]
+    public void BoardThatIsSilentAtTheEnd_TellsThatTheOutputCanBeOn(string how)
+    {
+        var alarm = Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _device.SendFrame();
+        _device.Cut();
+        switch (how)
+        {
+            case "stop": _alarms.EndRun(); break;
+            case "disconnect": _alarms.Outputs.Release("SN-RULE"); break;
+            case "off": _alarms.ToggleCommand.Execute(alarm); break;
+            case "suspend": _alarms.Outputs.Suspend(); break;
+        }
+
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(_leftOn));
+        Assert.True(_pin.IsLevelUnknown);
+        _alarms.EndRun();
+        Assert.Single(_leftOn);
+    }
+
+    /// <summary>The alarm itself switched back while the board was silent. What counts is if the board sent something after that.</summary>
+    [Theory]
+    [InlineData(OutputAtStop.Low, false, true)]
+    [InlineData(OutputAtStop.Low, true, true)]
+    [InlineData(OutputAtStop.Low, false, false)]
+    [InlineData(OutputAtStop.Low, true, false)]
+    [InlineData(OutputAtStop.Keep, false, true)]
+    [InlineData(OutputAtStop.Keep, true, true)]
+    public void AlarmThatSwitchesBackOnASilentBoard_TellsItAtTheEnd_ButNotAfterANewFrame(OutputAtStop atStop, bool hasNewFrame, bool isConnected)
+    {
+        Add(atStop: atStop);
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _device.SendFrame();
+        _device.Cut();
+        Send(0, 1);
+        Eventually("1", "0");
+        _alarms.CheckTasks();
+        Assert.Empty(_leftOn);
+        if (hasNewFrame) { _device.SendFrame(); }
+
+        _isConnected = isConnected;
+        _alarms.EndRun();
+        Assert.Equal(hasNewFrame ? 0 : 1, _leftOn.Count);
+    }
+
+    /// <summary>The alarm looks at another board, which goes on. The user hears of the output some seconds later, and not only at the stop.</summary>
+    [Fact]
+    public void AlarmThatSwitchesBackOnASilentBoard_TellsItAfterSomeSeconds()
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        test.Eventually("1");
+        test._device.SendFrame();
+        test._device.Cut();
+        test.Send(0, 1);
+        test.Eventually("1", "0");
+        test._alarms.CheckTasks();
+        Assert.Empty(test._leftOn);
+        Assert.True(SpinWait.SpinUntil(() =>
+        {
+            test.Send(0, 1);
+            test._alarms.CheckTasks();
+            return test._leftOn.Count > 0;
+        }, TimeSpan.FromSeconds(10)));
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(test._leftOn));
+    }
+
+    /// <summary>The input goes on past its limit and back, on another board. Each switch must not start the time again.</summary>
+    [Fact]
+    public void AlarmThatGoesOnSwitchingASilentBoard_TellsItOneTime_AndTheLevelThatCanStayOnAtTheEnd()
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(2));
+        test.Add();
+        test.Start();
+        test.Send(0, 1);
+        test.Eventually("0");
+        test._device.SendFrame();
+        test._device.Cut();
+        List<string> levels = ["0"];
+        for (var i = 0; i < 7; i++)
+        {
+            test.Send(0, i % 2 == 0 ? 4 : 1);
+            levels.Add(i % 2 == 0 ? "1" : "0");
+            test.Eventually([.. levels]);
+            test._alarms.CheckTasks();
+        }
+
+        Assert.Single(test._leftOn);
+        Assert.True(test._pin.IsLevelUnknown);
+        test._alarms.EndRun();
+        Assert.Single(test._leftOn, text => text.StartsWith("DIO3 is possibly still HIGH", StringComparison.Ordinal));
+        Assert.Equal(test._leftOn.Distinct(), test._leftOn);
+    }
+
+    /// <summary>The board confirmed LOW, and no frame came after the HIGH. The HIGH possibly went through, and the last LOW cannot.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ConnectionLostBeforeTheNextFrame_TellsThatTheOutputCanBeOn(bool hasFrameAfterHigh)
+    {
+        Add();
+        Start();
+        Send(0, 1);
+        Eventually("0");
+        _device.SendFrame();
+        Send(0, 4);
+        Eventually("0", "1");
+        if (hasFrameAfterHigh) { _device.SendFrame(); }
+        _isConnected = false;
+        _alarms.EndRun();
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(_leftOn));
+    }
+
+    /// <summary>
+    /// After 5 s of silence the app gives the output its level. It told the user that LOW is not sure only when it gave
+    /// the board up, up to 28 s later, and showed LOW until then (seen on a board).
+    /// </summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void LevelForSilence_IsToldAtOnceAndShownAsUnknown_UntilTheBoardSendsAgain(bool comesBack)
+    {
+        using var test = new AlarmOutputTests(TimeSpan.FromSeconds(1.5));
+        test.Add();
+        test.Start();
+        test.Send(0, 4);
+        test.Eventually("1");
+        test._device.SendFrame();
+        test._device.Cut();
+        test._alarms.CheckTasks();
+        Assert.Empty(test._leftOn);
+        test.Eventually("1", "0");
+        test._alarms.CheckTasks();
+        test._alarms.CheckTasks();
+        Assert.StartsWith("DIO3 is possibly still HIGH", Assert.Single(test._leftOn));
+        Assert.True(test._pin.IsLevelUnknown);
+        if (comesBack)
+        {
+            test._device.SendFrame();
+            test._alarms.CheckTasks();
+            Assert.True(test._pin.IsLevelLow);
+        }
+
+        test._alarms.EndRun();
+        Assert.Single(test._leftOn);
+        Assert.Equal(!comesBack, test._pin.IsLevelUnknown);
+    }
+
+    /// <summary>A normal stop: the board sent its last frame a moment ago, possibly before the last switch.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void BoardThatSends_IsNotCalledStillOn(bool switchesBackFirst)
+    {
+        Add();
+        Start();
+        Send(0, 4);
+        Eventually("1");
+        _device.SendFrame();
+        if (switchesBackFirst)
+        {
+            Send(0, 1);
+            Eventually("1", "0");
+        }
+
+        _alarms.EndRun();
+        Assert.Empty(_leftOn);
+        Assert.True(_pin.IsLevelLow);
     }
 
     /// <summary>The user took the pin over, so the alarm has nothing to tell.</summary>
