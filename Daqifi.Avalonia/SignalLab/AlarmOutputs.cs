@@ -99,6 +99,9 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         }
 
         public bool HasFailed { get; set; }
+
+        /// <summary>The level at the end of the last run, for the question to the board.</summary>
+        public LastLevel? Last { get; set; }
     }
 
     private sealed record Rule(SignalKey Signal, AlarmKind Kind, double Level, double Hysteresis, AlarmOutput Output);
@@ -154,6 +157,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     {
         EndRun();
         (_isRunning, _isSuspended) = (true, false);
+        StopAsking();
         Begin();
     }
 
@@ -161,13 +165,77 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     public void EndRun()
     {
         _isRunning = false;
-        foreach (var (pin, line) in _lines) { End(pin, line); }
+        foreach (var (pin, line) in _lines)
+        {
+            if (End(pin, line) is not { IsSure: false } last || PinOf(pin) is not { Owner: { } board } output) { continue; }
+            line.Last = last;
+            Asking = AskAsync(line, last, output, board);
+        }
     }
+
+    /// <summary>The last question to a board after a run. For tests.</summary>
+    internal Task Asking { get; private set; } = Task.CompletedTask;
+
+    /// <summary>
+    /// No frame comes after the last level of a run, and a board without an input in the run sent none at all. So a link that
+    /// died shows nothing, and the board must say itself that it has the level.
+    /// </summary>
+    private async Task AskAsync(Line line, LastLevel last, DigitalChannel pin, IStreamingDevice board)
+    {
+        var start = Stopwatch.GetTimestamp();
+        long? unansweredSince = null;
+        while (true)
+        {
+            await Task.Delay(QuestionPause);
+            bool? level = null;
+            var asked = Stopwatch.GetTimestamp();
+            if (ReferenceEquals(line.Last, last))
+            {
+                // The stop can still be under way, and a board that streams takes no question.
+                if (board is AbstractStreamingDevice { IsConnected: true, IsStreaming: true } && Stopwatch.GetElapsedTime(start) < (silence ?? Silence)) { continue; }
+                if (board.IsConnected) { level = await board.AskForLevelAsync(pin); }
+            }
+
+            // The user or the next run looks after the output now.
+            if (_isRunning || !pin.IsOutput || pin.IsPwmEnabled || pin.OutputCommands != last.Command) { return; }
+            var isLet = !ReferenceEquals(line.Last, last);
+            if (isLet && unansweredSince is null) { return; }
+            if (level == last.Level)
+            {
+                if (pin.IsLevelUnknown || pin.IsDigitalOn != last.Level) { pin.ShowLevelOfBoard(level); }
+                return;
+            }
+
+            pin.ShowLevelOfBoard(level);
+            unansweredSince ??= asked;
+            if (!isLet && board.IsConnected && Stopwatch.GetElapsedTime(unansweredSince.Value) < (silence ?? Silence)) { continue; }
+            if (last.CanHaveOther) { SayLeftOn(last.Name, last.Level); }
+            return;
+        }
+    }
+
+    /// <summary>The app is about to let the boards go, so a missing answer means nothing from now on.</summary>
+    public void StopAsking()
+    {
+        foreach (var line in _lines.Values) { line.Last = null; }
+    }
+
+    private static readonly TimeSpan QuestionPause = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>The level at the end of a run.</summary>
+    /// <param name="CanHaveOther">The output can still have the other level, and the user did not hear of it.</param>
+    /// <param name="IsSure">The board confirmed this level in its stream.</param>
+    /// <param name="Command">Which command of the pin this was.</param>
+    private sealed record LastLevel(string Name, bool Level, bool CanHaveOther, bool IsSure, long Command);
 
     /// <summary>The user disconnects a device while others go on. Before the disconnect, because its pins get no level after it.</summary>
     public void Release(string deviceSerial)
     {
-        foreach (var (pin, line) in _lines.Where(l => l.Key.DeviceSerial == deviceSerial)) { End(pin, line); }
+        foreach (var (pin, line) in _lines.Where(l => l.Key.DeviceSerial == deviceSerial))
+        {
+            End(pin, line);
+            line.Last = null;
+        }
     }
 
     /// <summary>The system is about to stop the app for a while: nobody looks at the signals then.</summary>
@@ -175,6 +243,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     {
         _isSuspended = true;
         foreach (var (pin, line) in _lines) { End(pin, line); }
+        StopAsking();
     }
 
     /// <summary>The app goes on after <see cref="Suspend"/>, or was not stopped after all.</summary>
@@ -242,7 +311,8 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         }
     }
 
-    private void End(SignalKey pin, Line line)
+    /// <returns>The last level of the run, or null when none went out.</returns>
+    private LastLevel? End(SignalKey pin, Line line)
     {
         line.Task.EndNow();
         var level = line.Task.TakeLevel();
@@ -250,7 +320,13 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         var isSilent = line.Task.IsSilent || (PinOf(pin)?.Owner ?? line.Board)?.IsStreamSilent == true;
         if (level is { } last) { Drive(pin, line, last, isSilent, isEnd: true); }
         else if (isSilent && line.Sent is { } sent && !line.IsHeard) { Tell(pin, line, sent); }
+        var canHaveOther = line.Sent is { } at && line.Possible.Contains(!at) && !line.Told.Contains(!at);
+        // Only a frame after the last level is a proof.
+        var end = line.Sent is { } sentLast
+            ? new LastLevel(line.Rules[0].Output.Name, sentLast, canHaveOther, line.IsHeard, PinOf(pin)?.OutputCommands ?? 0)
+            : null;
         line.Forget();
+        return end;
     }
 
     /// <param name="isSilent">Nobody looks after this, so a silent board is told now.</param>
@@ -258,6 +334,13 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
     private void Drive(SignalKey pin, Line line, bool level, bool isSilent = false, bool isEnd = false)
     {
         if (line.IsHeard) { line.Confirm(); }
+        if (line.Sent is null && PinOf(pin) is { IsOutput: true } before)
+        {
+            // The output keeps what it had when the first level of the run does not arrive.
+            line.Possible.Add(before.IsDigitalOn);
+            if (before.IsLevelUnknown) { line.Possible.Add(!before.IsDigitalOn); }
+        }
+
         var problem = Drive(pin, level);
         SetProblem(pin, problem);
         if (problem == NotConnected)
@@ -287,9 +370,11 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
         if (!line.Possible.Contains(!level) || !line.Told.Add(!level)) { return; }
         line.IsDoubted = true;
         PinOf(pin)?.ShowLevelOfBoard(null);
-        LeftOn?.Invoke($"{line.Rules[0].Output.Name} is possibly still {Written(!level)}: the device did not answer when the app set it to {Written(level)}. "
-            + "Check what is connected to it.");
+        SayLeftOn(line.Rules[0].Output.Name, level);
     }
+
+    private void SayLeftOn(string name, bool level) => LeftOn?.Invoke(
+        $"{name} is possibly still {Written(!level)}: the device did not answer when the app set it to {Written(level)}. Check what is connected to it.");
 
     private DigitalChannel? PinOf(SignalKey key) => Pins().FirstOrDefault(p => KeyOf(p) == key) as DigitalChannel;
 

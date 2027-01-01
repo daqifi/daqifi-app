@@ -992,7 +992,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// another question would show each output as LOW. So two answers in a row must agree. Only the outputs count: an
     /// input can change in between.
     /// </remarks>
-    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs)
+    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs, Action<Exception>? failed = null)
     {
         HashSet<int>? last = null;
         var failures = 0;
@@ -1009,6 +1009,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             {
                 last = null;
                 failures++;
+                failed?.Invoke(ex);
                 AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}.");
             }
         }
@@ -1016,6 +1017,34 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         AppLogger.Warning($"The levels of the outputs of {DisplayIdentifier} are unknown: no two answers in a row agreed.");
         return null;
     }
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual Task<bool?> AskForLevelAsync(DigitalChannel pin) => Task.Run<bool?>(() =>
+    {
+        if (CoreDevice is not { IsConnected: true } coreDevice) { return null; }
+        try
+        {
+            var failures = new List<Exception>();
+            var high = AskForHighPins(coreDevice, [pin], failures.Add);
+            var isRefused = failures.Count > 0 && failures.TrueForAll(IsUnknownCommand);
+            // A board that does not know the question is there, and it took the commands before the question in their order.
+            return high?.Contains(pin.Index) ?? (isRefused ? pin.IsDigitalOn : null);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning($"Device {DisplayIdentifier} could not say the level of {pin.Name}: {ex.Message}");
+            return null;
+        }
+    });
+
+    /// <summary>The board said that it does not know the command, and nothing else. Any other text proves nothing.</summary>
+    private static bool IsUnknownCommand(Exception ex) =>
+        ex is Daqifi.Core.Device.DeviceCommandFailedException { RawDeviceResponse: var lines }
+        && string.Join('\n', lines).Trim() is var text && UnknownCommand().IsMatch(text);
+
+    [System.Text.RegularExpressions.GeneratedRegex("""^(\*\*ERROR: *)?-113 *, *"[^"\n]*"$""", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UnknownCommand();
 
     private const int MostLevelQuestions = 4;
 
