@@ -1,3 +1,5 @@
+<!-- This page describes the published version, not main. Text about a feature that is not released yet waits in the pull request for the next version. -->
+
 # DAQiFi app user guide
 
 This guide is for the DAQiFi app 4.3.0 and a Nyquist 1. It starts with the first connection and ends with troubleshooting. The app for Windows, Mac and Linux comes first, and [the phone](#the-phone-app) and [the browser](#daqifi-live-in-a-browser) have their own chapters.
@@ -135,7 +137,7 @@ Tick **Start a recording** to record each time the alarm goes off. An alarm work
 
 ### Math channels
 
-Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. For a sensor that gives pulses, `freq(AI0, 1, 2)` is their frequency in Hz. The app computes math channels live. A recording has the channels they are made from, and not the result.
+Click **+** beside **MATH** to draw a result of several channels, for example `AI0 - AI1` for the difference or `AI0 * AI1 / 50` for the power in a 50 Ω load. The app computes math channels live. A recording has the channels they are made from, and not the result.
 
 ![A math channel in yellow, and an alarm below it](images/user-guide/math-alarm.png)
 
@@ -176,7 +178,7 @@ With firmware 3.10.0, a recording on the card can miss samples, be split into se
 
 ![A device that logs to its SD card](images/user-guide/sd-logging.png)
 
-To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. If the device split a recording into several files, the app names the ones that are left. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
+To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. Copy your recordings off the card regularly.
 
 The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
 
@@ -232,18 +234,7 @@ A **Web page** is one file that anybody can open in a browser, without the app a
 
 ![A recording as a web page](images/user-guide/web-page.png)
 
-Four more types are for programs that analyze data. They are quicker to open than a CSV file, and they keep the units, the time zone and the name and serial number of the device:
-
-| File type | For | How to open it |
-| --- | --- | --- |
-| **HDF5** (.h5) | Python, and many other programs | `h5py.File("run.h5")["AI0"][:]` |
-| **MATLAB** (.mat) | MATLAB, GNU Octave | `load("run.mat"); plot(time, AI0)` |
-| **Parquet** (.parquet) | pandas, R, DuckDB, Spark | `pandas.read_parquet("run.parquet")` |
-| **TDMS** (.tdms) | LabVIEW, DIAdem | Open the file in DIAdem, or use **TDMS Read** in LabVIEW |
-
-The channels have the names that you gave them. In all four, the time since the start is there in seconds: the column is `seconds` in a Parquet file, and `time` in the others. For a long recording, HDF5 makes the smallest file.
-
-**EXPORT ALL** makes one file per recording in a folder that you choose, all of the same type. With Excel workbooks, it leaves out a recording that is too long for a workbook, and says which one.
+**EXPORT ALL** makes one file per recording in a folder that you choose, as Excel workbooks or CSV files. It leaves out a recording that is too long for a workbook, and says which one.
 
 ## Signal lab
 
@@ -290,19 +281,13 @@ The test says **PASS** or **FAIL**, and when the signal first went past a limit.
 
 ![A recording that fails its test](images/user-guide/test.png)
 
-The [signal lab guide](signal-lab-guide.md) explains every tool in more detail.
+The [signal lab guide](https://github.com/daqifi/daqifi-app/blob/v4.3.0/docs/signal-lab-guide.md) explains every tool in more detail.
 
 ## Profiles
 
 A profile remembers which channels are on and at which rate. Make one for each setup that you use again.
 
 Stop the stream, open **Profiles**, and click **+ ADD PROFILE**. **SAVE CURRENT SETTINGS** takes what you have now, or you choose the channels yourself and click **SAVE PROFILE**. Click a profile to use it. Its gear lets you change, copy or delete it. **DEACTIVATE** turns off the channels of the profile, and doesn't bring back the ones you had before.
-
-### Use a ready-made setup
-
-The app has setups for a freezer monitor, a thermocouple logger, a water flow meter and a vibration monitor. Stop the stream, open **Profiles**, and click **READY-MADE SETUPS**. Each one shows how to wire it, and you can change the level of its alarms and choose °C or °F. Read **WHAT CHANGES**, then click **SET UP THE BOARD**. It doesn't switch any output on. Alarms of yours on the same inputs are turned off, because those inputs then show other values.
-
-To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
 
 ## The phone app
 
@@ -317,9 +302,9 @@ This chapter shows version 4.3.0. The stores still have 4.0.2, which connects, s
 
 ![The start page, and a recording that runs](images/user-guide/phone-live.png)
 
-Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet, but a ready-made setup can bring one.
+Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab.
 
-Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** and choose the type of file: CSV, HDF5, MATLAB, Parquet or TDMS. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
+Your recordings are in **Logged Data**. Tap one to see it, or tap **EXPORT** for a CSV file. The table icon makes an Excel workbook. On Android, the app then asks if you want to open, save or share it. On an iPhone or iPad, you choose that in the share menu.
 
 To compare two recordings, open one, tap the icon with the two halves beside **CLOSE**, and choose the other one. The sensor setup is under **Channels**, as on the computer, and an alarm can switch an output here too.
 
