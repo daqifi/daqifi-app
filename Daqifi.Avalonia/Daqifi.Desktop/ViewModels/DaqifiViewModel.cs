@@ -1078,7 +1078,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // selection the update reads after the write, and its connection.
         if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToDisconnect))
         {
-            _appLogger.Warning($"Ignoring disconnect of {deviceToDisconnect.Name}: a firmware update is in progress on it.");
+            _appLogger.Warning($"Ignoring disconnect of {deviceToDisconnect.LogName()}: a firmware update is in progress on it.");
             return;
         }
 
@@ -1386,7 +1386,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             catch (Exception ex)
             {
                 // One device that fails must not keep the others connected, or stop the quit.
-                _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
+                _appLogger.Warning(ex, $"Quit: could not disconnect {device.LogName()}.");
             }
         }
 
@@ -1863,7 +1863,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (otherProgram == OtherProgramUse.Known
                 || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
             {
-                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                _appLogger.Warning($"No reboot of {deviceToReboot.LogName()}: it streams or logs for another program.");
                 await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
                 return;
             }
@@ -1896,7 +1896,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
 
-        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        _appLogger.Warning($"Ignoring reboot of {device.LogName()}: a firmware update is in progress on it.");
         return true;
     }
 

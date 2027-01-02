@@ -445,7 +445,7 @@ public partial class ConnectionManager : ObservableObject
             if (IsFirmwareUpdateInProgress && device.ConnectionType == ConnectionType.Usb)
             {
                 AppLogger.Instance.Warning(
-                    $"Refusing to connect USB device {device.Name} while a firmware update is in progress " +
+                    $"Refusing to connect USB device {device.LogName()} while a firmware update is in progress " +
                     "(the device reconnects itself after the flash).");
                 return DAQiFiConnectionStatus.Error;
             }
@@ -478,7 +478,7 @@ public partial class ConnectionManager : ObservableObject
                         if (IsDeviceBeingUpdated(duplicate.ExistingDevice))
                         {
                             AppLogger.Instance.Warning(
-                                $"Keeping {duplicate.ExistingDevice.Name}: a firmware update is in progress on it.");
+                                $"Keeping {duplicate.ExistingDevice.LogName()}: a firmware update is in progress on it.");
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
@@ -743,13 +743,13 @@ public partial class ConnectionManager : ObservableObject
             ConnectedDevices.Remove(device);
             OnPropertyChanged("ConnectedDevices");
 
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
             TagEventsWithRemainingDevice();
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
             AppLogger.Instance.Error(ex, "Failed in Disconnect");
         }
     }
@@ -1082,7 +1082,7 @@ public partial class ConnectionManager : ObservableObject
     {
         TagEventsWith(device);
         AppLogger.Instance.AddBreadcrumb(
-            "device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
+            "device", $"Device connected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
     }
 
     private static string LinkName(IStreamingDevice device) =>
@@ -1100,7 +1100,7 @@ public partial class ConnectionManager : ObservableObject
 
         EnrichTelemetry(() =>
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.Name}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.LogName()}");
 
             TagEventsWithRemainingDevice();
         });
@@ -1126,7 +1126,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Device {device.Name} did not reboot.");
+            AppLogger.Instance.Warning(ex, $"Device {device.LogName()} did not reboot.");
             return false;
         }
 
@@ -1154,7 +1154,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         AppLogger.Instance.Warning(
-            $"Refusing to {action} device {device.Name} while a firmware update is in progress on it.");
+            $"Refusing to {action} device {device.LogName()} while a firmware update is in progress on it.");
         return true;
     }
 
@@ -1594,7 +1594,7 @@ public partial class ConnectionManager : ObservableObject
         if (candidateIdentity.IsEmpty)
         {
             AppLogger.Instance.Information(
-                $"Device {newDevice.Name} has no serial number or MAC address - cannot check for duplicates");
+                $"Device {newDevice.LogName()} has no serial number or MAC address - cannot check for duplicates");
             return null;
         }
 
