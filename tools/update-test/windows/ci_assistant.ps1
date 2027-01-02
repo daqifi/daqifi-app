@@ -14,7 +14,10 @@ $start = $text.IndexOf('$ErrorActionPreference'); $end = $text.IndexOf('$first =
 if ($start -lt 0 -or $end -lt $start) { throw 'ci_update.ps1 has changed' }
 . ([scriptblock]::Create($text.Substring($start, $end - $start)))
 # The assistant is a second process of the same program, and it has no window.
+$script:pin = 0   # the window to work with, while a second one is open
 function App {
+  $one = if ($script:pin) { Get-Process -Id $script:pin -ErrorAction SilentlyContinue }
+  if ($one) { return $one }
   Get-CimInstance Win32_Process -Filter "Name='Daqifi.Avalonia.Desktop.exe'" |
     Where-Object { $_.ExecutablePath -like "$install*" -and $_.CommandLine -notlike '*--assistant*' } |
     Sort-Object CreationDate | Select-Object -Last 1 |
@@ -65,6 +68,20 @@ try {
   if (-not (Find 'Download update')) { Start-Sleep 20; if (Find 'Check now') { Press 'Check now' } }
   Press 'Download update' 90
   [void](WaitFor 'Restart to update' 180)
+  Say 'a second window must hold the update'
+  $script:pin = (App).Id
+  $second = Start-Process (Join-Path $install 'current\Daqifi.Avalonia.Desktop.exe') -PassThru
+  Start-Sleep 15
+  if ($second.HasExited) { throw 'the second window did not stay open' }
+  Programs
+  Press 'Restart to update'
+  [void](WaitFor "DAQiFi $To is ready. Restart when other copies" 30 -Text)
+  Shot 'second-window'
+  if ((Title) -notlike "*v$From*") { throw 'the update did not wait for the second window' }
+  [void]$second.CloseMainWindow()
+  if (-not $second.WaitForExit(30000)) { throw 'the second window did not close' }
+  Say 'the second window held the update, and is closed'
+  Start-Sleep 3
   Press 'Restart to update'
   Start-Sleep 3
   Shot 'restarting'
