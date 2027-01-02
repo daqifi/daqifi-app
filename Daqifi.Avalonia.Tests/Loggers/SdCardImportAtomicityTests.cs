@@ -107,7 +107,7 @@ public abstract class SdCardImportAtomicityTests : IDisposable
     [InlineData(0, 1_000)]
     [InlineData(10_000, 1_000)]
     [InlineData(50_000, 5_000)]
-    [InlineData(50_000_000_000, 10_000)]
+    [InlineData(50_000_000_000, 65_536)]
     public void A_batch_grows_with_the_import(long written, int next) =>
         Assert.Equal(next, SdCardSessionImporter.NextBatchSize(written));
 

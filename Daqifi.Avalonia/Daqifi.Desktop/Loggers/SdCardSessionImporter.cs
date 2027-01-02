@@ -50,10 +50,11 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
     /// How many samples the next batch takes. Most of the time of a long import was its commits: at 1,000 samples
     /// each, an hour of 16 inputs at 1 kHz took 120 s, of which 2 s was to read the log. So the batch grows with
     /// the import. Only a crash, or a database that refuses the batch, loses the samples that wait: when the read
-    /// fails, they are stored too. Past 10,000 (some hundredths of a second of the import) a larger batch gains little.
+    /// fails, they are stored too. The largest one fills a chunk: smaller ones are packed a second time, which took a
+    /// third of the time.
     /// </summary>
     /// <param name="written">The samples that are committed.</param>
-    internal static int NextBatchSize(long written) => (int)Math.Clamp(written / 10, BatchSize, 10_000);
+    internal static int NextBatchSize(long written) => (int)Math.Clamp(written / 10, BatchSize, SampleChunkStore.FullChunkRows);
 
     private readonly IAppLogger _logger;
     private readonly SdCardLogChannelStore _channelStore;
