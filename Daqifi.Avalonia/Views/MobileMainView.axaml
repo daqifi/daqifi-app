@@ -415,6 +415,19 @@
             </StackPanel>
           </Border>
 
+          <!-- The user's choice, kept by ErrorReports. The same words as in the desktop drawer. -->
+          <TextBlock Text="ERROR REPORTS" Classes="sectionLabel" Margin="0,28,0,10" />
+          <Rectangle Height="1" Fill="{DynamicResource BorderDim}" Margin="0,0,0,10" />
+          <ToggleSwitch OnContent="Send error reports" OffContent="Send error reports"
+                        AutomationProperties.Name="Send error reports"
+                        FontSize="{DynamicResource FontSizeBody}"
+                        IsChecked="{Binding SendsErrorReports, Mode=TwoWay}" />
+          <TextBlock Text="{Binding ErrorReportsHelp}" TextWrapping="Wrap" Margin="0,4,0,0"
+                     FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextTertiary}" />
+          <TextBlock Text="{Binding ErrorReportsProblem}" TextWrapping="Wrap" Margin="0,4,0,0"
+                     FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}"
+                     IsVisible="{Binding ErrorReportsProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+
           <!-- ABOUT (#1004): the version while connected too (the Live Graph shows it only
                while no device is connected, #796), the privacy policy that the store
                listings name, the open-source licenses and support. Its own view model,

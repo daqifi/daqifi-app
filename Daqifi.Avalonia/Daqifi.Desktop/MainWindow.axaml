@@ -591,6 +591,24 @@
                                 </StackPanel>
                                 </Border>
 
+                                <!-- ERROR REPORTS: the user's choice, kept by ErrorReports. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="ERROR REPORTS" Classes="drawerSectionLabel"/>
+                                <ToggleSwitch Classes="drawerToggle"
+                                              OnContent="Send error reports"
+                                              OffContent="Send error reports"
+                                              AutomationProperties.Name="Send error reports"
+                                              IsChecked="{Binding AppSettings.SendsErrorReports, Mode=TwoWay}"/>
+                                <TextBlock Text="{Binding AppSettings.ErrorReportsHelp}"
+                                           Classes="appSettingsHelpText"/>
+                                <TextBlock Text="{Binding AppSettings.ErrorReportsProblem}"
+                                           Classes="appSettingsHelpText"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           IsVisible="{Binding AppSettings.ErrorReportsProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                </StackPanel>
+                                </Border>
+
                                 <!-- ADVANCED section (#1121): debug mode, for support use. It was a
                                      DEBUG toggle in the top bar, beside Settings and Help, which
                                      every new user saw first. It is still off at each start. -->

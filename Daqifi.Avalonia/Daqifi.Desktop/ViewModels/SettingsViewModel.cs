@@ -1,4 +1,5 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -6,6 +7,7 @@ namespace Daqifi.Desktop.ViewModels;
 public partial class SettingsViewModel : ObservableObject
 {
     private readonly DaqifiSettings _settings;
+    private readonly ErrorReports _reports;
 
     /// <summary>
     /// Downstream addition. Both heads construct this view model once, the first time their
@@ -21,9 +23,11 @@ public partial class SettingsViewModel : ObservableObject
     /// Takes the settings directly, so that a test can use a throwaway settings file instead of the
     /// real one behind <see cref="DaqifiSettings.Instance"/>.
     /// </summary>
-    internal SettingsViewModel(DaqifiSettings settings)
+    internal SettingsViewModel(DaqifiSettings settings, ErrorReports? reports = null)
     {
         _settings = settings;
+        _reports = reports ?? AppLogger.Instance.Reports;
+        _sendsErrorReports = _reports.IsOn;
 
         // Built once, so the pane must follow a delimiter that something else sets, such as the
         // import from an earlier version (#512). The setter below relies on this too. Both live
@@ -80,5 +84,32 @@ public partial class SettingsViewModel : ObservableObject
         {
             if (value) CsvDelimiter = ";";
         }
+    }
+
+    /// <summary>What a report holds, in one sentence. The privacy policy has the whole list.</summary>
+    public string ErrorReportsHelp =>
+        "The app sends DAQiFi its errors with the messages before them, whether it closed normally, its version, the kind of computer and device, and a random ID, but never a recording.";
+
+    [ObservableProperty]
+    private bool _sendsErrorReports;
+
+    /// <summary>The choice could not be saved; empty otherwise.</summary>
+    [ObservableProperty]
+    private string _errorReportsProblem = string.Empty;
+
+    /// <summary>The last change of the choice, which a test waits for.</summary>
+    internal Task ErrorReportsChange { get; private set; } = Task.CompletedTask;
+
+    partial void OnSendsErrorReportsChanged(bool value) => ErrorReportsChange = ChangeErrorReportsAsync(value, ErrorReportsChange);
+
+    // Off the UI thread: to stop the sender can take two seconds. One after the other, so the last click counts.
+    private async Task ChangeErrorReportsAsync(bool on, Task before)
+    {
+        if (!before.IsCompleted) { await before; }
+        if (on == _reports.IsOn) { return; }
+        var problem = await Task.Run(() => _reports.Change(on));
+        ErrorReportsProblem = problem ?? string.Empty;
+        // Still off after a click on "on". A later click has its own turn.
+        if (on && !_reports.IsOn) { SendsErrorReports = false; }
     }
 }
