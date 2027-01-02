@@ -57,23 +57,23 @@ internal static class MobileFailureText
     /// The status line and the log entry for a WiFi connect of <paramref name="device"/> that failed.
     /// </summary>
     /// <remarks>
-    /// A board that took the connection or answered is on a good network, so only the last text gives
-    /// network advice (#1262).
+    /// An address that took the connection, answered or refused is on a good network, so only the last text
+    /// gives network advice (#1262).
     /// </remarks>
     /// <param name="device">The device after its failed connect.</param>
     /// <param name="label">What the user tapped.</param>
     internal static (string Status, string LogEntry) ExplainFailedConnect(DaqifiStreamingDevice device, string label)
     {
         var error = device.LastConnectError;
-        if (WifiNoAnswer.Explain(device) is { } reached)
-        {
-            return ($"Could not connect to {label}. {reached}",
-                $"Connect to {label}: reached, then failed ({error?.GetType().Name})");
-        }
-
         var detail = error is SocketException socket
             ? $"SocketException {socket.SocketErrorCode}"
             : error?.GetType().Name ?? "no exception";
+        if (WifiNoAnswer.Explain(device) is { } reached)
+        {
+            return ($"Could not connect to {label}. {reached}",
+                $"Connect to {label}: reached, then failed ({detail})");
+        }
+
         return (NoConnection(label, error),
             $"Connect refused by {label}: {DescribeConnectFailure(error)} ({detail})");
     }

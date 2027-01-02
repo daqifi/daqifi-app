@@ -51,6 +51,16 @@ public static class WifiNoAnswer
         "Connect again. If this occurs again, switch the device off and then on, wait 30 s, and connect again.";
 
     /// <summary>
+    /// What happened and what to do, for an address that refused the connection. A board whose one connection
+    /// is taken accepts and closes (<see cref="ClosedRecovery"/>), so a refusal says that no board listens there:
+    /// its WiFi still starts, or the address or the port is of something else now. Other apps and the WiFi
+    /// network of this device are not the cause.
+    /// </summary>
+    public const string Refused =
+        "The network works, but the address refused the connection. The device can still be starting, or it has " +
+        "a different address now. Wait 1 minute, scan again, and connect.";
+
+    /// <summary>
     /// What happened, when <paramref name="error"/> says that the board answered and the setup failed
     /// after that; null for any other error. The network is good then, so no network advice.
     /// </summary>
@@ -64,14 +74,15 @@ public static class WifiNoAnswer
     };
 
     /// <summary>
-    /// What happened and what to do, for a connect that reached the board and then failed. Null when the
-    /// board was not reached (the network advice of each screen fits then) and for a board that is not
+    /// What happened and what to do, for a connect that reached the address and then failed. Null when nothing
+    /// answered there (the network advice of each screen fits then) and for a board that is not
     /// the one of the list (<see cref="WifiIdentityException"/>: each screen has its own list to refresh).
     /// </summary>
     internal static string? Explain(IStreamingDevice device) =>
         device is AbstractStreamingDevice { LastConnectError: BoardNotTakenException notTaken } ? notTaken.Message
         : IsConnectFailure(device) ? $"{Problem} {Recovery}"
         : ClosedAtOnce(device) ? ClosedRecovery
+        : device is DaqifiStreamingDevice { LastConnectError: { } error } && IsRefused(error) ? Refused
         : device is DaqifiStreamingDevice wifi && AnsweredProblem(wifi.LastConnectError) is { } problem
             ? $"{problem} {AnsweredRecovery}"
         : null;
@@ -99,6 +110,17 @@ public static class WifiNoAnswer
                 case SocketException or TimeoutException:
                     return false;
             }
+        }
+
+        return false;
+    }
+
+    /// <summary>Whether <paramref name="error"/>, or an exception inside it, is a refused connection.</summary>
+    private static bool IsRefused(Exception error)
+    {
+        for (var ex = error; ex != null; ex = ex.InnerException)
+        {
+            if (ex is SocketException { SocketErrorCode: SocketError.ConnectionRefused }) { return true; }
         }
 
         return false;
