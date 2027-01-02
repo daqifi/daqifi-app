@@ -591,6 +591,20 @@
                                 </StackPanel>
                                 </Border>
 
+                                <!-- YOUR DATA section: for a backup, or to go on at another computer. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="YOUR DATA" Classes="drawerSectionLabel"/>
+                                <TextBlock Text="Your recordings, settings and profiles are in one folder. For a backup, close DAQiFi and copy the folder. To move to another computer, replace the data folder there with your copy. This removes the recordings that were there."
+                                           Classes="appSettingsHelpText"/>
+                                <Button Content="Show data folder"
+                                        Command="{Binding AppSettings.ShowDataFolderCommand}"
+                                        Theme="{StaticResource PillButton}"
+                                        Margin="0,10,0,0"
+                                        Cursor="Hand"/>
+                                </StackPanel>
+                                </Border>
+
                                 <!-- APP LOG section: messages send the user to the app log, and support asks
                                      for it. Nothing is sent from here: it saves a file. -->
                                 <Border Classes="drawerSection">
