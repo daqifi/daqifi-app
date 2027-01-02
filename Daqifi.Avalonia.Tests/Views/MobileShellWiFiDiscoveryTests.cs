@@ -280,6 +280,40 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
     }
 
     /// <summary>
+    /// With WiFi off the result spoke of "this WiFi network", so the user looked for the fault at the device.
+    /// </summary>
+    [Theory]
+    [InlineData(false, "This phone is not on a WiFi network.")]
+    [InlineData(true, "No DAQiFi device found on this WiFi network.")]
+    public async Task A_sweep_that_finds_nothing_says_when_the_phone_is_not_on_WiFi(bool isOnWifi, string start)
+    {
+        var previous = BoardNetwork.Current;
+        BoardNetwork.Current = new PhoneNetwork(isOnWifi);
+        try
+        {
+            var finder = new ScriptedWifiFinder(_ => null);
+            _shell.Discovery.CreateWifiFinder = () => finder;
+
+            _shell.ScanCommand.Execute(null);
+            await _limitClock.ReachTheLimitAsync(_shell.Discovery, finder);
+
+            await Eventually.True(() => { lock (_uiGate) { return !_shell.IsScanning; } }, "The sweep never ended.");
+            lock (_uiGate) { Assert.StartsWith(start, _shell.Status, StringComparison.Ordinal); }
+        }
+        finally
+        {
+            BoardNetwork.Current = previous;
+        }
+    }
+
+    private sealed class PhoneNetwork(bool isOnWifi) : IBoardNetwork
+    {
+        public bool IsOnWifi => isOnWifi;
+
+        public IDisposable Hold() => new CancellationTokenSource();
+    }
+
+    /// <summary>
     /// A sweep that found a device ends at its limit too, and leaves the list for the user to pick
     /// from.
     /// </summary>
@@ -389,7 +423,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.ManualPort = port.ToString();
         await _shell.ManualConnectCommand.ExecuteAsync(null);
         var refusal = _shell.Status;
-        Assert.Contains("connection refused", refusal, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", refusal, StringComparison.Ordinal);
         Assert.True(_shell.IsScanning);
 
         RunPosted(posted);
@@ -432,7 +466,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
             release.TrySetResult();
             await pending.WaitAsync(Wait);
         }
-        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

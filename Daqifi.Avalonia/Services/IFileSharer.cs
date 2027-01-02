@@ -74,6 +74,23 @@ public static class FileSharer
     }
 
     /// <summary>
+    /// Another app gets the file now, so its hour begins now: the file can have waited for the user's choice. It also
+    /// goes when its time is over and the app still runs, because a day of recording can be over 1 GB.
+    /// </summary>
+    /// <param name="path">A file in the folder of its own share.</param>
+    public static void BeginLifetime(string path)
+    {
+        var share = Path.GetDirectoryName(path)!;
+        try { Directory.SetLastWriteTimeUtc(share, DateTime.UtcNow); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* The hand-over tells of a file that is gone. */ }
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(ShareLifetime + TimeSpan.FromMinutes(1));
+            DeleteExpiredShares(Path.GetDirectoryName(share)!, DateTime.UtcNow);
+        });
+    }
+
+    /// <summary>
     /// Deletes each share in <paramref name="shareRoot"/> (a folder per share) that was last written
     /// more than <see cref="ShareLifetime"/> before <paramref name="nowUtc"/>. A newer share stays,
     /// because its receiver can still be reading it. A share that cannot be deleted is left; it

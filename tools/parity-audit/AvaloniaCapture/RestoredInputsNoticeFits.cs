@@ -30,7 +30,7 @@ internal static partial class AvaloniaCapture
             {
                 var device = new PosedSerialDevice { Name = board };
                 for (var i = 0; i < 8; i++) { device.DataChannels.Add(new AnalogChannel(device, new Daqifi.Core.Channel.AnalogChannel(i))); }
-                add.Invoke(notice, [(IStreamingDevice)device, device.DataChannels.ToList()]);
+                add.Invoke(notice, [(IStreamingDevice)device, device.DataChannels.ToList(), (Action)(static () => { })]);
             }
         }
 

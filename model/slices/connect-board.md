@@ -69,7 +69,7 @@ Check a change against each entry.
 | A new board starts with no channel on the computer, and with all analog inputs on the phone | Yes, the code says why (`ConnectDefault`). |
 | After a silence of a stream, the phone gives up earlier than the computer | Yes, the code says why. |
 | The computer connects a USB board again when its cable comes back. The phone does not | Not known: the documents state it and give no reason. |
-| When the board refuses the WiFi connection, the computer says that another app can hold it, and the phone says to check the network. A board that accepts and closes at once gets the same words on both | An accident. It breaks INV-CON-5. |
+| When nothing answers at the WiFi address, both say to check the network, and the list on the computer also says that another app can hold the board. A board that refuses the connection, or accepts and closes at once, gets the same words on both | An accident. It breaks INV-CON-5. |
 | To change a WiFi connection to another address of the same board, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
 
 ## Open Questions

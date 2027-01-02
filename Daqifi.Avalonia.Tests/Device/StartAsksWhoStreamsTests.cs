@@ -155,6 +155,23 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.DoesNotContain(commands, IsStartOrStop);
     }
 
+    /// <summary>One lost answer needs no new connection, so the message says to start again first.</summary>
+    [Fact]
+    public void After_one_lost_answer_the_next_start_works()
+    {
+        var bench = NewBench(ConnectionType.Wifi);
+        bench.Board.IsMute = true;
+        var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+        Assert.Contains("did not start it. Start again. If that fails too", refusal.Message, StringComparison.Ordinal);
+
+        bench.Board.IsMute = false;
+        bench.Device.InitializeStreaming();
+
+        Assert.True(bench.Device.IsStreaming);
+        Assert.Single(bench.EachStart(1));
+        Assert.True(bench.Board.Streams);
+    }
+
     /// <summary>When the board answers again, the next start says what the board said.</summary>
     [Fact]
     public void A_board_that_does_not_answer_is_not_started()
@@ -400,7 +417,8 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         bench.ListensToFrames();
         var frame = Task.Run(() =>
         {
-            SpinWait.SpinUntil(() => bench.Device.IsStreaming, HangGuard);
+            // Core writes on its own thread, later than the device says that it streams.
+            bench.EachStart(1);
             bench.Board.SendsFrames();
         });
 
@@ -408,7 +426,21 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         await frame;
         Assert.True(bench.Device.IsStreaming);
-        Assert.StartsWith("SYSTem:StartStreamData", bench.CommandsSoFar[^1], StringComparison.Ordinal);
+        Assert.StartsWith("SYSTem:StartStreamData", bench.CommandsUntilNow()[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>A board with no input on has nothing to send, so the missing frame means nothing.</summary>
+    [Fact]
+    public void A_board_with_no_input_on_is_not_asked()
+    {
+        using var waits = new FirstFrameWait(1);
+        var bench = NewBench(ConnectionType.Usb);
+        foreach (var channel in bench.Device.DataChannels.Where(channel => channel.IsActive).ToList()) { bench.Device.RemoveChannel(channel); }
+
+        bench.Device.InitializeStreaming();
+
+        Assert.True(bench.Device.IsStreaming);
+        Assert.StartsWith("SYSTem:StartStreamData", bench.CommandsUntilNow()[^1], StringComparison.Ordinal);
     }
 
     /// <summary>A start with no clear "no" goes on, and the warning about a silent device speaks for it.</summary>

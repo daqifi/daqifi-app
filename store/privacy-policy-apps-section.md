@@ -17,11 +17,35 @@ the same change where possible:
 Play and Apple compare the listing, their questionnaire and the policy. If they do not agree, a
 review can stop the release. Issue #487 tracked the policy URL.
 
-## What the text says too much (2027-01-02)
+## What to change with the next edit of the page (2027-01-02)
 
-The app now sends less than the published text says: no serial number, no address of a device, and no
+After 4.3.0 the app sends less than the published text says: no serial number, no address of a device, and no
 name of a profile, device or file (`Daqifi.Desktop.Common/Loggers/PrivateDetails.cs`). The published text stays true
-for older versions. Take these lines out with the next edit of the page and the store answers.
+for older versions. Change these lines together with the store answers, when a stable version after 4.3.0 is out:
+
+| The published text | The new text |
+|---|---|
+| "These can include readings that the application rejected and names you entered, such as the names of profiles or export files;" | "These can include readings that the application rejected;" |
+| "if a DAQiFi device is connected, that device's model, serial number and firmware version;" | "if a DAQiFi device is connected, that device's model and firmware version, how it is connected and how many channels are on;" |
+| "the address on your local network of a DAQiFi device that the application recently connected to ..." (the whole point) | Remove it. |
+| "Names that you give profiles or export files can appear in a report's recent diagnostic messages, so do not put personal information in them ..." (the sentence) | "The applications remove file and folder names, network addresses, serial numbers and the names of devices from a report before they send it. Versions up to 4.3.0 did not." |
+| "Because a report contains the installation identifier, and can contain your DAQiFi device's serial number, reports from one installation can be associated with each other, and a serial number could be matched to a purchase record." | "Because a report contains the installation identifier, reports from one installation can be associated with each other." |
+| "Apart from the DAQiFi device's local address in a crash report, no information about your network ..." | "No information about your network ..." |
+| "To ask us to delete reports, contact us using the details below." | Add before it: "You can turn error reports off in the settings of the application. Then it sends none, and it deletes the reports that still wait for a network connection." Only when a stable version with the switch is out. |
+
+These sentences are wrong for published versions too, so they do not need to wait:
+
+| The published text | The new text |
+|---|---|
+| "**Update checks (Windows and Linux).** When the desktop application is installed with its installer (Windows) or as an AppImage (Linux), it checks ..." and "The macOS, Android and iOS applications do not check for application updates." | "**Update checks (Windows, macOS and Linux).** ... installed with its installer (Windows), from our download or Homebrew (macOS) or as an AppImage (Linux), it checks ..." and "The Android and iOS applications do not check for application updates." The macOS app checks too (`VelopackAppUpdateService`). |
+| "Readings streamed from your DAQiFi device stay on your phone, tablet or computer." | Add after it: "If the backup of your phone or tablet is on (Google or iCloud), it may include the recordings and settings of the application, in your own account." |
+| "Uninstalling the application from a phone or tablet deletes the identifier." | "Uninstalling the application from a phone or tablet deletes the identifier there. If that backup is on, it can bring the identifier back when you install the application again." |
+
+The reason for the last two: the Android app leaves `android:allowBackup` out, and Android then permits the backup
+(seen as `ALLOW_BACKUP` in `dumpsys package` on a Galaxy A16, versions 4.1.1 and 4.4.0). We keep it on, because it
+can take the recordings to a new phone. Google's backup skips all data of the app when it is larger than 25 MB in
+total, so one large recording keeps the small ones and the settings out too. On an iPhone, the user can leave single
+apps out of iCloud. So no text may promise that a backup has the recordings. A real backup and restore was not tried, on Android or on an iPhone.
 
 ## Why the section was rewritten
 

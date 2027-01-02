@@ -60,11 +60,10 @@ public static class FirmwareUpdateMessages
     {
         Pic32FlashCondition.ProgrammedNotConfirmed =>
             "The new firmware was already installed when you canceled the update. If the device is not in " +
-            "the list of devices, power-cycle it (unplug and replug its USB cable), then connect it again.",
+            "the list of devices, it needs a restart. " + DeviceRestart.Steps,
         Pic32FlashCondition.NotChanged =>
             "The firmware update was canceled. The firmware on the device did not change, but the device can " +
-            "still be in firmware mode. To use it again, power-cycle it (unplug and replug its USB cable), " +
-            "then connect it again.",
+            "still be in firmware mode. " + DeviceRestart.Steps,
         Pic32FlashCondition.CleanBootloader =>
             "The firmware update was canceled after the old firmware was erased, so the device has no " +
             "firmware now. It stays in firmware mode. Install the firmware again from the Firmware tab of " +
@@ -130,11 +129,10 @@ public static class FirmwareUpdateMessages
     {
         FirmwareUpdateState.ReconnectingAfterFlash =>
             "The firmware of the WiFi module was already installed when you canceled the update. If the device " +
-            "does not connect, power-cycle it (unplug and replug its USB cable).",
+            "does not connect, it needs a restart. " + DeviceRestart.Steps,
         FirmwareUpdateState.Programming =>
             "You canceled the update while the app wrote the firmware of the WiFi module, so that firmware can " +
-            "be incomplete. Power-cycle the device (unplug and replug its USB cable), connect it again, then " +
-            "start the update again.",
+            "be incomplete. " + DeviceRestart.Steps + " After that, start the update again.",
         _ =>
             "You canceled the update before the app wrote the firmware of the WiFi module, so that firmware did " +
             "not change.",

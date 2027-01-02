@@ -13,8 +13,8 @@ namespace Daqifi.Avalonia;
 /// </summary>
 internal sealed class UpdateChannelSource(string repository, Func<bool> receivesBetas) : IUpdateSource
 {
-    private readonly GithubSource _stable = new(repository, accessToken: null, prerelease: false);
-    private readonly GithubSource _betas = new(repository, accessToken: null, prerelease: true);
+    private readonly GithubSource _stable = new(repository, accessToken: null, prerelease: false, new UpdateDownloader());
+    private readonly GithubSource _betas = new(repository, accessToken: null, prerelease: true, new UpdateDownloader());
 
     // The source of the last check. A download goes through it, so the setting changing between
     // the check and the download does not matter.

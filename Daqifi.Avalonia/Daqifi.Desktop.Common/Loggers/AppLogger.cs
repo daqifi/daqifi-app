@@ -5,6 +5,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Net.Http;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Daqifi.Desktop.Common.Loggers;
@@ -112,6 +113,13 @@ public class AppLogger : IAppLogger
         .GetCustomAttributes<AssemblyMetadataAttribute>()
         .FirstOrDefault(a => a.Key == key)?.Value;
 
+    /// <summary>
+    /// The first line of each run. Without it a log that a customer sends names neither the version nor the system,
+    /// and both change between two runs in one file.
+    /// </summary>
+    internal static string StartLine() =>
+        $"DAQiFi {AppVersion.Informational} started on {RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture})";
+
     private static bool IsRunningInTestEnvironment()
     {
         try
@@ -184,6 +192,7 @@ public class AppLogger : IAppLogger
         LogManager.Configuration = config;
 
         _logger = LogManager.GetCurrentClassLogger();
+        _logger.Info(StartLine());
 
         // Step 6. Start the error reports, unless the user turned them off.
         Reports = ReportsFor(StartSentry);

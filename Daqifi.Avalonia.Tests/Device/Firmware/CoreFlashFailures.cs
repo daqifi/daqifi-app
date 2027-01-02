@@ -37,8 +37,12 @@ internal static class CoreFlashFailures
 
     /// <summary>The text for a programmed-and-verified flash whose device did not come back.</summary>
     internal const string InstalledText =
-        "Firmware was installed successfully, but the device did not return to normal mode on its " +
-        "own. Please power-cycle the device (unplug and replug its USB cable), then reconnect.";
+        "Firmware was installed successfully, but the device did not return to normal mode on its own. " + RestartText;
+
+    /// <summary>A device with a battery runs on without its cable, so "unplug and replug" did not restart it.</summary>
+    internal const string RestartText =
+        "To restart the device, unplug its USB cable. If its white light still blinks, it runs on its battery: hold the " +
+        "power button for 6 seconds. Then plug it in or switch it on, and connect to it again.";
 
     /// <summary>
     /// The case for <paramref name="condition"/>. A condition that a later Core adds has no case, and

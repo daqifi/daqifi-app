@@ -114,12 +114,15 @@ public sealed class ProfileChannelSettingsTests : IDisposable
         {
             var path = LoggingManager.Instance.ProfilesFilePath;
             var document = XDocument.Load(path);
-            edit(document.Descendants("Profile").Single(p => (Guid)p.Element("ProfileID")! == profile.ProfileId));
+            edit(ElementOf(profile, document));
             document.Save(path);
         }
         LoggingManager.Instance.LoadProfilesFromXml();
         return LoggingManager.Instance.SubscribedProfiles.Single(p => p.ProfileId == profile.ProfileId);
     }
+
+    private static XElement ElementOf(Profile profile, XDocument document) =>
+        document.Descendants("Profile").Single(p => (Guid)p.Element("ProfileID")! == profile.ProfileId);
 
     private Task Activate(Profile profile) => _pane.ActivateProfileCommand.ExecuteAsync(profile);
 
@@ -206,7 +209,8 @@ public sealed class ProfileChannelSettingsTests : IDisposable
         AssertSettings(device.DataChannels[1], "Oven", "x * 100", true, DataSample.FormatColor(Purple)!);
         Assert.Equal(string.Empty, _pane.DrawerError);
         Assert.True(LoggingManager.Instance.UpdateProfileInXml(profile));
-        Assert.DoesNotContain("<Settings", File.ReadAllText(LoggingManager.Instance.ProfilesFilePath), StringComparison.Ordinal);
+        // Only this profile: the file also has the ones that other tests of the run left.
+        Assert.Empty(ElementOf(profile, XDocument.Load(LoggingManager.Instance.ProfilesFilePath)).Descendants("Settings"));
     }
 
     /// <summary>

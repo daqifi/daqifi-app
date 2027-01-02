@@ -80,8 +80,8 @@ public sealed class MobileShellConnectFailureTests : IDisposable
 
         Assert.False(_shell.IsConnected);
         Assert.Equal(
-            $"Could not connect to 127.0.0.1:{port} — connection refused. " +
-            "Make sure that both devices are on the same WiFi network.",
+            $"Could not connect to 127.0.0.1:{port}. The network works, but the address refused the connection. " +
+            "The device can still be starting, or it has a different address now. Wait 1 minute, scan again, and connect.",
             _shell.Status);
         Assert.DoesNotContain("log", _shell.Status, StringComparison.OrdinalIgnoreCase);
     }

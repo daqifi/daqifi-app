@@ -94,7 +94,7 @@ public sealed partial class RecordedLabViewModel
     {
         Range = triggers.Samples.Count == 0 ? string.Empty : RangeOf(triggers.Samples.Count, triggers.Samples.FirstTicks, triggers.Samples.LastTicks);
         Warning = triggers.IsCut
-            ? $"These are only the first {triggers.Places.Count.ToString("N0", CultureInfo.CurrentCulture)} triggers. Zoom in on the rest to see them."
+            ? $"Only the first {triggers.Places.Count.ToString("N0", CultureInfo.CurrentCulture)} triggers. Zoom in on the rest."
             : string.Empty;
     }
 

@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Core.Firmware;
 using Daqifi.Desktop.Device.Firmware;
 using Xunit;
@@ -150,7 +151,7 @@ public class FirmwareFailureClassifierTests
             FirmwareUpdateState.ReconnectingAfterFlash);
 
         Assert.StartsWith("WiFi firmware was installed successfully", message, StringComparison.Ordinal);
-        Assert.Contains("power-cycle", message, StringComparison.Ordinal);
+        Assert.EndsWith(CoreFlashFailures.RestartText, message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -161,7 +162,7 @@ public class FirmwareFailureClassifierTests
 
         Assert.StartsWith("Firmware was installed successfully", message, StringComparison.Ordinal);
         Assert.DoesNotContain("WiFi", message, StringComparison.Ordinal);
-        Assert.Contains("power-cycle", message, StringComparison.Ordinal);
+        Assert.EndsWith(CoreFlashFailures.RestartText, message, StringComparison.Ordinal);
     }
 
     [Fact]

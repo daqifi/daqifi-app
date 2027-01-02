@@ -435,12 +435,15 @@ public sealed partial class RecordingComparison : ObservableObject
             if (_comparedDetailCts != cts) { return; }
 
             _comparedDetailCts = null;
+            if (detail is not null)
+            {
+                _comparedDetail = detail;
+                PlaceLines(from + _comparisonShift, to + _comparisonShift);
+                if (_plot.Buckets is null) { RefreshChanges(); }
+                _plot.Model?.InvalidatePlot(true);
+            }
+            // Last: who waits for the read wants to see its samples.
             IsReadingComparison = false;
-            if (detail is null) { return; }
-            _comparedDetail = detail;
-            PlaceLines(from + _comparisonShift, to + _comparisonShift);
-            if (_plot.Buckets is null) { RefreshChanges(); }
-            _plot.Model?.InvalidatePlot(true);
         });
     }
 
