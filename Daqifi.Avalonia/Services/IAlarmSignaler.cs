@@ -25,6 +25,9 @@ public interface IAlarmSignaler
     /// <summary>Where the user allows the notifications after the system refused them.</summary>
     string RefusedText { get; }
 
+    /// <summary>Opens the page of the system for <see cref="RefusedText"/>. Null where the app can't; then no button shows.</summary>
+    Action? OpenSettings => null;
+
     void PlaySound();
 
     /// <summary>
