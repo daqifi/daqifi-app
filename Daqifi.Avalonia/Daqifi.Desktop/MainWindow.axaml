@@ -599,6 +599,25 @@
                                 <Border Classes="drawerSection">
                                     <local:AssistantSettingsView DataContext="{Binding Assistant}"/>
                                 </Border>
+
+                                <!-- ERROR REPORTS: the user's choice, kept by ErrorReports. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="ERROR REPORTS" Classes="drawerSectionLabel"/>
+                                <ToggleSwitch Classes="drawerToggle"
+                                              OnContent="Send error reports"
+                                              OffContent="Send error reports"
+                                              AutomationProperties.Name="Send error reports"
+                                              IsChecked="{Binding AppSettings.SendsErrorReports, Mode=TwoWay}"/>
+                                <TextBlock Text="{Binding AppSettings.ErrorReportsHelp}"
+                                           Classes="appSettingsHelpText"/>
+                                <TextBlock Text="{Binding AppSettings.ErrorReportsProblem}"
+                                           Classes="appSettingsHelpText"
+                                           Foreground="{DynamicResource StatusAmber}"
+                                           IsVisible="{Binding AppSettings.ErrorReportsProblem, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"/>
+                                </StackPanel>
+                                </Border>
+
                                 <!-- APP LOG section: messages send the user to the app log, and support asks
                                      for it. Nothing is sent from here: it saves a file. -->
                                 <Border Classes="drawerSection">

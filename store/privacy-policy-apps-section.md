@@ -31,6 +31,7 @@ for older versions. Change these lines together with the store answers, when a s
 | "Names that you give profiles or export files can appear in a report's recent diagnostic messages, so do not put personal information in them ..." (the sentence) | "The applications remove file and folder names, network addresses, serial numbers and the names of devices from a report before they send it. Versions up to 4.3.0 did not." |
 | "Because a report contains the installation identifier, and can contain your DAQiFi device's serial number, reports from one installation can be associated with each other, and a serial number could be matched to a purchase record." | "Because a report contains the installation identifier, reports from one installation can be associated with each other." |
 | "Apart from the DAQiFi device's local address in a crash report, no information about your network ..." | "No information about your network ..." |
+| "To ask us to delete reports, contact us using the details below." | Add before it: "You can turn error reports off in the settings of the application. Then it sends none, and it deletes the reports that still wait for a network connection." Only when a stable version with the switch is out. |
 
 These sentences are wrong for published versions too, so they do not need to wait:
 

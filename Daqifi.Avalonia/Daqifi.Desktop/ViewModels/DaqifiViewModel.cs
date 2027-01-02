@@ -823,7 +823,14 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         if (value)
         {
             CloseDrawersExcept(nameof(IsAppSettingsOpen));
+            AppSettings.FollowErrorReports();
         }
+    }
+
+    /// <summary>The user comes back to the window, maybe from another running copy of the app.</summary>
+    internal void OnWindowActivated()
+    {
+        if (IsAppSettingsOpen) { AppSettings.FollowErrorReports(); }
     }
 
     /// <summary>Clears every right-side panel flag but <paramref name="keep"/>.</summary>

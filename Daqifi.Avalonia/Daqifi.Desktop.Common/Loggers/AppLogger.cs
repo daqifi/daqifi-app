@@ -3,6 +3,7 @@ using NLog.Config;
 using NLog.Targets;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
+using System.Net.Http;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
@@ -15,7 +16,6 @@ public class AppLogger : IAppLogger
     // Qualified: in the merged single assembly the `Daqifi.Desktop.Logger` namespace
     // (upstream Loggers files) shadows NLog.Logger from any Daqifi.Desktop.* scope.
     private readonly NLog.Logger? _logger;
-    private IDisposable? _sentryDisposable;
     private static readonly bool IsTestMode = IsRunningInTestEnvironment();
 
     /// <summary>How long <see cref="Shutdown"/> waits for pending reports to be sent.</summary>
@@ -34,6 +34,9 @@ public class AppLogger : IAppLogger
     #endregion
 
     public static AppLogger Instance { get; } = new();
+
+    /// <summary>The user's choice about error reports.</summary>
+    internal ErrorReports Reports { get; }
 
     // Not empty by mistake. Without a static constructor, the runtime may run the initializers above
     // before the first use. Precompiled (AOT) code does: it runs them when a method that contains a
@@ -140,7 +143,7 @@ public class AppLogger : IAppLogger
         {
             // In test mode, don't initialize real logging
             _logger = null;
-            _sentryDisposable = null;
+            Reports = ReportsFor(() => null);
             return;
         }
 
@@ -191,6 +194,27 @@ public class AppLogger : IAppLogger
         _logger = LogManager.GetCurrentClassLogger();
         _logger.Info(StartLine());
 
+        // Step 6. Start the error reports, unless the user turned them off.
+        Reports = ReportsFor(StartSentry);
+        Reports.Start();
+        if (!Reports.IsOn) { _logger.Info("Error reports are off, as chosen in the settings"); }
+    }
+
+    private static ErrorReports ReportsFor(Func<IDisposable?> start)
+    {
+        // With an unusable DAQIFI_DATA_DIR the app stops soon. The choice is then the one in the usual folder.
+        var folder = AppDataPaths.DataDirectoryFault is null ? AppDataPaths.DataDirectory : AppDataPaths.DefaultDataDirectory();
+        List<string> waiting = [AppDataPaths.SentryCacheDirectory];
+        // Apple's part of Sentry keeps its crashes in a folder of its own.
+        if (OperatingSystem.IsIOS())
+        {
+            waiting.Add(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.InternetCache), "io.sentry"));
+        }
+        return new ErrorReports(Path.Combine(folder, "ErrorReportsOff.txt"), waiting, start);
+    }
+
+    private IDisposable? StartSentry()
+    {
         // Step 6. Initialize Sentry SDK — explicit CaptureException calls in Error() are the
         // sole capture path; SentryTarget is intentionally omitted to avoid double-reporting.
         var dsn = ResolveSentryDsn();
@@ -204,8 +228,8 @@ public class AppLogger : IAppLogger
 
         if (string.IsNullOrWhiteSpace(dsn))
         {
-            _logger.Warn("No Sentry DSN resolved — Sentry error reporting is disabled");
-            return;
+            _logger?.Warn("No Sentry DSN resolved — Sentry error reporting is disabled");
+            return null;
         }
 
         // Init is guarded because it now writes to the filesystem, and this constructor runs
@@ -222,14 +246,14 @@ public class AppLogger : IAppLogger
         try
         {
             Daqifi.Avalonia.Services.StartupTimeline.Mark("AppLogger: NLog ready, Sentry start");
-            _sentryDisposable = InitializeSentry(
+            return InitializeSentry(
                 options => ConfigureSentryOptions(options, dsn, version),
-                ex => _logger.Warn(ex, "No folder for error reports that wait for the network — they are sent at once or not at all"));
+                ex => _logger?.Warn(ex, "No folder for error reports that wait for the network — they are sent at once or not at all"));
         }
         catch (Exception ex)
         {
-            _sentryDisposable = null;
-            _logger.Warn(ex, "Sentry initialisation failed — error reporting is disabled, logging continues");
+            _logger?.Warn(ex, "Sentry initialisation failed — error reporting is disabled, logging continues");
+            return null;
         }
     }
 
@@ -285,8 +309,9 @@ public class AppLogger : IAppLogger
         options.SendDefaultPii = false;
         // The last thing every event and every breadcrumb passes through, so no call site has
         // to remember (#366). See ScrubAccountNames for what each hook can and cannot reach.
-        options.SetBeforeSend(ScrubAccountNames);
-        options.SetBeforeBreadcrumb(ScrubAccountNames);
+        options.SetBeforeSend(problem => ErrorReports.AreOff ? null : ScrubAccountNames(problem));
+        options.SetBeforeBreadcrumb(step => ErrorReports.AreOff ? null : ScrubAccountNames(step));
+        options.CreateHttpMessageHandler = () => new ErrorReports.Gate(new HttpClientHandler());
         // Persist envelopes to disk so an event survives having nowhere to send it.
         //
         // This is not a nicety on mobile: a DAQiFi is usually reached over its own soft-AP
@@ -297,7 +322,7 @@ public class AppLogger : IAppLogger
         // taking its breadcrumb trail with it, which is precisely the activity this app
         // exists for. With one, the same probe landed on disk and was delivered on the next
         // run once the phone was back on a routable network.
-        options.CacheDirectoryPath = AppDataPaths.SentryCacheDirectory;
+        options.CacheDirectoryPath = ErrorReports.IsLink(AppDataPaths.SentryCacheDirectory) ? null : AppDataPaths.SentryCacheDirectory;
         // Zero, not the SDK's 1s default: any positive value makes Init block the calling
         // thread on a flush attempt, and it waits out the FULL timeout when there is no
         // route — which is exactly the state of a phone still on the soft-AP with a backlog
@@ -646,7 +671,7 @@ public class AppLogger : IAppLogger
     public void Shutdown(SessionEndStatus status)
     {
         EndSentrySession(status, ShutdownFlushTimeout);
-        _sentryDisposable?.Dispose();
+        Reports.Dispose();
     }
 
     /// <summary>

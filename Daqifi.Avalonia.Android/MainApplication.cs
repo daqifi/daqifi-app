@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Common.Loggers;
 using Android.App;
 using Android.Content;
 using Android.Runtime;
@@ -100,10 +101,19 @@ public class MainApplication : AvaloniaAndroidApplication<App>
         // reason. NEW_TASK, because the application context has no task of its own to start it in.
         WifiSettings.Open = () => StartActivity(
             new Intent(global::Android.Provider.Settings.ActionWifiSettings).AddFlags(ActivityFlags.NewTask));
+        // The Java part of Sentry catches the crashes of Android itself, and .NET can't stop them from the shared library.
+        PlatformReports.Stop = StopJavaReports;
         ScreenReaderNodes.KeepNames();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia start");
         base.OnCreate();
         StartupTimeline.Mark("MainApplication.OnCreate: Avalonia started");
+    }
+
+    private static void StopJavaReports()
+    {
+        var sentry = JNIEnv.FindClass("io/sentry/Sentry");
+        try { JNIEnv.CallStaticVoidMethod(sentry, JNIEnv.GetStaticMethodID(sentry, "close", "()V")); }
+        finally { JNIEnv.DeleteGlobalRef(sentry); }
     }
 
     protected override AppBuilder CustomizeAppBuilder(AppBuilder builder)
