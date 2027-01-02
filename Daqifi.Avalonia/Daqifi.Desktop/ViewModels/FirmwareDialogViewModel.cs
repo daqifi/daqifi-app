@@ -1,4 +1,5 @@
 using Daqifi.Core.Firmware;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Helpers;
@@ -235,6 +236,9 @@ public partial class FirmwareDialogViewModel : ObservableObject
         !IsFirmwareUploading
         && (!string.IsNullOrWhiteSpace(FirmwareFilePath) || SelectedFirmware != null);
 
+    /// <summary>A computer that falls asleep during a flash leaves a board without firmware.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
     [RelayCommand(CanExecute = nameof(CanUploadFirmware))]
     private async Task UploadFirmware()
     {
@@ -258,6 +262,8 @@ public partial class FirmwareDialogViewModel : ObservableObject
         // Lease the device from the watcher for the duration of the flash. Acquired just before the flash
         // (after any download) and released in the finally so discovery/holds always recover.
         IAsyncDisposable? flashLease = null;
+
+        using var awake = KeepAwake.Hold();
 
         // As in the device drawer's update: Core reports what a canceled flash left on the device only
         // in the last state event of the run.

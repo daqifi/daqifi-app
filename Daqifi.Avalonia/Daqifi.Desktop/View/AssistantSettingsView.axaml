@@ -1,0 +1,67 @@
+<UserControl x:Class="Daqifi.Desktop.View.AssistantSettingsView"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:assistant="using:Daqifi.Desktop.Assistant"
+             x:DataType="assistant:AssistantViewModel"
+             x:CompileBindings="True">
+    <StackPanel>
+        <TextBlock Text="AI ASSISTANT (BETA)" Classes="drawerSectionLabel"/>
+
+        <Grid ColumnDefinitions="*,Auto">
+            <TextBlock Text="LET AN ASSISTANT CONNECT" Classes="drawerRowLabel"/>
+            <ToggleSwitch Grid.Column="1"
+                          Classes="drawerToggle"
+                          AutomationProperties.Name="Let an AI assistant connect"
+                          IsChecked="{Binding IsAllowed, Mode=TwoWay}"/>
+        </Grid>
+        <TextBlock Classes="appSettingsHelpText"
+                   Text="Claude or another assistant on this computer can then see your channels and recordings, and run tests for you. What it reads goes to the service behind that assistant. The app asks you before it switches an output or deletes something."/>
+
+        <StackPanel IsVisible="{Binding IsAllowed}" Margin="0,16,0,0">
+            <TextBlock Text="CLAUDE CODE" Classes="drawerRowLabel"/>
+            <TextBlock Text="Run this one time in a terminal:" Classes="appSettingsHelpText"/>
+            <TextBox x:Name="ClaudeCodeText"
+                     Text="{x:Static assistant:AssistantViewModel.ClaudeCodeSetup}"
+                     IsReadOnly="True"
+                     TextWrapping="Wrap"
+                     FontFamily="{DynamicResource MonoFontFamily}"
+                     FontSize="11"
+                     Margin="0,8,0,0"
+                     AutomationProperties.Name="Command for Claude Code"/>
+            <Button x:Name="CopyClaudeCode" Content="COPY COMMAND" Theme="{StaticResource PillButton}"
+                    HorizontalAlignment="Left" Margin="0,8,0,16" Click="OnCopyClaudeCode"/>
+
+            <TextBlock Text="CLAUDE DESKTOP AND OTHERS" Classes="drawerRowLabel"/>
+            <TextBlock Classes="appSettingsHelpText"
+                       Text="Put this in the file with the MCP servers of your assistant, and restart it. In Claude Desktop: Settings > Developer > Edit Config."/>
+            <TextBox x:Name="JsonText"
+                     Text="{x:Static assistant:AssistantViewModel.JsonSetup}"
+                     IsReadOnly="True"
+                     AcceptsReturn="True"
+                     TextWrapping="Wrap"
+                     FontFamily="{DynamicResource MonoFontFamily}"
+                     FontSize="11"
+                     Margin="0,8,0,0"
+                     AutomationProperties.Name="Settings for other assistants"/>
+            <Button x:Name="CopyJson" Content="COPY SETTINGS" Theme="{StaticResource PillButton}"
+                    HorizontalAlignment="Left" Margin="0,8,0,0" Click="OnCopyJson"/>
+        </StackPanel>
+
+        <StackPanel IsVisible="{Binding HasLines}" Margin="0,16,0,0">
+            <TextBlock Text="WHAT IT DID" Classes="drawerRowLabel"/>
+            <ScrollViewer MaxHeight="180" Margin="0,6,0,0" HorizontalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Lines}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="x:String">
+                            <TextBlock Text="{Binding}"
+                                       FontSize="{DynamicResource FontSizeSmall}"
+                                       Foreground="{DynamicResource TextSecondary}"
+                                       TextWrapping="Wrap"
+                                       Margin="0,0,12,4"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </ScrollViewer>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

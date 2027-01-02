@@ -21,15 +21,16 @@ without the app. Tools that do the same thing have the same name in both.
 
 - INV-AI-1 — No assistant can connect until the person turns this on in the settings of the app. It is off at first.
 - INV-AI-2 — Only a program of the same user on the same computer can connect. The app opens no port in the network. The app has no model and no account, and sends nothing to an assistant that did not ask.
-- INV-AI-3 — While an assistant is connected, each page of the app shows its name, what it does now, and STOP.
+- INV-AI-3 — While an assistant is connected, each page of the app shows its name, what it does now, and STOP. When the assistant is gone and a test that it started still runs, they stay until the test ends.
 - INV-AI-4 — STOP works at once and without a question. It ends the connection, ends what the assistant started, puts the outputs that it switched to their level for the end, and turns the access off until the person turns it on again. A recording of the person goes on. What was recorded is saved.
-- INV-AI-5 — The app asks the person before an assistant switches an output, deletes something, replaces something that the person made, or ends a recording that the person started. The question has the channel, the level, the time or the name that it is about. No answer is a no.
+- INV-AI-5 — The app asks the person before an assistant switches an output, deletes something, replaces something that the person made, or ends a recording that the person started. The question has the board and the channel, the level, the time or the name that it is about. No answer is a no.
 - INV-AI-6 — An assistant cannot update firmware or change network settings. It can open that page, and the person does the rest.
-- INV-AI-7 — A yes is for the work in the question, one time. A test with several steps has one question, which shows each step. The app does no step that the question did not show.
+- INV-AI-7 — A yes is for the work in the question, one time. A test with several steps has one question, which shows each step. The app does no step that the question did not show. It is for the board that was connected when the app asked: with another board in its place nothing starts.
 - INV-AI-8 — An assistant reads the recordings and never changes the samples. What it reads has the unit, the gaps, and if the recording is complete.
-- INV-AI-9 — The app decides if a test passes, with the rules of its own test report, and the person sees the same result in the app. A limit that could not be checked, or a test that ended early, is "incomplete", which is not a pass. The assistant also hears where samples are missing.
+- INV-AI-9 — The app decides if a test passes, with the rules of its own test report, and the person sees the same result in the app. A limit that could not be checked, or a test that ended early, is "incomplete", which is not a pass. The recording keeps that its test ended early, so the person sees the same when they open it later. The assistant also hears where samples are missing.
 - INV-AI-10 — The assistant hears what happened and not what it asked for: done, declined, stopped by the person, still running, or failed with the reason. When an output could not be reached, the app says to both that it can still be on.
 - INV-AI-11 — The app keeps its own rules for an assistant too: INV-REC-1 to 13 and INV-OUT-1 hold for what it starts.
+- INV-AI-12 — A command that the app sent is no proof. An output has a level when its board says so, in the stream or as the answer to a question. A level that the board measured before the command does not count, however late it arrives. An old firmware that replies that it does not know the question got the commands before it, so that counts too. Without that, the app says to the person and to the assistant that it can still be on, and shows its level as UNKNOWN. The level for the end goes out at the time that the question showed, and the app waits for the answer after that, also when the level stays the same. A test is "incomplete" when a board sends nothing for 5 seconds or at its end, when a board does not confirm a step or the end, and when the recording has one of the inputs for a shorter time than the test. To read an output back, the app turns it on as a channel. It switches nothing during a recording in which it cannot do that. A step that holds for less than a second, or for less than three samples, is refused: the board could not confirm it in time. For each step, the answer to the assistant has the time when the app sent the command and the time when the recording shows the level. Over WiFi the second one can be more than a second later.
 
 ## What an assistant may do
 
@@ -61,8 +62,19 @@ Check a change against each entry.
 | The question shows | The person says no | Start nothing. Tell the assistant that the person declined. |
 | The question shows | Nobody is there | After two minutes the question goes away. Start nothing. |
 | The test runs, DIO1 is HIGH | The person presses STOP | Set DIO1 to its level for the end, save the recording, and end the connection. |
+| The question shows | Another board with the same name takes the place of the board | Start nothing, also after a yes. Tell the assistant that the boards changed. |
+| The test runs, each value is in its limits | The person presses STOP | The result is "incomplete" for the assistant, and in Logged Data each time that the person opens the recording. |
+| A test records on board A and DIO1 of board B is HIGH | Board B is lost | End the test. The result is "incomplete", and the app says that DIO1 can still be HIGH. |
+| A test records on board A, DIO1 of board B is HIGH, and no step comes for a long time | Board B is silent, and the app still calls it connected | End the test after 5 seconds without data. The result is "incomplete", and the app says that DIO1 can still be HIGH. |
+| The app is busy, and a step is more than one second late | The step would come | Do not do it. End the test as "incomplete". |
+| The test runs, DIO1 is HIGH | The app has an error | Set DIO1 to its level for the end, save the recording, and tell the assistant that the test ended early. |
 | The test runs, DIO1 is HIGH | The cable comes out | Say in the app and to the assistant that DIO1 can still be HIGH. The result is "incomplete". |
+| The test runs, DIO1 is HIGH | The USB port loses its power and the app still calls the board connected | Each later step gets no answer. End the test as "incomplete", and say in the app and to the assistant that DIO1 can still be HIGH. |
+| DIO1 is HIGH, the board is silent | STOP | Send the level for the end at once. When the board does not confirm it in 8 seconds, say in the app that DIO1 can still be HIGH. |
+| No test runs | The assistant switches DIO1, and the board does not confirm it | Tell the assistant that DIO1 can have either level. Do not say that it switched. |
+| The test switched DIO1, and the board did not confirm it yet | Something else switches DIO1 | End the test as "incomplete": nobody knows if DIO1 had the level of the step. |
 | The test runs | The program of the assistant closes | Finish the test that the person allowed, save it, and set the outputs to their level for the end. |
+| The program of the assistant closed, its test runs, DIO1 is HIGH | The person presses STOP | Set DIO1 to its level for the end, save the recording, and turn the access off. |
 | An assistant switched DIO1 and no test runs | The program of the assistant closes | Set DIO1 to its level for the end. |
 | DIO1 is an input | The assistant wants to switch it | Refuse, and say that only the person can make it an output. |
 | The person switched DIO1 after the assistant did | STOP | Leave DIO1 as the person set it. |

@@ -15,6 +15,9 @@ public interface IBoardNetwork
 {
     /// <summary>Prefers WiFi for the sockets that the app opens until the result is disposed.</summary>
     IDisposable Hold();
+
+    /// <summary>False only when the phone knows that it is not in a WiFi network.</summary>
+    bool IsOnWifi => true;
 }
 
 /// <summary>

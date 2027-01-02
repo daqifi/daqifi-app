@@ -160,6 +160,12 @@ public class LoggingSession : ObservableObject
     /// </summary>
     public string? Marks { get; set; }
 
+    /// <summary>
+    /// Why the test that made this recording ended before its time, for the user. Null for a test that ran to its end and for
+    /// a recording without one. A part of a test is no pass, also when somebody opens it later. Downstream addition.
+    /// </summary>
+    public string? TestEndedEarly { get; set; }
+
     /// <summary>The database does not have <see cref="Marks"/>, because its last write failed. Downstream addition.</summary>
     [System.ComponentModel.DataAnnotations.Schema.NotMapped]
     public bool HasUnsavedMarks { get; internal set; }
