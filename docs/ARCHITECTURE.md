@@ -156,7 +156,7 @@ folder in the local application data of the user.
 | `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings, the inputs that were on |
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
-| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json` | the class with the same purpose |
+| `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json`, `Assistant.json` | the class with the same purpose |
 | `Logs/DAQifiAppLog.log` | `AppLogger` |
 
 **Set `DAQIFI_DATA_DIR` to an empty folder when you run the app for a test.** Use a full path.
@@ -275,4 +275,5 @@ missing part is there:
 | Messages in the bell | `NotificationCenter`, `MobileNotificationsViewModel` |
 | Firmware update, app update | `FirmwareUpdateViewModel` (what the user sees), `FirmwareUpdateCoordinator`, `AppUpdateViewModel`, `VelopackAppUpdateService` |
 | Colours, fonts and sizes | `DesignTokens.axaml`, `FontScale` |
+| What an AI assistant can do in the app | `AssistantToolList` (the names and texts), `AssistantTools` (the work), `AssistantViewModel` (the switch, the questions, STOP). An assistant starts the app with `--assistant`: `AssistantProgram` speaks MCP, `AssistantLink` and `AssistantServer` connect it to the app that runs, over a named pipe. Rules: `model/slices/connect-assistant.md` |
 | A platform function on a phone | the interface in `Daqifi.Avalonia/Services`, and its class in the head |

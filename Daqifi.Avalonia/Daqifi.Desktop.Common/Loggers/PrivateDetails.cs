@@ -56,7 +56,7 @@ internal static class PrivateDetails
     /// <summary>The files that the app names itself. Each one in full: a user's file can begin like them.</summary>
     private static readonly HashSet<string> OwnFileNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "DAQiFiDatabase.db", "DAQifiAppLog.log", "DAQifiConfiguration.xml", "DAQifiProfilesConfiguration.xml",
+        "Assistant.json", "DAQiFiDatabase.db", "DAQifiAppLog.log", "DAQifiConfiguration.xml", "DAQifiProfilesConfiguration.xml",
         "ExportChoices.xml", "LimitTests.json", "LiveGraphSettings.txt", "ManualConnection.xml", "SdCardLogChannels.txt",
         "SignalLab.json", "SignalLabRecordings.json", "ThirdPartyNotices.txt", "window-placement.json",
     };

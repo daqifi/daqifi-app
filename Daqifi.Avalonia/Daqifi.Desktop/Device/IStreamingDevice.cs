@@ -430,8 +430,22 @@ public interface IStreamingDevice : INotifyPropertyChanged
     long ReceivedStreamFrameCount => 0;
 
     /// <summary>
-    /// True when this device sends nothing although it must: an input is on in this stream, and no frame came for 1 s
-    /// (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
+    /// The levels in the last stream frame that had them, outputs too. Null before the first one. A board sends them only
+    /// while one of its digital channels is on.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    BoardLevels? StreamedLevels => null;
+
+    /// <summary>
+    /// The time of the frame in which this digital pin changed to the level that it has in <see cref="StreamedLevels"/>, or of
+    /// the first frame of the stream. On the clock of the samples. Null without a frame.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    DateTime? StreamedLevelSince(int pin) => null;
+
+    /// <summary>
+    /// True when this device sends nothing although it must: a channel is on in this stream, an input or an output, and no
+    /// frame came for 1 s (longer at a slow rate). A dead link takes commands without an error, so nobody knows if the board gets one now.
     /// After a stop it stays as it was at the stop.
     /// </summary>
     // Downstream-only: no upstream counterpart.

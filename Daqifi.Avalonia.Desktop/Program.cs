@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Avalonia;
 using Daqifi.Avalonia.Services;
+using Daqifi.Desktop.Assistant;
 using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
@@ -17,9 +18,18 @@ internal static class Program
         // An update of this install is under way, and the updater would close this copy with
         // whatever it does (#509), so it stops here, before any work starts. First, and apart from
         // any updater setup below, which can fail: the note is all it needs. Hook runs pass.
+        var isAssistant = args.Contains(AssistantEndpoint.Argument, StringComparer.Ordinal);
         if (PendingUpdateCheck(args) is { } pending)
         {
-            SayUpdateInProgress(pending.Message);
+            if (isAssistant) { Console.Error.WriteLine(pending.Message); }
+            else { SayUpdateInProgress(pending.Message); }
+            return;
+        }
+
+        // No window and no update for this one: an AI assistant started it, to reach the app that runs.
+        if (isAssistant)
+        {
+            AssistantProgram.RunAsync().GetAwaiter().GetResult();
             return;
         }
 
