@@ -1,3 +1,4 @@
+using System.Text.RegularExpressions;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Common.Loggers;
@@ -75,6 +76,23 @@ public class PrivateDetailsTests
         Assert.Equal(
             "Could not apply the remembered rate to <device>. See plan Q.",
             PrivateDetails.Remove($"Could not apply the remembered rate to {device.LogName()}. See plan Q."));
+    }
+
+    /// <summary>
+    /// A message of the log names a device with <c>LogName()</c>. <c>Name</c>, <c>DeviceDisplayName</c> and
+    /// <c>ShortLabel</c> can be a name of one character, which the filter can't find in a text.
+    /// </summary>
+    [Fact]
+    public void No_message_of_the_log_has_the_plain_name_of_a_device()
+    {
+        var root = Path.Combine(BindingFacts.RepoRoot(), "Daqifi.Avalonia");
+        var plain = Directory.EnumerateFiles(root, "*.cs", SearchOption.AllDirectories)
+            .Where(file => !Path.GetRelativePath(root, file).Split(Path.DirectorySeparatorChar).Any(part => part is "obj" or "bin"))
+            .SelectMany(file => Regex.Matches(File.ReadAllText(file),
+                @"(?:Logger(?:\.Instance)?\.(?:Information|Warning|Error|AddBreadcrumb)|ReportFailure)\([^;]*?\{[^{};]*(?:[dD]evice\w*\.Name|[bB]oard\.Name|DeviceDisplayName|ShortLabel)\}[^;]*;",
+                RegexOptions.IgnoreCase).Select(match => $"{Path.GetFileName(file)}: {match.Value}"));
+
+        Assert.Empty(plain);
     }
 
     [Fact]
