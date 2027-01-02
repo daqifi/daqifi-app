@@ -73,6 +73,13 @@ public static class FileSharer
         _ = Task.Run(() => DeleteExpiredShares(sharer.ShareDirectory, DateTime.UtcNow));
     }
 
+    /// <summary>A share also goes when its time is over and the app still runs: a day of recording can be over 1 GB.</summary>
+    public static void DeleteWhenExpired(string shareRoot) => _ = Task.Run(async () =>
+    {
+        await Task.Delay(ShareLifetime + TimeSpan.FromMinutes(1));
+        DeleteExpiredShares(shareRoot, DateTime.UtcNow);
+    });
+
     /// <summary>
     /// Deletes each share in <paramref name="shareRoot"/> (a folder per share) that was last written
     /// more than <see cref="ShareLifetime"/> before <paramref name="nowUtc"/>. A newer share stays,

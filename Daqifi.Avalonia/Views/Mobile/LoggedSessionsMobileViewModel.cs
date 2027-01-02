@@ -839,6 +839,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 return;
             }
 
+            FileSharer.DeleteWhenExpired(sharer.ShareDirectory);
             await HandOverAsync(sharer, path, average, type, anchor);
         }
         finally
@@ -885,7 +886,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not write the session to share");
-            return (null, 1, DestinationFailureClassifier.IsDiskFull(ex));
+            // With little storage left, Android empties the folder while the app writes the file there.
+            return (null, 1, DestinationFailureClassifier.IsDiskFull(ex) || ex is FileNotFoundException or DirectoryNotFoundException);
         }
     }
 
@@ -903,7 +905,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 SpreadsheetChoice.Show(Path.GetFileName(path), note,
                     open: () => OpenWorkbook(sharer, path),
                     save: () => SaveWorkbookAsync(path),
-                    share: () => ShareWorkbookAsync(sharer, path));
+                    share: () => ShareWorkbookAsync(sharer, path),
+                    discard: () => DeleteShareFolder(Path.GetDirectoryName(path)!));
                 return;
             }
 
@@ -968,7 +971,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
             // Not over a message: that would hide what happened.
-            if (!saved && StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
+            if (saved) { SpreadsheetChoice.Discard(); }
+            else if (StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
         }
     }
 

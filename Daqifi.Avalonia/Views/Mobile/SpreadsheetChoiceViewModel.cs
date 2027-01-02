@@ -21,6 +21,7 @@ public sealed partial class SpreadsheetChoiceViewModel : ObservableObject
     private Func<bool> _open = static () => false;
     private Func<Task> _save = static () => Task.CompletedTask;
     private Func<Task> _share = static () => Task.CompletedTask;
+    private Action _discard = static () => { };
 
     [ObservableProperty]
     private bool _isOpen;
@@ -38,11 +39,12 @@ public sealed partial class SpreadsheetChoiceViewModel : ObservableObject
     [ObservableProperty]
     private string _message = ReadyText;
 
-    /// <summary>Shows the choice. <paramref name="open"/> says whether an app took the file.</summary>
-    public void Show(string fileName, string note, Func<bool> open, Func<Task> save, Func<Task> share)
+    /// <summary>Shows the choice. <paramref name="open"/> says whether an app took the file.
+    /// <paramref name="discard"/> deletes the file. It runs when the user is done and no other app has the file.</summary>
+    public void Show(string fileName, string note, Func<bool> open, Func<Task> save, Func<Task> share, Action discard)
     {
         (FileName, Note, Message) = (fileName, note, ReadyText);
-        (_open, _save, _share) = (open, save, share);
+        (_open, _save, _share, _discard) = (open, save, share, discard);
         IsOpen = true;
     }
 
@@ -50,7 +52,12 @@ public sealed partial class SpreadsheetChoiceViewModel : ObservableObject
     internal void ShowAgain() => IsOpen = true;
 
     [RelayCommand]
-    private void Open() => Message = _open() ? OpenedText : NoAppText;
+    private void Open()
+    {
+        var isOpened = _open();
+        if (isOpened) { _discard = static () => { }; } // that app can read it for as long as it likes
+        Message = isOpened ? OpenedText : NoAppText;
+    }
 
     [RelayCommand]
     private Task Save()
@@ -67,5 +74,17 @@ public sealed partial class SpreadsheetChoiceViewModel : ObservableObject
     }
 
     [RelayCommand]
-    public void Close() => IsOpen = false;
+    public void Close()
+    {
+        if (!IsOpen) { return; } // a save or a share has the file
+        IsOpen = false;
+        Discard();
+    }
+
+    /// <summary>The user saved the file elsewhere.</summary>
+    internal void Discard()
+    {
+        _discard();
+        _discard = static () => { };
+    }
 }

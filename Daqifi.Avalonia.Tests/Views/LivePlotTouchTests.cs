@@ -216,6 +216,29 @@ public class LivePlotTouchTests
         Assert.False(plot.IsFrozen);
     }
 
+    /// <summary>Two flicks start in one place within the time of a double tap, so Avalonia raises DoubleTapped too.</summary>
+    [Fact]
+    public void Two_quick_flicks_are_no_double_tap()
+    {
+        var (plot, _) = NewPlot();
+        var finger = Touch();
+        Press(plot, finger, 500);
+        Move(plot, finger, 600);
+        Release(plot, finger, 600);
+
+        var second = Touch();
+        Press(plot, second, 500);
+        plot.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, PressArgs(plot, second)));
+        Assert.True(plot.IsFrozen);
+        Release(plot, second, 500);
+
+        // That one did not move, so with the next it is a double tap.
+        var third = Touch();
+        Press(plot, third, 500);
+        plot.RaiseEvent(new TappedEventArgs(InputElement.DoubleTappedEvent, PressArgs(plot, third)));
+        Assert.False(plot.IsFrozen);
+    }
+
     [Fact]
     public void The_live_pill_goes_back_to_live_and_hides_the_cursor()
     {
