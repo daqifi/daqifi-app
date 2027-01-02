@@ -28,6 +28,19 @@ jobs:
           cp $(find . -name '*-Signed.apk' | head -1) ../kept/app.apk
           dotnet publish tools/system-test/HeadlessBench/HeadlessBench.csproj -c Release -p:RestoreLockedMode=false -o ../kept/board 2>&1 | tail -2
           ls -la ../kept
+      - id: kept2
+        uses: actions/cache@v4
+        with: { path: kept2, key: phone-1906-4f34bdd5 }
+      - if: steps.kept2.outputs.cache-hit != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: 4f34bdd5e9536f2b8e6f0acf796de865bd1724c0, path: app2 }
+      - name: Build the corrected package
+        if: steps.kept2.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          mkdir -p kept2; cd app2; dotnet workload install android | tail -1
+          dotnet build Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj -c Release -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AndroidPackageFormat=apk -p:RuntimeIdentifier=android-x64 -p:RestoreLockedMode=false "-p:SentryDsn=http://0123456789abcdef0123456789abcdef@localhost:9000/1" 2>&1 | grep -E "error|Elapsed" || true
+          cp $(find . -name '*-Signed.apk' | head -1) ../kept2/app.apk
       - name: The phone
         env: { PYTHONUNBUFFERED: "1" }
         run: |
