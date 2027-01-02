@@ -57,6 +57,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(FirmwareStatusText))]
     [NotifyPropertyChangedFor(nameof(UpdateFirmwareButtonText))]
     [NotifyPropertyChangedFor(nameof(ShowsFirmwareUpdateButton))]
+    [NotifyPropertyChangedFor(nameof(ShowsFirmwareReinstallButton))]
+    [NotifyPropertyChangedFor(nameof(FirmwareFilePlaceholder))]
+    [NotifyPropertyChangedFor(nameof(FirmwareFileCaption))]
     [NotifyPropertyChangedFor(nameof(ReinstallFirmwareButtonText))]
     private DeviceTileViewModel? _selectedTile;
 
@@ -85,6 +88,9 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
 
     /// <summary>True when the selected device is not a Nyquist, so no release is for it.</summary>
     private bool IsOtherBoard => SelectedDevice is { } device && !FirmwareUpdateCoordinator.IsNyquist(device);
+
+    /// <summary>True when the newest release can go on the selected device, so the drawer may offer it.</summary>
+    private bool HasReleases => SelectedDevice is null || FirmwareUpdateCoordinator.HasReleases(SelectedDevice);
 
     /// <summary>
     /// Sampling frequency shown in the drawer's FREQUENCY box and, at its nearest stop, on the
@@ -310,6 +316,11 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
                     : $"Installed {reported}.";
             if (SelectedDeviceHasFirmwareUpdate) return $"{installed} Version {LatestFirmwareVersion} is available.";
             if (SelectedDeviceFirmwareIsCurrent) return $"{installed} Firmware is up to date.";
+            if (SelectedDeviceSupportsFirmwareUpdate && !HasReleases)
+            {
+                return $"{installed} {FirmwareUpdateCoordinator.NoReleaseMessage}";
+            }
+
             return installed;
         }
     }
@@ -338,10 +349,23 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// Whether the drawer shows the primary update button (issue #774). Not for a device that
     /// already has the newest version: a write takes about a minute and can erase the WiFi
     /// settings, so the brightest control on the screen must not offer it. A chosen file is a
-    /// deliberate choice, so the button is back for it.
+    /// deliberate choice, so the button is back for it. A Nyquist 2 or 3 has no release, so only a file
+    /// brings the button.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public bool ShowsFirmwareUpdateButton => !SelectedDeviceFirmwareIsCurrent || HasFirmwareFile;
+    public bool ShowsFirmwareUpdateButton => HasFirmwareFile || (!SelectedDeviceFirmwareIsCurrent && HasReleases);
+
+    /// <summary>Whether the drawer shows the small button that installs the newest release again.</summary>
+    // Downstream-only: no upstream counterpart.
+    public bool ShowsFirmwareReinstallButton => !HasFirmwareFile && SelectedDeviceFirmwareIsCurrent && HasReleases;
+
+    /// <summary>What an empty firmware file box means.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string FirmwareFilePlaceholder => HasReleases ? "Newest release if empty" : "A file made for this board";
+
+    /// <summary>The caption of the firmware file box.</summary>
+    // Downstream-only: no upstream counterpart.
+    public string FirmwareFileCaption => HasReleases ? "OR USE A FIRMWARE FILE (OPTIONAL)" : "FIRMWARE FILE";
 
     /// <summary>
     /// The label of the small secondary button that takes the place of the update button when the
@@ -364,7 +388,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     /// selected device.
     /// </summary>
     // Downstream-only: no upstream counterpart.
-    public Uri? FirmwareReleaseNotesUri => IsOtherBoard ? null : _shell?.Firmware.LatestFirmwareReleaseNotesUri;
+    public Uri? FirmwareReleaseNotesUri => HasReleases ? _shell?.Firmware.LatestFirmwareReleaseNotesUri : null;
 
     /// <summary>The text of the release-notes link.</summary>
     // Downstream-only: no upstream counterpart.
@@ -423,6 +447,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
             case nameof(FirmwareUpdateViewModel.FirmwareFilePath):
                 OnPropertyChanged(nameof(UpdateFirmwareButtonText));
                 OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
+                OnPropertyChanged(nameof(ShowsFirmwareReinstallButton));
                 break;
             case nameof(DaqifiViewModel.IsLogging):
             case nameof(DaqifiViewModel.IsPreviewing):
@@ -439,7 +464,10 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         OnPropertyChanged(nameof(FirmwareStatusText));
         OnPropertyChanged(nameof(UpdateFirmwareButtonText));
         OnPropertyChanged(nameof(ShowsFirmwareUpdateButton));
+        OnPropertyChanged(nameof(ShowsFirmwareReinstallButton));
         OnPropertyChanged(nameof(ReinstallFirmwareButtonText));
+        OnPropertyChanged(nameof(FirmwareFilePlaceholder));
+        OnPropertyChanged(nameof(FirmwareFileCaption));
     }
     #endregion
 

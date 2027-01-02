@@ -582,6 +582,13 @@ public class FirmwareUpdateCoordinator
                 return false;
             }
 
+            if (run.Firmware.Release is not null && !HasReleases(run.Device))
+            {
+                _host.HasErrorOccured = true;
+                RefuseRelease(run.Device);
+                return false;
+            }
+
             // Resolve the connected device's location BEFORE it reboots into the bootloader — its
             // future HID device path doesn't exist yet, but its physical USB location is stable
             // across the mode transition (issue #655). Passing it lets Core's post-reboot bootloader
@@ -909,6 +916,12 @@ public class FirmwareUpdateCoordinator
             }
             else
             {
+                if (!HasReleases(device))
+                {
+                    RefuseRelease(device);
+                    return null;
+                }
+
                 release = await ResolveReleaseToInstallAsync(preparation.Token);
                 if (!IsStillCurrent(preparation, device))
                 {
@@ -958,13 +971,31 @@ public class FirmwareUpdateCoordinator
         && ReferenceEquals(_host.SelectedDevice, device);
 
     /// <summary>
-    /// Whether the releases of <c>daqifi-nyquist-firmware</c>, the only ones the app looks up, are for
-    /// <paramref name="device"/>. Other boards use the same protocol with another processor. A type that
-    /// is not known counts as "no": a write to the wrong board can leave it unable to start (issue #1634).
+    /// Whether <paramref name="device"/> has the processor that the app can write a firmware file to. Other
+    /// boards use the same protocol with another processor. A type that is not known counts as "no": a write
+    /// to the wrong board can leave it unable to start (issue #1634).
     /// </summary>
     internal static bool IsNyquist(IStreamingDevice device) =>
         device is not DemoDevice
         && device.DeviceType is DeviceType.Nyquist1 or DeviceType.Nyquist2 or DeviceType.Nyquist3;
+
+    /// <summary>
+    /// Whether the releases of <c>daqifi-nyquist-firmware</c>, the only ones the app looks up, are for
+    /// <paramref name="device"/>. Each release holds one image, built for the inputs and outputs of the
+    /// Nyquist 1. A Nyquist 2 or 3 has the same processor, so nothing else would stop the write.
+    /// </summary>
+    internal static bool HasReleases(IStreamingDevice device) =>
+        device is not DemoDevice && device.DeviceType is DeviceType.Nyquist1;
+
+    private void RefuseRelease(SerialStreamingDevice device)
+    {
+        _appLogger.Warning($"No firmware release for {device.LogName()}: it is not a Nyquist 1.");
+        _host.ShowFirmwareError(NoReleaseMessage);
+    }
+
+    /// <summary>Why the app offers a Nyquist 2 or 3 no release, in the drawer and when a write is refused.</summary>
+    internal const string NoReleaseMessage =
+        "The published firmware is for the Nyquist 1 only. To update this board, choose a firmware file made for it.";
 
     private void RefuseNotANyquist(SerialStreamingDevice device)
     {
@@ -1840,14 +1871,14 @@ public class FirmwareUpdateCoordinator
     /// An installed version that cannot be compared records NO result, so the drawer shows the
     /// installed version only, with neither "up to date" nor "available" (its "not compared"
     /// state). The flag is cleared and the notification is removed, because no update is offered
-    /// for a version that is unknown (issue #583). A board that is not a Nyquist gets the same: its
-    /// version number says nothing about these releases (issue #1634).
+    /// for a version that is unknown (issue #583). A board that the releases are not for gets the same: its
+    /// version number says nothing about them (issue #1634).
     /// </remarks>
     private void ApplyFirmwareComparison(
         IStreamingDevice device, string installedVersion, string latestVersion,
         FirmwareReleaseInfo latestRelease, IReadOnlyList<IStreamingDevice> connectedDevices)
     {
-        var comparison = IsNyquist(device) ? CompareWithRelease(installedVersion, latestRelease) : null;
+        var comparison = HasReleases(device) ? CompareWithRelease(installedVersion, latestRelease) : null;
         device.IsFirmwareOutdated = comparison == true;
         if (comparison is { } isOutdated)
         {

@@ -131,6 +131,53 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Equal(FirmwareUpdateCoordinator.NotANyquistMessage, Assert.Single(_host.ErrorMessages));
     }
 
+    /// <summary>The one image of a release is for the Nyquist 1. Nothing is asked or downloaded for the others.</summary>
+    [Theory]
+    [InlineData(DeviceType.Nyquist2)]
+    [InlineData(DeviceType.Nyquist3)]
+    public async Task A_Nyquist_2_or_3_gets_no_release(DeviceType type)
+    {
+        _device.DeviceType = type;
+        _downloads.Releases.Add(Release("3.9.0"));
+        _host.FirmwareFilePath = string.Empty;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Equal(0, _host.PromptCount);
+        Assert.Equal(0, _downloads.DownloadCount);
+        Assert.Equal(FirmwareUpdateCoordinator.NoReleaseMessage, Assert.Single(_host.ErrorMessages));
+    }
+
+    /// <summary>A file that the user chose is the way to update these boards.</summary>
+    [Theory]
+    [InlineData(DeviceType.Nyquist2)]
+    [InlineData(DeviceType.Nyquist3)]
+    public async Task A_Nyquist_2_or_3_can_be_updated_from_a_file(DeviceType type)
+    {
+        _device.DeviceType = type;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _updates.Pic32FlashCount);
+        Assert.Empty(_host.ErrorMessages);
+    }
+
+    /// <summary>The same object can turn out to be a Nyquist 3 while the release downloads.</summary>
+    [Fact]
+    public async Task A_release_is_not_written_to_a_board_that_became_a_Nyquist_3()
+    {
+        _downloads.Releases.Add(Release("3.9.0"));
+        _downloads.WhileDownloading = () => _device.DeviceType = DeviceType.Nyquist3;
+        _host.FirmwareFilePath = string.Empty;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(1, _downloads.DownloadCount);
+        Assert.Equal(0, _updates.Pic32FlashCount);
+        Assert.Equal(FirmwareUpdateCoordinator.NoReleaseMessage, Assert.Single(_host.ErrorMessages));
+    }
+
     /// <summary>
     /// Review of PR #1637: a status can change the type of the same device object after the first
     /// check, while the question is open. The user's "yes" must not write then.

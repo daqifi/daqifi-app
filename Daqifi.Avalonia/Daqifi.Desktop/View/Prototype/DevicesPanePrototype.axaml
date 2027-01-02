@@ -1080,7 +1080,7 @@
                                             Content="{Binding ReinstallFirmwareButtonText}"
                                             AutomationProperties.AutomationId="ReinstallFirmwareButton"
                                             Margin="8,0,0,0"
-                                            IsVisible="{Binding !ShowsFirmwareUpdateButton}"
+                                            IsVisible="{Binding ShowsFirmwareReinstallButton}"
                                             Command="{Binding Shell.Firmware.UploadFirmwareCommand}"/>
                                 </Grid>
                                 <!-- Issue #699: an update stops the device's stream and restarts the device,
@@ -1104,7 +1104,7 @@
 
                                 <!-- Issue #569: below the button and marked optional, because an empty box
                                      is the usual path - it downloads the newest release. -->
-                                <TextBlock Text="OR USE A FIRMWARE FILE (OPTIONAL)" Classes="infoLabel" Margin="0,16,0,6"/>
+                                <TextBlock Text="{Binding FirmwareFileCaption}" Classes="infoLabel" Margin="0,16,0,6"/>
                                 <Grid ColumnDefinitions="*,Auto"
                                       Background="Transparent"
                                       IsEnabled="{Binding CanUseDeviceCommands}"
@@ -1113,7 +1113,7 @@
                                     <Border Grid.Column="0" Classes="drawerTextField" Margin="0,0,8,0">
                                         <TextBox Classes="drawerTextBox"
                                                  AutomationProperties.Name="Firmware file"
-                                                 PlaceholderText="Newest release if empty"
+                                                 PlaceholderText="{Binding FirmwareFilePlaceholder}"
                                                  Text="{Binding Shell.Firmware.FirmwareFilePath, Mode=TwoWay}"/>
                                     </Border>
                                     <Button Grid.Column="1"

@@ -459,11 +459,12 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         Assert.Equal(nyquist.DeviceSerialNo, Assert.Single(_host.Notifications).DeviceSerialNo);
     }
 
+    /// <summary>A release holds one image, and it is built for the inputs and outputs of the Nyquist 1.</summary>
     [Theory]
-    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist1)]
-    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist2)]
-    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist3)]
-    public async Task Each_Nyquist_is_offered_the_newest_release(Daqifi.Core.Device.DeviceType type)
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist1, true)]
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist2, false)]
+    [InlineData(Daqifi.Core.Device.DeviceType.Nyquist3, false)]
+    public async Task Only_a_Nyquist_1_is_offered_the_newest_release(Daqifi.Core.Device.DeviceType type, bool isOffered)
     {
         var device = Nq1("9090539562006014104", "3.8.0");
         device.DeviceType = type;
@@ -471,8 +472,8 @@ public class OutdatedFirmwareNotificationTests : IDisposable
 
         await CreateCoordinator().RefreshFirmwareUpdatesAsync();
 
-        Assert.True(device.IsFirmwareOutdated);
-        Assert.Single(_host.Notifications);
+        Assert.Equal(isOffered, device.IsFirmwareOutdated);
+        Assert.Equal(isOffered ? 1 : 0, _host.Notifications.Count);
     }
     #endregion
 
