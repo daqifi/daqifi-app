@@ -145,7 +145,8 @@ public sealed class CursorTests
             }),
         };
         var lines = new List<CursorSource> { Source(0), Source(1) };
-        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true };
+        var dragEnds = new TaskCompletionSource();
+        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true, Settled = dragEnds.Task.WaitAsync };
         cursors.Place(0, 900);
         cursors.Measure();
         Assert.Equal(("≈7.000 V", "≈10.00 V", true), (cursors.Rows[1].Mean, cursors.Rows[1].Rms, cursors.IsReading));
@@ -154,6 +155,7 @@ public sealed class CursorTests
         cursors.Move(isB: true, 700);
         cursors.Measure();
         cursors.Measure();
+        dragEnds.SetResult();
         await Finish();
 
         // From 300 to 700 with both ends: 41 samples of 10 V and 360 of 1 V.
