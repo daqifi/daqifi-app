@@ -73,7 +73,8 @@ internal static partial class HeadlessBench
             var sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
             var ran = Finish(waits);
             var marks = Ask("get_recording", $$"""{"recordingId":{{ran.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId")}}}""").Value?.GetProperty("marks").GetArrayLength();
-            var confirmed = ran.Value?.GetProperty("result").GetProperty("outputs").EnumerateArray().Count(o => o.GetProperty("isConfirmed").GetBoolean());
+            var confirmed = ran.Value?.GetProperty("result").GetProperty("outputs").EnumerateArray().Count(o => o.GetProperty("isConfirmed").GetBoolean()
+                && o.TryGetProperty("seenAtSeconds", out var seen) && seen.ValueKind == JsonValueKind.Number && seen.GetDouble() > o.GetProperty("sentAtSeconds").GetDouble() - 0.1);
             Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && confirmed == 2 && pin.IsDigitalOn, $"the board confirmed {confirmed} steps of {ran.Value?.GetProperty("result").GetProperty("outputs")}, {marks} marks in the recording, and DIO0 has the level for after the test", null);
 
             // INV-AI-12: a level that is too short to read back is refused, and one that something else replaced is no pass.

@@ -75,20 +75,23 @@ public sealed class BoardSilenceTests
 
     /// <summary>Over WiFi an output can switch more than a second after the command. A real board did it after 1.4 s.</summary>
     [Theory]
-    [InlineData(6.41, true, 6.41)]
-    [InlineData(5.0, true, 5.0)]
-    [InlineData(6.41, false, null)]
-    [InlineData(0.0, true, null)] // it had the level before the step
-    public void A_step_has_the_time_of_the_recording_at_which_its_output_got_the_level(double since, bool isConfirmed, double? seen)
+    [InlineData(5.01, 0.0, 6.41, true, 6.41)]
+    [InlineData(0.25, 0.0, 0.31, true, 0.31)]  // a step in the first half second
+    [InlineData(0.25, 0.0, 0.0, true, null)]   // the output had the level from the first frame on
+    [InlineData(5.01, 4.9, 4.9, true, null)]   // something else switched it right before
+    [InlineData(5.01, null, 6.41, true, null)] // no frame before the command, so nobody knows if it changed
+    [InlineData(5.01, 0.0, null, true, null)]
+    [InlineData(5.01, 0.0, 6.41, false, null)]
+    public void A_step_has_the_time_of_the_recording_at_which_its_output_got_the_level(double sent, double? before, double? since, bool isConfirmed, double? seen)
     {
-        var origin = new DateTime(2027, 1, 2).Ticks;
-        var step = new SwitchedOutput("DIO0", OutputLevel.High, 5.01, isConfirmed);
+        var origin = new DateTime(2027, 1, 2);
+        var step = new SwitchedOutput("DIO0", OutputLevel.High, sent, isConfirmed);
 
-        var timed = AssistantTools.WithTime(step, new DateTime(origin).AddSeconds(since), origin);
+        var timed = AssistantTools.WithTime(step, At(before), At(since), origin.Ticks);
 
-        Assert.Equal(seen, timed.SeenAtSeconds);
-        Assert.Equal(5.01, timed.SentAtSeconds);
-        Assert.Null(AssistantTools.WithTime(step, null, origin).SeenAtSeconds);
+        Assert.Equal(step with { SeenAtSeconds = seen }, timed);
+
+        DateTime? At(double? seconds) => seconds is { } value ? origin.AddSeconds(value) : null;
     }
 
     private sealed class OneInput(long[] ticks) : IRecording

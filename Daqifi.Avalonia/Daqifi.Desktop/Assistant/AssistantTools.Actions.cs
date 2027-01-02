@@ -508,10 +508,11 @@ internal sealed partial class AssistantTools
     /// The step with the time at which its output got the level, on the clock of the recording. A command can take a second or
     /// more over WiFi, so the time of sending does not fit to the inputs.
     /// </summary>
-    /// <param name="since">The time of the first stream frame with the level. Long before the step when the output had it already.</param>
-    internal static SwitchedOutput WithTime(SwitchedOutput step, DateTime? since, long origin) =>
-        step.IsConfirmed && since is { } time && Math.Round((time.Ticks - origin) / (double)TimeSpan.TicksPerSecond, 3) is var seen && seen > step.SentAtSeconds - 0.5
-            ? step with { SeenAtSeconds = seen }
+    /// <param name="before">When the output had changed last, right before the command.</param>
+    /// <param name="since">The same when the board confirmed the level. Equal when the output had the level already.</param>
+    internal static SwitchedOutput WithTime(SwitchedOutput step, DateTime? before, DateTime? since, long origin) =>
+        step.IsConfirmed && before is { } old && since is { } time && time != old
+            ? step with { SeenAtSeconds = Math.Round((time.Ticks - origin) / (double)TimeSpan.TicksPerSecond, 3) }
             : step;
 
     private async Task<(string, TestRun?)> RunAsync(Plan plan, AssistantWork work)
@@ -525,7 +526,7 @@ internal sealed partial class AssistantTools
         var session = await StartRecordingAsync(plan.Name, stop);
         work.Status = work.Status with { Message = $"The test records as recording {session.ID}. It takes {plan.Seconds:0.###} s." };
         var switched = new List<SwitchedOutput>();
-        var since = new List<DateTime?>();
+        var changes = new List<(DateTime? Before, DateTime? Since)>();
         var (why, unconfirmed) = (string.Empty, string.Empty);
         // The boards of the outputs too: one that is lost or silent can have left its output on. Each of them sends, because
         // ReadBackAsync turned a digital channel on.
@@ -574,7 +575,7 @@ internal sealed partial class AssistantTools
         }
 
         await LoggingManager.Instance.PersistTestEndAsync(saved, why.Length > 0 ? why : null);
-        run = run with { Recording = Describe(saved), Outputs = [.. switched.Select((s, i) => WithTime(s, since[i], opened.Origin))] };
+        run = run with { Recording = Describe(saved), Outputs = [.. switched.Select((s, i) => WithTime(s, changes[i].Before, changes[i].Since, opened.Origin))] };
         var (measured, test, set) = await Task.Run(() =>
         {
             TestResult? result = null;
@@ -620,9 +621,10 @@ internal sealed partial class AssistantTools
         {
             var step = plan.Steps[index];
             if (!step.Output.CanSwitch) { return $"{step.Output.Name} is no output any more."; }
+            var before = step.Output.Device.StreamedLevelSince(step.Output.Pin.Index);
             if (!access.Outputs.Set(step.Output.Pin, step.Level == OutputLevel.High, plan.After[step.Output] == OutputLevel.High, step.Output.Name)) { return $"{step.Output.Name} did not switch: the board is gone."; }
             switched.Add(new SwitchedOutput(step.Output.Id, step.Level, Math.Round(at, 3), IsConfirmed: false));
-            since.Add(null);
+            changes.Add((before, null));
             ConfirmAsync(switched.Count - 1, step);
             Mark($"{step.Output.Id} {Written(step.Level)}");
             access.Note($"{step.Output.Id} goes to {Written(step.Level)}");
@@ -638,7 +640,7 @@ internal sealed partial class AssistantTools
             if (hasLevel == true)
             {
                 switched[index] = switched[index] with { IsConfirmed = true };
-                since[index] = step.Output.Device.StreamedLevelSince(step.Output.Pin.Index);
+                changes[index] = (changes[index].Before, step.Output.Device.StreamedLevelSince(step.Output.Pin.Index));
             }
             else if (unconfirmed.Length == 0) { unconfirmed = NotConfirmed(step.Output.Name, step.Level); }
         }
