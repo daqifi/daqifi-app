@@ -21,7 +21,8 @@ No Nyquist yet? [Try the demo in your browser](https://live.daqifi.com/).
 - **See every channel live.** Analog and digital inputs share one graph. Zoom, pan and read values while the data arrives.
 - **Record where it suits you.** Record to the computer or phone, or to the SD card in the Nyquist, and import the card's recordings later.
 - **Find the answer in the signal.** The [signal lab](docs/signal-lab-guide.md) (Beta) has a spectrum with THD and SNR, histograms, triggered capture, cursors, math channels and alarms.
-- **Send a recording to anyone.** Export one web page with its own graph, zoom and cursors, and the other person needs only a browser. Or export Excel or CSV.
+- **Send a recording to anyone.** Export one web page with its own graph, zoom and cursors, and the other person needs only a browser. Or export Excel, CSV, HDF5, MATLAB, Parquet or TDMS.
+- **Ask an AI assistant.** Claude or another assistant on your computer can [run a test in the app](docs/user-guide.md#let-an-ai-assistant-run-a-test) (Beta) and explain the recording. The app asks you before it switches an output.
 - **Drive outputs.** Set digital outputs and PWM from the same screen.
 - **Look after the device.** Set up its WiFi and update its firmware from the app.
 
