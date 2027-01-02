@@ -14,11 +14,13 @@ On Windows, you can get the app from the [Microsoft Store](https://apps.microsof
 
 | Your computer | File | How to install |
 | --- | --- | --- |
-| Windows, Intel or AMD | `DAQiFi-<version>-win-x64.msi` | Run it. Choose if it is for everyone on the PC or only for you. |
+| Windows, Intel or AMD | `DAQiFi-<version>-win-x64.msi` | Run it. **Install for all users** needs an administrator. **Install just for you** does not. |
 | Windows on ARM | `DAQiFi-<version>-win-arm64.msi` | The same. |
 | Mac with Apple silicon | `DAQiFi-<version>-osx-arm64.zip` | Unzip it and move DAQiFi to Applications. It needs macOS 14 or later. |
 | Mac with an Intel processor | `DAQiFi-<version>-osx-x64.zip` | The same. |
 | Linux, x86-64 | `DAQiFi-<version>-linux-x64.AppImage` | Run `chmod +x` on the file, then start it. |
+
+If Windows warns you about the file, look at the publisher. It must be DAQiFi, LLC.
 
 On Linux, your user also needs access to USB serial ports. Run `sudo usermod -aG dialout $USER` once (on Arch, the group is `uucp`), and restart the computer.
 
@@ -145,11 +147,11 @@ Click **+** beside **MATH** to draw a result of several channels, for example `A
 
 ### Record to the computer
 
-1. Choose the channels and the frequency.
+1. Choose the channels, and the frequency in [the settings of the device](#the-settings-of-a-device).
 2. Click **START** and look at the signals.
 3. Turn on **REC** at the top right. Turn it off to end the recording.
 
-The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to them. The preview goes on until you click **STOP**.
+The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to them. The preview that you started goes on until you click **STOP**.
 
 ![A recording with a marker](images/user-guide/recording.png)
 
@@ -222,7 +224,7 @@ Click the export icon of a recording, and choose the type of the file.
 
 ![The export window](images/user-guide/export.png)
 
-An **Excel workbook** is the same file that the table icon makes, in a folder that you choose. A **CSV file** opens in Excel, Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
+An **Excel workbook** is the same file that the table icon makes, in a folder that you choose. It is the better choice for Excel, because its times are real dates. A **CSV file** opens in Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
 
 ```
 Time,AI0 (bar),AI1 (V)
@@ -360,7 +362,7 @@ If the app says that another program gets data from the device, somebody else us
 
 ### The connection was lost during a recording
 
-The recording up to that moment is in **Logged Data**. Connect again from the **Devices** tab. On WiFi, bring the device nearer to the access point. For a long recording, use USB.
+The recording up to that moment is in **Logged Data**. If a USB cable came out, plug it in again. The app connects by itself and says so, and then you click **START**. On WiFi, connect again from the **Devices** tab, and bring the device nearer to the access point. For a long recording, use USB.
 
 ### Samples are missing
 
