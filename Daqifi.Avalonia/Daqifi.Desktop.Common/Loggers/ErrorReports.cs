@@ -70,7 +70,7 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return $"Error reports stay off, because the choice could not be saved: {ex.Message}";
+            return "Error reports stay off, because the app could not save your choice. Check that the disk is not full, then try again.";
         }
 
         _areOff = false;
@@ -97,7 +97,7 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return $"Error reports are off only until you close the app, because the choice could not be saved: {ex.Message}";
+            return "Error reports are off only until you close the app, because it could not save your choice. Check that the disk is not full, then turn them on and off again.";
         }
     }
 
