@@ -124,15 +124,8 @@ internal sealed partial class AssistantTools(DaqifiViewModel shell, AssistantVie
     {
         var all = LiveChannels();
         if (all.Count == 0) { throw new AssistantRefusal(NoBoard); }
-        return new ChannelList([.. all.Where(c => c.Channel.IsActive || !args.OnlyOn).Select(c => new ChannelInfo
+        return new ChannelList([.. all.Where(c => c.Channel.IsActive || !args.OnlyOn).Select(c => Brief(c) with
         {
-            Id = c.Id,
-            Name = c.Channel.Name,
-            Board = DeviceLabels.For(c.Device),
-            Input = c.Channel.PhysicalName,
-            Kind = $"{(c.Channel.Type == ChannelType.Digital ? "digital" : "analog")}_{(c.Channel.IsOutput ? "output" : "input")}",
-            IsOn = c.Channel.IsActive,
-            Unit = c.Unit,
             Level = c.Channel is { IsOutput: true, Type: ChannelType.Digital, IsLevelUnknown: false } ? LevelOf(c.Channel.IsDigitalOn) : null,
         })]);
     });
