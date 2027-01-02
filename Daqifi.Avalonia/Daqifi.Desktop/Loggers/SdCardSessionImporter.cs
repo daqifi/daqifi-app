@@ -937,11 +937,14 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         KeptImport.Record(cancel, session, samples);
     }
 
-    /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
+    /// <summary>
+    /// The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines. All of
+    /// them when the log does not say how many lines there are: Core gives 0 for a JSON log, and for a CSV log the
+    /// number of its digital columns, which is 1 for all lines together.
+    /// </summary>
     private static uint DigitalPortMask(int portCount) => portCount switch
     {
-        <= 0 => 0u,
-        >= 32 => uint.MaxValue,
+        <= 1 or >= 32 => uint.MaxValue,
         _ => (1u << portCount) - 1
     };
 
