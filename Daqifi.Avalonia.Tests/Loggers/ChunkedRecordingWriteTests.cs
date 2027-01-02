@@ -116,7 +116,7 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
         Add(writer, 1, 1000);
         _contexts.MaxPages = 1; // SQLite takes the size of the file when the limit is lower
         for (var i = 0; i < 30_000; i++) { writer.Add(Sample(1, _added++)); }
-        await Eventually.True(() => writer.PendingRetryCount > 0 && _logger.Errors.Count > 0, "the full disk was not noticed");
+        await Eventually.True(() => writer.PendingRetryCount > 0 && _logger.Warnings.Count > 0, "the full disk was not noticed");
         Assert.True(writer.HasUnsavedSamples);
         // A file can have some free pages, so a commit after the first one can still fit.
         var stored = ReadChunks(1).Count;
@@ -126,6 +126,7 @@ public sealed class ChunkedRecordingWriteTests : IDisposable
         _contexts.MaxPages = null;
         Assert.True(writer.WaitForIdle(TimeSpan.FromSeconds(10)));
         AssertStored(1, 31_000, inChunks: true);
+        Assert.Empty(_logger.Errors); // no fault of the app, so no error report
     }
 
     /// <summary>

@@ -553,13 +553,13 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         ConnectionManager.Instance.DeviceBeingUpdated = SelectedDevice;
 
         WifiFirmwareProbe.Cancel();
-        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.Name}");
+        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.LogName()}");
 
         try
         {
             if (!serialStreamingDevice.ConnectedCoreStreamingDevice.IsConnected)
             {
-                _appLogger.Error($"Device {serialStreamingDevice.Name} is not connected. Cannot update WiFi firmware on a disconnected device.");
+                _appLogger.Error($"Device {serialStreamingDevice.LogName()} is not connected. Cannot update WiFi firmware on a disconnected device.");
                 _notifications.Add(new Notifications
                 {
                     Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting a WiFi firmware update.",

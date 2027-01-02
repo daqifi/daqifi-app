@@ -52,7 +52,7 @@ DAQIFI_KEYSTORE_PASS="$(<"$PWFILE")"
 STAMP=$(mktemp)
 trap 'rm -f "$STAMP"' EXIT
 
-"$DOTNET" build "$PROJ" -c Release \
+"$DOTNET" build "$PROJ" -c Release -p:DaqifiPublishedBuild=true \
   -p:AndroidSdkDirectory="$SDK" \
   -p:AndroidSigningKeyStore="$KEYSTORE"
 require_committed_tree "the build changed files, so the bundle does not match the commit."

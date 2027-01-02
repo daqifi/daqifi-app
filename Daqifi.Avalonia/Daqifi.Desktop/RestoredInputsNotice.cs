@@ -97,7 +97,7 @@ public sealed partial class RestoredInputsNotice : ObservableObject
             if (device is AbstractStreamingDevice { IsStreaming: true }) { continue; }
 
             ProfilesPaneViewModel.ClearDevice(device);
-            AppLogger.Instance.AddBreadcrumb("ui", $"Start clean: every input of {device.DeviceDisplayName} is off");
+            AppLogger.Instance.AddBreadcrumb("ui", $"Start clean: every input of {device.LogName()} is off");
         }
     }
 

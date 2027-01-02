@@ -1055,7 +1055,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         profile.ActivatedDevices.Clear();
         profile.ActivatedDevices.AddRange(applied);
         profile.IsProfileActive = true;
-        _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+        _logger.AddBreadcrumb("profile", "Profile activated");
 
         return NotAppliedMessage(profile.Name, resolved
             .SelectMany(r => r.Entry.Channels.Where(e => e.IsChannelActive).Select(entry => (
@@ -1154,14 +1154,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 if (channels.Count != previous.Inputs.Count)
                 {
                     AppLogger.Instance.Warning(
-                        $"Profile {profile.Name} was not applied again to {device.DeviceDisplayName}: it does not have every input the profile turned on.");
+                        $"The profile was not applied again to {device.LogName()}: it does not have every input the profile turned on.");
                     continue;
                 }
 
                 var applied = Apply(device, previous.SamplingFrequency, channels);
                 profile.ActivatedDevices.RemoveAll(a => IsSameBoard(a.Device, device));
                 profile.ActivatedDevices.Add(applied);
-                AppLogger.Instance.AddBreadcrumb("profile", $"Profile applied again: {profile.Name} on {device.DeviceDisplayName}");
+                AppLogger.Instance.AddBreadcrumb("profile", "Profile applied again after a reconnect");
             }
         }
     }
@@ -1191,7 +1191,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         profile.ActivatedDevices.Clear();
         profile.IsProfileActive = false;
         if (anyGone) Notice = ActivatedDeviceGoneNotice;
-        _logger.AddBreadcrumb("profile", $"Profile deactivated: {profile.Name}");
+        _logger.AddBreadcrumb("profile", "Profile deactivated");
     }
 
     /// <summary>

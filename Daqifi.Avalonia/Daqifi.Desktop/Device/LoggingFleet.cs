@@ -365,6 +365,7 @@ public static class LoggingFleet
     private static string Describe(IStreamingDevice device)
     {
         var name = DeviceLabels.For(device);
-        return string.IsNullOrWhiteSpace(name) ? "Device" : name;
+        // The text goes to the log too.
+        return string.IsNullOrWhiteSpace(name) ? "Device" : PrivateDetails.InMessage(name);
     }
 }

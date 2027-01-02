@@ -252,11 +252,11 @@ public partial class ConnectionManager : ObservableObject
 
             device.AddChannels(channels);
             AppLogger.Instance.Information(
-                $"Turned on {channels.Count} selected channel(s) of {device.DeviceDisplayName} again after the firmware update.");
+                $"Turned on {channels.Count} selected channel(s) of {device.LogName()} again after the firmware update.");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.DeviceDisplayName} after the firmware update.");
+            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.LogName()} after the firmware update.");
         }
     }
 
@@ -447,7 +447,7 @@ public partial class ConnectionManager : ObservableObject
             if (IsFirmwareUpdateInProgress && device.ConnectionType == ConnectionType.Usb)
             {
                 AppLogger.Instance.Warning(
-                    $"Refusing to connect USB device {device.Name} while a firmware update is in progress " +
+                    $"Refusing to connect USB device {device.LogName()} while a firmware update is in progress " +
                     "(the device reconnects itself after the flash).");
                 return DAQiFiConnectionStatus.Error;
             }
@@ -480,7 +480,7 @@ public partial class ConnectionManager : ObservableObject
                         if (IsDeviceBeingUpdated(duplicate.ExistingDevice))
                         {
                             AppLogger.Instance.Warning(
-                                $"Keeping {duplicate.ExistingDevice.Name}: a firmware update is in progress on it.");
+                                $"Keeping {duplicate.ExistingDevice.LogName()}: a firmware update is in progress on it.");
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
@@ -525,7 +525,7 @@ public partial class ConnectionManager : ObservableObject
                 if (!device.IsConnected)
                 {
                     AppLogger.Instance.Warning(
-                        $"The new connection to {device.DeviceDisplayName} was lost at once; keeping the one it was to replace.");
+                        $"The new connection to {device.LogName()} was lost at once; keeping the one it was to replace.");
                     UnsubscribeDeviceEvents(device);
                     device.Disconnect();
                     return DAQiFiConnectionStatus.Error;
@@ -556,7 +556,7 @@ public partial class ConnectionManager : ObservableObject
             if (!device.IsConnected)
             {
                 AppLogger.Instance.Warning(
-                    $"Device {device.DeviceDisplayName} connected but its transport was already gone " +
+                    $"Device {device.LogName()} connected but its transport was already gone " +
                     "before it could be accepted; reporting the connect as failed.");
                 device.Disconnect();
                 return DAQiFiConnectionStatus.Error;
@@ -618,7 +618,7 @@ public partial class ConnectionManager : ObservableObject
             if (!ConnectedDevices.Contains(device))
             {
                 AppLogger.Instance.Warning(
-                    $"Device {device.DeviceDisplayName} dropped before its connect completed; " +
+                    $"Device {device.LogName()} dropped before its connect completed; " +
                     "reporting the connect as failed rather than connected.");
                 return DAQiFiConnectionStatus.Error;
             }
@@ -677,11 +677,11 @@ public partial class ConnectionManager : ObservableObject
             var rate = Math.Clamp(remembered, 1, device.MaxStreamingFrequency);
             device.StreamingFrequency = rate;
             AppLogger.Instance.Information(
-                $"Device {device.DeviceDisplayName} starts at {rate} Hz, the rate last chosen (remembered {remembered} Hz).");
+                $"Device {device.LogName()} starts at {rate} Hz, the rate last chosen (remembered {remembered} Hz).");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.LogName()}.");
         }
     }
 
@@ -713,7 +713,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
+            AppLogger.Instance.Warning(ex, $"Could not remember {device.LogName()} as a recent WiFi device.");
         }
     }
 
@@ -745,13 +745,13 @@ public partial class ConnectionManager : ObservableObject
             ConnectedDevices.Remove(device);
             OnPropertyChanged("ConnectedDevices");
 
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
             TagEventsWithRemainingDevice();
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
             AppLogger.Instance.Error(ex, "Failed in Disconnect");
         }
     }
@@ -801,7 +801,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
         }
     }
 
@@ -821,7 +821,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
         }
     }
 
@@ -862,12 +862,12 @@ public partial class ConnectionManager : ObservableObject
             }
 
             AppLogger.Instance.Information(
-                $"Turned on {channels.Count} channel(s) of {device.DeviceDisplayName} again, the set that was " +
+                $"Turned on {channels.Count} channel(s) of {device.LogName()} again, the set that was " +
                 "active when it was last used (issue #878).");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not turn on the remembered channels of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not turn on the remembered channels of {device.LogName()}.");
         }
     }
 
@@ -921,13 +921,13 @@ public partial class ConnectionManager : ObservableObject
             if (restored > 0)
             {
                 AppLogger.Instance.Information(
-                    $"Gave {restored} channel(s) of {device.DeviceDisplayName} the name, scaling and colour " +
+                    $"Gave {restored} channel(s) of {device.LogName()} the name, scaling and colour " +
                     "last set on this device (issue #999).");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.LogName()}.");
         }
     }
 
@@ -1028,7 +1028,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the settings of channel {channel.Name}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the settings of channel {PrivateDetails.InMessage(channel.Name)}.");
         }
     }
 
@@ -1105,7 +1105,7 @@ public partial class ConnectionManager : ObservableObject
     {
         TagEventsWith(device);
         AppLogger.Instance.AddBreadcrumb(
-            "device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
+            "device", $"Device connected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
     }
 
     private static string LinkName(IStreamingDevice device) =>
@@ -1123,7 +1123,7 @@ public partial class ConnectionManager : ObservableObject
 
         EnrichTelemetry(() =>
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.Name}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.LogName()}");
 
             TagEventsWithRemainingDevice();
         });
@@ -1149,7 +1149,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Device {device.Name} did not reboot.");
+            AppLogger.Instance.Warning(ex, $"Device {device.LogName()} did not reboot.");
             return false;
         }
 
@@ -1177,7 +1177,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         AppLogger.Instance.Warning(
-            $"Refusing to {action} device {device.Name} while a firmware update is in progress on it.");
+            $"Refusing to {action} device {device.LogName()} while a firmware update is in progress on it.");
         return true;
     }
 
@@ -1331,7 +1331,7 @@ public partial class ConnectionManager : ObservableObject
             return;
         }
 
-        AppLogger.Instance.Warning(reason);
+        AppLogger.Instance.Warning(PrivateDetails.InText(reason));
         TearDownDroppedDevice(device, reason);
     }
 
@@ -1424,7 +1424,7 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Warning(
                 ex,
-                $"Could not determine which channels belong to {device.DeviceDisplayName} while " +
+                $"Could not determine which channels belong to {device.LogName()} while " +
                 "tearing it down; disconnecting it anyway.");
             return [];
         }
@@ -1543,7 +1543,7 @@ public partial class ConnectionManager : ObservableObject
     /// Names the device a background failure came from, the way the user sees it in the UI.
     /// </summary>
     private static string DescribeDevice(object? sender) =>
-        sender is IStreamingDevice device ? device.DeviceDisplayName : "(unknown)";
+        sender is IStreamingDevice device ? device.LogName() : "(unknown)";
 
     /// <summary>
     /// Reduces a SCPI command to its verb — everything before the first space — for logging.
@@ -1617,7 +1617,7 @@ public partial class ConnectionManager : ObservableObject
         if (candidateIdentity.IsEmpty)
         {
             AppLogger.Instance.Information(
-                $"Device {newDevice.Name} has no serial number or MAC address - cannot check for duplicates");
+                $"Device {newDevice.LogName()} has no serial number or MAC address - cannot check for duplicates");
             return null;
         }
 

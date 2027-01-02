@@ -264,7 +264,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Error(ex, $"Mobile: could not confirm that recording {session.Name} was saved");
+            AppLogger.Instance.Error(ex, $"Mobile: could not confirm that recording {session.ID} was saved");
             return new RecordingResult(session.Name, 0, "the database could not be read to confirm it");
         }
     }

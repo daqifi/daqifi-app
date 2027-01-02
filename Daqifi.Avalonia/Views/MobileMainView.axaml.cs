@@ -389,7 +389,7 @@ public partial class MobileMainView : UserControl
         if (_profilesPage is { DataContext: ProfilesPaneViewModel profiles } &&
             MobileProfileEdit.SaveOnLeave(profiles) is { } unsaved)
         {
-            AppLogger.Instance.Warning(unsaved);
+            AppLogger.Instance.Warning(PrivateDetails.InText(unsaved));
             _notifications.AddOnce(new Notifications { Message = unsaved });
         }
     }

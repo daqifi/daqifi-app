@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.SerialDevice;
 using System.Text;
 using System.Text.Json;
 using Daqifi.Desktop.Common.Loggers;
@@ -56,10 +58,10 @@ public class SentryAccountNameRedactionTests
         $"/Users/{Account}/Library/Application Support/DAQiFi/DAQifiProfilesConfiguration.xml";
 
     /// <summary>
-    /// The half of the path that has to SURVIVE: which directory and which file is what explains
-    /// a failure. A redaction that took the whole path would close the leak and destroy the report.
+    /// The part of the path that has to SURVIVE: which file of the app it is explains a failure. The folders go
+    /// (<see cref="PrivateDetailsTests"/>).
     /// </summary>
-    private const string DiagnosticTail = "Library/Application Support/DAQiFi/DAQifiProfilesConfiguration.xml";
+    private const string DiagnosticFile = "DAQifiProfilesConfiguration.xml";
 
     #region The two halves of #366
 
@@ -75,7 +77,7 @@ public class SentryAccountNameRedactionTests
             $"Reading the profiles file failed: {ProfilePath}");
 
         Assert.Equal(
-            $"Reading the profiles file failed: /Users/<account>/{DiagnosticTail}",
+            $"Reading the profiles file failed: <folder>/{DiagnosticFile}",
             captured.Extra("message"));
     }
 
@@ -93,7 +95,7 @@ public class SentryAccountNameRedactionTests
             "Error Setting Selected profile");
 
         Assert.Equal(
-            $"Access to the path '/Users/<account>/{DiagnosticTail}' is denied.",
+            $"Access to the path '<folder>/{DiagnosticFile}' is denied.",
             Assert.Single(captured.ExceptionValues));
         Assert.DoesNotContain(Account, captured.Raw, StringComparison.Ordinal);
     }
@@ -148,7 +150,7 @@ public class SentryAccountNameRedactionTests
         var captured = Capture(new SentryEvent(new InvalidOperationException("boom")), options, scope);
 
         Assert.Equal(
-            $"Saving the graph image to '/Users/<account>/{DiagnosticTail}' was blocked",
+            $"Saving the graph image to '<folder>/{DiagnosticFile}' was blocked",
             Assert.Single(captured.BreadcrumbMessages));
     }
 
@@ -177,10 +179,10 @@ public class SentryAccountNameRedactionTests
         var captured = Capture(@event, Shipped());
 
         Assert.Equal(
-            $"Reading the profiles file failed: /Users/<account>/{DiagnosticTail}",
+            $"Reading the profiles file failed: <folder>/{DiagnosticFile}",
             captured.LogEntry("message"));
         Assert.Equal(
-            $"Reading the profiles file failed: /Users/<account>/{DiagnosticTail} (errno 13)",
+            $"Reading the profiles file failed: <folder>/{DiagnosticFile} (errno 13)",
             captured.LogEntry("formatted"));
         Assert.DoesNotContain(Account, captured.Raw, StringComparison.Ordinal);
     }
@@ -205,7 +207,7 @@ public class SentryAccountNameRedactionTests
         var captured = Capture(new SentryEvent(new InvalidOperationException("boom")), options, scope);
 
         Assert.Equal(
-            $"/Users/<account>/{DiagnosticTail}",
+            $"<folder>/{DiagnosticFile}",
             Assert.Single(captured.BreadcrumbData("path")));
         Assert.DoesNotContain(Account, captured.Raw, StringComparison.Ordinal);
     }
@@ -257,7 +259,7 @@ public class SentryAccountNameRedactionTests
         var captured = Capture(@event, Shipped());
 
         Assert.Equal(
-            $"/Users/<account>/{DiagnosticTail}",
+            $"<folder>/{DiagnosticFile}",
             Assert.Single(captured.MessageParams).GetString());
         Assert.DoesNotContain(Account, captured.Raw, StringComparison.Ordinal);
     }
@@ -300,15 +302,14 @@ public class SentryAccountNameRedactionTests
     [InlineData("There was a problem adding channel: AI0.", "There was a problem adding channel: AI0.")]
     [InlineData("", "")]
     // A strict prefix of another account name. Both are scrubbed; neither is truncated.
-    [InlineData("/Users/octocat2/logs/run.csv", "/Users/<account>/logs/run.csv")]
-    // The account name mid-path, under a root that is not a home root: not an account segment, so
-    // it stays. Anchoring on the /Users/ prefix is what makes this distinguishable at all.
-    [InlineData("/opt/octocat/logs/run.csv", "/opt/octocat/logs/run.csv")]
+    [InlineData("/Users/octocat2/logs/run.csv", "<folder>/<file>.csv")]
+    // The account name mid-path, under a root that is not a home root: it goes with the folders.
+    [InlineData("/opt/octocat/logs/run.csv", "<folder>/<file>.csv")]
     // An account name that is also an ordinary English word, in prose around a real path: the path
     // goes, the prose does not.
     [InlineData(
         "The sample at /Users/sam/samples/sample.csv was resampled",
-        "The sample at /Users/<account>/samples/sample.csv was resampled")]
+        "The sample at <folder>/<file>.csv was resampled")]
     public void A_log_message_parameter_is_redacted_no_further_than_the_account_segment(
         string parameter, string expected)
     {
@@ -326,6 +327,45 @@ public class SentryAccountNameRedactionTests
 
     #region Not over-redacting
 
+    /// <summary>The names that a user chose, in the app's message and in the text of the exception. Codex found the first two (PR 1883).</summary>
+    [Theory]
+    [InlineData("/Volumes/Lab/daqifi-SecretClient.csv", "SecretClient", "<folder>/<file>.csv")]
+    [InlineData("DAQPatient832.csv", "Patient832", "<file>.csv")]
+    [InlineData("/Volumes/Lab drive/Visit of Jane/day 2.data", "Jane", "<folder>")]
+    [InlineData("C:\\Jane's tests\\run, second.csv", "Jane", "<folder>/<file>.csv")]
+    public void A_name_that_the_user_chose_is_in_no_part_of_the_report(string path, string secret, string stays)
+    {
+        var captured = CaptureAsErrorWould(
+            new IOException($"Could not write '{path}' again."),
+            $"Export: could not put back {path}");
+
+        Assert.Equal($"Could not write '{stays}' again.", Assert.Single(captured.ExceptionValues));
+        Assert.Equal($"Export: could not put back {stays}", captured.Extra("message"));
+        Assert.DoesNotContain(secret, captured.Raw, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A device name of one character, and the address that the user typed, in every part of a report.</summary>
+    [Fact]
+    public void A_short_device_name_and_an_IPv6_address_are_in_no_part_of_a_report()
+    {
+        var device = new SerialStreamingDevice("COM5") { FriendlyName = "Ω" };
+        var options = Shipped();
+        var scope = new Scope(options);
+        scope.AddBreadcrumb($"Could not apply the remembered rate to {device.LogName()}.", "log");
+        scope.AddBreadcrumb("Connecting to [2001:db8::23]:9760", "device");
+        var problem = new SentryEvent(new IOException("No route to host [2001:db8::23]:9760"));
+        problem.SetExtra("message", $"Problem connecting to {device.LogName()} at 2001:db8::23");
+
+        var captured = Capture(problem, options, scope);
+
+        Assert.Equal(["Could not apply the remembered rate to <device>.", "Connecting to [<address>]:9760"], captured.BreadcrumbMessages);
+        Assert.Equal("No route to host [<address>]:9760", Assert.Single(captured.ExceptionValues));
+        Assert.Equal("Problem connecting to <device> at <address>", captured.Extra("message"));
+        Assert.DoesNotContain("2001:db8", captured.Raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Ω", captured.Raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("u03a9", captured.Raw, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// A message with no path in it must arrive byte-for-byte. The device friendly names, serial
     /// numbers and channel names that most <c>Error</c> messages carry are the reason an event is
@@ -333,7 +373,7 @@ public class SentryAccountNameRedactionTests
     /// </summary>
     [Theory]
     [InlineData("There was a problem adding channel: AI0.")]
-    [InlineData("Failed to connect to DAQiFi device at 192.168.1.1:9760")]
+    [InlineData("Failed to connect to DAQiFi device at COM5")]
     [InlineData("Firmware upload failed in state Erasing: WriteFlash")]
     [InlineData("")]
     public void A_message_with_no_path_passes_through_unchanged(string message)
@@ -357,7 +397,7 @@ public class SentryAccountNameRedactionTests
             "The sample at /Users/sam/samples/sample.csv was resampled by Samantha");
 
         Assert.Equal(
-            "The sample at /Users/<account>/samples/sample.csv was resampled by Samantha",
+            "The sample at <folder>/<file>.csv was resampled by Samantha",
             captured.Extra("message"));
     }
 

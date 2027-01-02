@@ -141,7 +141,7 @@ public static class WifiSettingsRule
             // checks above end with Core's own, so this is reached only if Core's refusal and its
             // check ever disagree. Never show ex.Message: it is developer text that ends in
             // "(Parameter '...')".
-            appLogger.Warning(ex, $"Rejected WiFi settings for device {device.DeviceDisplayName}");
+            appLogger.Warning(ex, $"Rejected WiFi settings for device {device.LogName()}");
             return RuleText;
         }
         catch (Exception ex)

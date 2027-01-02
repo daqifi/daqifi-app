@@ -563,7 +563,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         if (timestampQuality.HasDegenerateTimeAxis)
         {
             _logger.Warning(
-                $"Imported session '{session.Name}' (ID={session.ID}) carries substituted timestamps: " +
+                $"Imported session {session.ID} carries substituted timestamps: " +
                 $"{timestampQuality.EntriesWithoutDeviceTimestamp:N0} of {timestampQuality.TotalEntries:N0} " +
                 "entries arrived without a device timestamp and were placed at the session start time.");
         }

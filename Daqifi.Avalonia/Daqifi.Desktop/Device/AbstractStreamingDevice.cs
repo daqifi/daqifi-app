@@ -40,9 +40,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     protected AbstractStreamingDevice()
     {
         _parkedCommands = new ParkedCommandFollower(
-            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => DeviceDisplayName);
+            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => this.LogName());
         _digitalOutputs = new DigitalOutputs(
-            () => CoreDevice, ExecuteDeviceCommand, _parkedCommands, AppLogger, () => DeviceDisplayName,
+            () => CoreDevice, ExecuteDeviceCommand, _parkedCommands, AppLogger, () => this.LogName(),
             () => OnPropertyChanged(nameof(PwmFrequencyHz)));
         Rate = new StreamRate(() => Capabilities, AppLogger, () => DisplayIdentifier, RaiseRateChanged);
     }
@@ -412,6 +412,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        // Before the first message about this device can go into an error report.
+        if (e.PropertyName is nameof(DeviceSerialNo)) { PrivateDetails.Hide(DeviceSerialNo, "<serial>"); }
+        if (e.PropertyName is nameof(FriendlyName)) { PrivateDetails.Hide(FriendlyName, "<device>"); }
+        // The name or the model, with the end of the serial number.
+        if (e.PropertyName is nameof(ShortLabel) && !string.IsNullOrEmpty(DeviceSerialNo)) { PrivateDetails.Hide(ShortLabel, "<device>"); }
+
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
             or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
             or nameof(LabelSuffix))
@@ -493,7 +499,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            AppLogger.Warning(ex, $"Could not read the WiFi state of device {DeviceDisplayName}.");
+            AppLogger.Warning(ex, $"Could not read the WiFi state of device {this.LogName()}.");
             WifiLinkState = null;
         }
     }
@@ -1036,7 +1042,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            AppLogger.Warning($"Device {DisplayIdentifier} could not say the level of {pin.Name}: {ex.Message}");
+            AppLogger.Warning($"Device {DisplayIdentifier} could not say the level of {PrivateDetails.InMessage(pin.Name)}: {ex.Message}");
             return null;
         }
     });
@@ -2811,8 +2817,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channel = DataChannels.FirstOrDefault(c => Equals(c, channelToAdd));
         if (channel == null)
         {
-            AppLogger.Error($"There was a problem adding channel: {channelToAdd.Name}.  " +
-                            $"Trying to add a channel that does not belong to the device: {Name}");
+            AppLogger.Error($"There was a problem adding channel: {PrivateDetails.InMessage(channelToAdd.Name)}.  " +
+                            $"Trying to add a channel that does not belong to the device: {this.LogName()}");
             return;
         }
 
@@ -2824,7 +2830,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channel = DataChannels.FirstOrDefault(c => Equals(c, channelToRemove));
         if (channel == null)
         {
-            AppLogger.Error($"There was a problem removing channel: {channelToRemove.Name}");
+            AppLogger.Error($"There was a problem removing channel: {PrivateDetails.InMessage(channelToRemove.Name)}");
             return;
         }
 
@@ -2875,7 +2881,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is { IsStreaming: true })
         {
             AppLogger.Warning(
-                $"Ignored a channel change on device {DeviceDisplayName}: it is streaming, and the device " +
+                $"Ignored a channel change on device {this.LogName()}: it is streaming, and the device " +
                 "refuses a channel change until the stream stops.");
             return;
         }
@@ -2982,7 +2988,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is { IsStreaming: true })
         {
             AppLogger.Warning(
-                $"Ignored disabling every channel on device {DeviceDisplayName}: it is streaming, and the " +
+                $"Ignored disabling every channel on device {this.LogName()}: it is streaming, and the " +
                 "device refuses a channel change until the stream stops.");
             return;
         }
@@ -3077,7 +3083,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// device's display name.
     /// </summary>
     private bool ExecuteDeviceCommand(string operation, Action<CoreStreamingDevice> command) =>
-        ExecuteDeviceCommand(operation, $"device {DeviceDisplayName}", command);
+        ExecuteDeviceCommand(operation, $"device {this.LogName()}", command);
 
     /// <summary>
     /// Handles the <see cref="DaqifiDevice.ChannelsPopulated"/> event from Core.

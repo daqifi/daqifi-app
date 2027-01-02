@@ -638,7 +638,7 @@ public static partial class DatabaseMigrator
                 + "or its lock file could not be opened. Nothing was deleted — your logging sessions are exactly "
                 + "as they were. Try again in a moment.",
                 relocatedDatabasePath: null,
-                innerException: ex);
+                innerException: ex) { IsInUseElsewhere = ex is TimeoutException };
         }
 
         using (migrationFileLock)
@@ -650,7 +650,7 @@ public static partial class DatabaseMigrator
                     + "Nothing was deleted — your logging sessions are exactly as they were. Close the other "
                     + "DAQiFi window and try again.",
                     relocatedDatabasePath: null,
-                    innerException: null);
+                    innerException: null) { IsInUseElsewhere = true };
             }
 
             return ReplaceWithEmptyDatabaseWhileLocked(contextFactory, databasePath);
@@ -1744,4 +1744,7 @@ public sealed class DatabaseReplacementException(string message, string? relocat
     /// when it is exactly where it always was.
     /// </summary>
     public string? RelocatedDatabasePath { get; } = relocatedDatabasePath;
+
+    /// <summary>Another window uses the data, so nothing was tried. The user can correct that; the app has no fault.</summary>
+    public bool IsInUseElsewhere { get; init; }
 }

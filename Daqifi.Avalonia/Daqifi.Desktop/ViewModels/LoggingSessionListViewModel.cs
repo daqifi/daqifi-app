@@ -476,7 +476,14 @@ public class LoggingSessionListViewModel
             }
             catch (Exception ex)
             {
-                _appLogger.Error(ex, "Failed to delete all logging sessions");
+                if (ex is DatabaseReplacementException { IsInUseElsewhere: true })
+                {
+                    _appLogger.Warning(ex, "The logging sessions were not deleted: another window uses the data");
+                }
+                else
+                {
+                    _appLogger.Error(ex, "Failed to delete all logging sessions");
+                }
 
                 // The migrator's own message is already written for a user and says what became of
                 // their data, so it is shown verbatim.

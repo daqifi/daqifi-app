@@ -351,7 +351,7 @@ public sealed class AlarmOutputs(SignalLabEngine engine, Action<Action> post, Ti
 
         if (problem.Length > 0) { return; }
         // A noisy signal can switch for hours: the first one of a run is enough for the log.
-        if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {pin.Name} to {Written(level)}."); }
+        if (line.Sent is null) { AppLogger.Instance.Information($"An alarm sets {PrivateDetails.InMessage(pin.Name)} to {Written(level)}."); }
         var board = PinOf(pin)?.Owner;
         if (line.IsCut || (line.Sent is not null && board != line.Board)) { line.Reconnect(board); }
         line.Board = board;

@@ -198,7 +198,7 @@ internal sealed class DigitalOutputs(
 
         if (channel is not DigitalChannel pin)
         {
-            logger.Warning($"Ignored {operation} for {channel.Name}: not a digital channel wrapper.");
+            logger.Warning($"Ignored {operation} for {PrivateDetails.InMessage(channel.Name)}: not a digital channel wrapper.");
             return null;
         }
 

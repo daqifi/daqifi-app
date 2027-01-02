@@ -17,6 +17,12 @@ the same change where possible:
 Play and Apple compare the listing, their questionnaire and the policy. If they do not agree, a
 review can stop the release. Issue #487 tracked the policy URL.
 
+## What the text says too much (2027-01-02)
+
+The app now sends less than the published text says: no serial number, no address of a device, and no
+name of a profile, device or file (`Daqifi.Desktop.Common/Loggers/PrivateDetails.cs`). The published text stays true
+for older versions. Take these lines out with the next edit of the page and the store answers.
+
 ## Why the section was rewritten
 
 On 2026-11-30 the section was "DAQiFi Mobile Applications". It did not agree with the app:

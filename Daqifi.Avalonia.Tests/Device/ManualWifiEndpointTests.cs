@@ -101,4 +101,13 @@ public class ManualWifiEndpointTests
         await Assert.ThrowsAnyAsync<ArgumentException>(
             () => DaqifiStreamingDevice.CreateForManualEndpointAsync(tooLong, "Manual IP Device"));
     }
+
+    [Fact]
+    public async Task A_typed_numeric_address_does_not_change_what_a_report_says_about_this_computer()
+    {
+        await DaqifiStreamingDevice.CreateForManualEndpointAsync("127.0.0.1", "Manual IP Device");
+
+        const string message = "Problem with connecting to DAQiFi Device at 127.0.0.1:9772";
+        Assert.Equal(message, Daqifi.Desktop.Common.Loggers.PrivateDetails.Remove(message));
+    }
 }

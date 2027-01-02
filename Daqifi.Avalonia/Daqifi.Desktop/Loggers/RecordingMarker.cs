@@ -90,7 +90,8 @@ internal static class RecordingMarker
                 if (samples > 0)
                 {
                     var notice = Describe(session.Name, samples);
-                    AppLogger.Instance.Information(notice);
+                    PrivateDetails.Hide(session.Name, "<session>");
+                    AppLogger.Instance.Information(PrivateDetails.InText(notice));
                     show(notice);
                 }
 

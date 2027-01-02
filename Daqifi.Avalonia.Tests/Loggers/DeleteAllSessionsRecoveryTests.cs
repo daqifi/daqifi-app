@@ -200,6 +200,24 @@ public class DeleteAllSessionsRecoveryTests : IDisposable
         Assert.Empty(RelocatedFiles());
     }
 
+    /// <summary>Another window is no fault of the app: the user is told, and no error report goes out.</summary>
+    [Fact]
+    public async Task DeleteAll_WhileAnotherWindowUsesTheData_IsAWarningAndNoError()
+    {
+        var factory = new FailableContextFactory(DatabasePath);
+        SeedDatabaseWithOneSession(factory, DatabasePath);
+        var host = new FakeHost(new LoggingSession(0, "Session_0"));
+        var log = new RecordingAppLogger();
+        using var otherWindow = TestDatabase.RegisterAsAnotherWindow(DatabasePath);
+
+        await new LoggingSessionListViewModel(host, () => factory, DatabasePath, log).DeleteAllSessionsAsync();
+
+        Assert.Single(host.LoggingSessions);
+        Assert.NotEmpty(host.MessagesShown);
+        Assert.Empty(log.Errors);
+        Assert.NotEmpty(log.Warnings);
+    }
+
     /// <summary>
     /// The half of the report that has nothing to do with crashing: the pane went on listing
     /// sessions whose data the purge had already destroyed, and the only trace of the failure was a

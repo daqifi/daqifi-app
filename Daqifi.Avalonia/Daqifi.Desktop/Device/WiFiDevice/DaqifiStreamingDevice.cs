@@ -150,6 +150,8 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         var ipAddress = ParseManualAddress(endpointInput);
         if (ipAddress is null)
         {
+            // A host name can hold the name of a person. The filters for addresses see to a plain address.
+            Common.Loggers.PrivateDetails.Hide(endpointInput, "<address>");
             try
             {
                 var resolved = await Dns.GetHostAddressesAsync(endpointInput);
