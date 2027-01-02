@@ -350,6 +350,19 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Equal(["AI2"], ActiveNames(again));
     }
 
+    /// <summary>A run with outputs only says nothing about the inputs, so the ones of last time stay.</summary>
+    [Fact]
+    public void A_run_with_no_input_keeps_the_inputs_of_last_time()
+    {
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-878-OUTPUTS", [(ChannelType.Analog, 2)]);
+        var manager = NewRun(settings);
+
+        manager.RememberRunningChannelSet(Board("SN-878-OUTPUTS"));
+
+        Assert.Equal([(ChannelType.Analog, 2)], manager.ChannelSets.Recall("SN-878-OUTPUTS"));
+    }
+
     /// <summary>A start records the set of that moment; the departure still records the last one.</summary>
     [Fact]
     public async Task A_change_after_a_recording_is_kept_when_the_board_leaves()
