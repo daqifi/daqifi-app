@@ -44,6 +44,13 @@ internal static partial class HeadlessBench
             Step(1, row, "test", State(demo) == "done" && State(run) == "done" && test == "fail" && shell.DbLogger.Lab.Test is { IsFail: true, Name: "Supply" },
                 $"the assistant got '{test}', and Logged Data shows {shell.DbLogger.Lab.Test.VerdictText} for {shell.DbLogger.Lab.Test.Name}", Capture(main, "assistant-2-test"));
 
+            // A name that an input gets during a live view is the name in the recording, and the samples of the view keep the old one.
+            Work("start_live_view");
+            Work("label_channel", """{"channel":"AI3","name":"Supply voltage"}""");
+            var named = Work("run_test", """{"name":"Named","channels":["Supply voltage"],"durationSeconds":2,"limits":[{"channel":"Supply voltage","low":-50,"high":50}]}""");
+            Work("stop_live_view");
+            Step(1, row, "named-in-live-view", State(named) == "done" && named.Value?.GetProperty("result").GetProperty("test").GetProperty("verdict").GetString() == "pass", Message(named), null);
+
             // INV-AI-8: what it reads is what the board sent.
             var measured = Ask("measure_recording", $$"""{"recordingId":{{recording}},"channels":["AI0"]}""").Value?.GetProperty("channels")[0];
             var curve = Ask("get_recording_samples", $$"""{"recordingId":{{recording}},"channel":"AI0","mostPoints":20}""").Value;
@@ -286,6 +293,27 @@ internal static partial class HeadlessBench
             Step(1, row, "one-silent-board-of-two", ids.Length == 2 && shell.ConnectedDevices.Count == 2 && State(two) == "failed" && ofTwo.ValueKind == JsonValueKind.Object
                 && ofTwo.GetProperty("test").GetProperty("verdict").GetString() == "incomplete" && kept?.TestEndedEarly is { Length: > 0 },
                 $"{Message(two)} The recording keeps: {kept?.TestEndedEarly}", null);
+
+            // INV-AI-9 and INV-AI-10: a board that sends nothing from the start is not in the recording at all. Its limit could not
+            // be checked, and the same input of the other board must not take its place.
+            isSilent = false;
+            ConnectAgain();
+            Work("connect_demo_board");
+            ids = Ask("list_channels").Value?.GetProperty("channels").EnumerateArray().Select(c => c.GetProperty("id").GetString()!)
+                .Where(id => id.Contains("AI0", StringComparison.Ordinal)).ToArray() ?? [];
+            var results = new List<string>();
+            foreach (var id in ids)
+            {
+                isSilent = true;
+                var never = Work("run_test", $$"""{"name":"Never sent","channels":{{JsonSerializer.Serialize(ids)}},"durationSeconds":4,"limits":[{"channel":"{{id}}","low":-50}]}""");
+                var check = never.Value is { } n && n.TryGetProperty("result", out var ofNever) && ofNever.ValueKind == JsonValueKind.Object ? ofNever.GetProperty("test") : default;
+                results.Add(check.ValueKind == JsonValueKind.Object
+                    ? $"{State(never)}, {check.GetProperty("verdict")}{(check.GetProperty("limits")[0].TryGetProperty("problem", out var problem) ? $": {problem}" : "")}"
+                    : $"{State(never)}: {Message(never)}");
+            }
+
+            Step(1, row, "board-never-sent", ids.Length == 2 && results.Order().SequenceEqual(["failed, incomplete", "failed, incomplete: This channel is not in the recording."]),
+                string.Join(" / ", results), null);
 
             // The silent board has only an output, which no step switches again for a long time.
             ConnectAgain();

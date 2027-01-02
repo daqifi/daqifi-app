@@ -262,6 +262,18 @@ public partial class LoggingManager : ObservableObject
         }
     }
 
+    /// <summary>
+    /// The name that <paramref name="channel"/> has in the newest recording. It is not the one on its samples when the user named
+    /// the channel during the live view before.
+    /// </summary>
+    internal string NameInRecording(IChannel channel)
+    {
+        lock (_sessionGate)
+        {
+            return _sessionNames?.GetValueOrDefault((channel.DeviceSerialNo, channel.RecordedName)) ?? channel.RecordedName;
+        }
+    }
+
     /// <summary>The time of the newest sample of the open session. Under <see cref="_sessionGate"/>.</summary>
     private long _lastRecordedTicks;
 

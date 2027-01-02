@@ -204,8 +204,9 @@ internal sealed partial class AssistantTools
     public async Task<object> TestRecordingAsync(TestRecordingArgs args, CancellationToken cancellationToken)
     {
         var opened = await OpenAsync(args.RecordingId, cancellationToken).ConfigureAwait(false);
-        var test = MakeTest(args.Name, args.Limits.Select(l => (l, opened.Find(l.Channel))).ToList());
-        var result = await Task.Run(() => Check(opened, test, cancellationToken), cancellationToken).ConfigureAwait(false);
+        (LimitArg, RecordedSignal Signal)[] limits = [.. args.Limits.Select(l => (l, opened.Find(l.Channel)))];
+        var test = MakeTest(args.Name, limits);
+        var result = await Task.Run(() => Check(opened, test, [.. limits.Select(l => l.Signal)], cancellationToken), cancellationToken).ConfigureAwait(false);
         return await OnUi<object>(() =>
         {
             KeepTest(opened.Session, test);
@@ -240,18 +241,19 @@ internal sealed partial class AssistantTools
     }
 
     /// <summary>The check of the app's own test report.</summary>
-    private static TestResult Check(OpenedRecording opened, LimitSet test, CancellationToken cancellationToken)
+    /// <param name="tested">The signal of each limit. No other one takes its place when it is not in the recording.</param>
+    private static TestResult Check(OpenedRecording opened, LimitSet test, IReadOnlyList<RecordedSignal> tested, CancellationToken cancellationToken)
     {
-        (SignalKey, string)[] signals = [.. opened.Signals.Where(s => s.Type == ChannelType.Analog).Select(s => (s.Key, s.Unit ?? string.Empty))];
+        (SignalKey, string)[] signals = [.. tested.Where(opened.Signals.Contains).Select(s => (s.Key, s.Unit ?? string.Empty))];
         var result = RecordedTest.Run(opened.Samples, signals, test, cancellationToken) ?? throw new AssistantRefusal(Gone);
         var gaps = result.Channels.Sum(c => c.GapTicks);
         var warnings = new List<string>();
         if (TestText.Recording(result.Facts) is { Length: > 0 } facts) { warnings.Add(facts); }
         else if (gaps > 0) { warnings.Add($"The recording has places with no samples, {TestText.Length(gaps)} in all. That time is not checked."); }
         return new TestResult(test.Name, Written(result.Verdict),
-            [.. result.Channels.Select(c => new LimitResult
+            [.. result.Channels.Zip(tested, (c, signal) => new LimitResult
             {
-                Channel = opened.Signals.First(s => s.Key == (c.Signal ?? new SignalKey(c.Limit.DeviceSerial, c.Limit.Channel))).Id,
+                Channel = signal.Id,
                 Unit = c.Limit.Unit, Low = c.Limit.Low, High = c.Limit.High, Verdict = Written(c.Verdict),
                 Minimum = c.Samples.Count > 0 ? Short(c.Samples.Minimum) : null, Maximum = c.Samples.Count > 0 ? Short(c.Samples.Maximum) : null,
                 FirstPastLimitAtSeconds = c.First is { } first ? opened.Seconds(first.FromTicks) : null,

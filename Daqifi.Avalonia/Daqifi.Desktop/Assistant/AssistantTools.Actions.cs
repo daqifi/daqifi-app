@@ -521,9 +521,10 @@ internal sealed partial class AssistantTools
         Switch(plan.Inputs, []);
         await SettleAsync(stop);
         await ReadBackAsync(plan.After.Keys, stop);
-        // The names of the recording are those of its start.
-        var limits = plan.Limits.Select(l => (Limit: l, FindLive(l.Channel, LiveChannels()).Channel)).ToList();
         var session = await StartRecordingAsync(plan.Name, stop);
+        // Now, because a name that the person changes during the test is not the one in the recording.
+        var inputs = plan.Inputs.ToDictionary(c => c.Id, c => new RecordedSignal(
+            c.Id, new SignalKey(c.Channel.DeviceSerialNo, LoggingManager.Instance.NameInRecording(c.Channel)), DeviceLabels.For(c.Device), c.Channel.Type, c.Unit));
         work.Status = work.Status with { Message = $"The test records as recording {session.ID}. It takes {plan.Seconds:0.###} s." };
         var switched = new List<SwitchedOutput>();
         var changes = new List<(DateTime? Before, DateTime? Since)>();
@@ -568,7 +569,7 @@ internal sealed partial class AssistantTools
         var opened = await Task.Run(() => Open(saved));
         // Each input by itself: a second board that went on makes the recording long, and the first one can have stopped.
         if (why.Length == 0 && await Task.Run(() => plan.Inputs.FirstOrDefault(c =>
-                !IsCovered(opened.Samples, new SignalKey(c.Channel.DeviceSerialNo, c.Channel.RecordedName), plan.Seconds))) is { } part)
+                !IsCovered(opened.Samples, inputs[c.Id].Key, plan.Seconds))) is { } part)
         {
             why = $"The recording does not have {part.Id} for the whole time of the test.";
             run = run with { EndedEarly = true, WhyEarly = why };
@@ -580,10 +581,14 @@ internal sealed partial class AssistantTools
         {
             TestResult? result = null;
             LimitSet? set = null;
-            if (limits.Count > 0)
+            if (plan.Limits.Count > 0)
             {
-                set = MakeTest(plan.Name, [.. limits.Select(l => (l.Limit, opened.Signals.First(s => s.Key == new SignalKey(l.Channel.DeviceSerialNo, l.Channel.RecordedName))))]);
-                result = Check(opened, set, CancellationToken.None);
+                // A board that sent nothing is not in the recording. Its limit could not be checked, which is not a pass.
+                (LimitArg, RecordedSignal Signal)[] tested = [.. plan.Limits.Select(l => (l, opened.Signals.FirstOrDefault(s => s.Key == inputs[l.Channel].Key) ?? inputs[l.Channel]))];
+                set = MakeTest(plan.Name, tested);
+                result = Check(opened, set, [.. tested.Select(t => t.Signal)], CancellationToken.None);
+                // The lab lets another board of the recording stand in for one that is missing, so it could show another result.
+                if (tested.Any(t => !opened.Signals.Contains(t.Signal))) { set = null; }
             }
 
             return (Measure(opened, opened.Signals, 0, DateTime.MaxValue.Ticks, CancellationToken.None), result, set);
