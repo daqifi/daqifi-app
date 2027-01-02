@@ -28,6 +28,14 @@ public sealed class AssistantServerTests : IDisposable
         return _server = server;
     }
 
+    /// <summary>A link that the app answers. A call gives up after 2 s, and on a busy computer the server can start later.</summary>
+    private async Task<AssistantLink> LinkAsync(string name)
+    {
+        var link = Link(name);
+        await Eventually.True(async () => (await Call(link, "echo")).Error is null);
+        return link;
+    }
+
     private AssistantLink Link(string name) => new(_pipe, () => name);
 
     private static JsonElement Json(string text) => JsonDocument.Parse(text).RootElement;
@@ -51,7 +59,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task A_call_gets_its_answer_and_the_app_knows_who_called()
     {
         Start();
-        await using var link = Link("Claude\nCode \u001b[31m");
+        await using var link = await LinkAsync("Claude\nCode \u001b[31m");
 
         var (value, error) = await Call(link, "echo", """{"a":1}""");
 
@@ -64,7 +72,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task A_refusal_has_its_reason_and_an_error_has_no_details()
     {
         Start();
-        await using var link = Link("Claude");
+        await using var link = await LinkAsync("Claude");
 
         Assert.Equal((null, "Not now."), await Call(link, "refuse"));
         var (_, error) = await Call(link, "crash");
@@ -78,7 +86,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task Only_one_assistant_works_at_a_time()
     {
         Start();
-        await using (var first = Link("Claude"))
+        await using (var first = await LinkAsync("Claude"))
         {
             Assert.Null((await Call(first, "echo")).Error);
             await using var second = Link("Other");
@@ -95,7 +103,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task The_end_of_the_access_ends_a_call_that_runs()
     {
         var server = Start();
-        await using var link = Link("Claude");
+        await using var link = await LinkAsync("Claude");
         var call = Call(link, "wait");
         await Eventually.True(() => _host.IsWaiting);
 
@@ -110,7 +118,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task A_call_that_the_assistant_gives_up_ends_in_the_app_and_the_next_one_works()
     {
         Start();
-        await using var link = Link("Claude");
+        await using var link = await LinkAsync("Claude");
         using var stop = new CancellationTokenSource();
         var call = Call(link, "wait", stop: stop.Token);
         await Eventually.True(() => _host.IsWaiting);
@@ -126,8 +134,7 @@ public sealed class AssistantServerTests : IDisposable
     public async Task A_second_window_does_not_take_the_access_away()
     {
         Start();
-        await using var link = Link("Claude");
-        await Eventually.True(async () => (await Call(link, "echo")).Error is null);
+        await using var link = await LinkAsync("Claude");
         var other = new Host();
         using var second = new AssistantServer(_pipe, Path.Combine(_directory, "assistant.lock"), other, _logger);
 
