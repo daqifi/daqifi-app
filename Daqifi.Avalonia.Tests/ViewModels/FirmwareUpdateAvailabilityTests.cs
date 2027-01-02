@@ -600,6 +600,32 @@ public class FirmwareUpdateAvailabilityTests : IDisposable
         Assert.Null(pane.FirmwareReleaseNotesUri);
     }
 
+    /// <summary>A Nyquist 3 has no release, so the drawer offers only a file, and says why.</summary>
+    [Fact]
+    public void A_Nyquist_3_is_offered_a_file_and_no_release()
+    {
+        var shell = new DaqifiViewModel(new NullDialogService());
+        var pane = Track(new DevicesPaneViewModel(shell));
+        var device = Nq1("9090539562006014104", "3.8.0");
+        device.DeviceType = Daqifi.Core.Device.DeviceType.Nyquist3;
+        shell.Firmware.SetLatestFirmwareRelease("3.9.0", "v3.9.0");
+
+        pane.OpenSettingsCommand.Execute(new DeviceTileViewModel(device));
+
+        Assert.True(pane.SelectedDeviceSupportsFirmwareUpdate);
+        Assert.False(pane.ShowsFirmwareUpdateButton);
+        Assert.False(pane.ShowsFirmwareReinstallButton);
+        Assert.Equal($"Installed 3.8.0. {FirmwareUpdateCoordinator.NoReleaseMessage}", pane.FirmwareStatusText);
+        Assert.Equal("FIRMWARE FILE", pane.FirmwareFileCaption);
+        Assert.Equal("A file made for this board", pane.FirmwareFilePlaceholder);
+        Assert.Null(pane.FirmwareReleaseNotesUri);
+
+        shell.Firmware.FirmwareFilePath = "/tmp/board.hex";
+
+        Assert.True(pane.ShowsFirmwareUpdateButton);
+        Assert.Equal("UPDATE FROM FILE", pane.UpdateFirmwareButtonText);
+    }
+
     /// <summary>The control: a Nyquist keeps its update control, and one on WiFi keeps its own reason.</summary>
     [Fact]
     public void A_Nyquist_keeps_the_update_control()
