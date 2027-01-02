@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
+using Daqifi.Desktop.Helpers;
 
 namespace Daqifi.Desktop.Assistant;
 
@@ -39,7 +40,7 @@ public static class AssistantProcess
     {
         using var process = Process.GetProcessById(processId);
         var program = Path.GetFileName(process.MainModule?.FileName) ?? "";
-        using var ps = Process.Start(new ProcessStartInfo("ps", ["-ww", "-o", "args=", "-p", $"{processId}"]) { RedirectStandardOutput = true });
+        using var ps = ExternalLaunch.Start(new ProcessStartInfo("ps", ["-ww", "-o", "args=", "-p", $"{processId}"]) { UseShellExecute = false, RedirectStandardOutput = true });
         if (ps is null) { return null; }
         var line = ps.StandardOutput.ReadToEnd().Trim();
         ps.WaitForExit();
