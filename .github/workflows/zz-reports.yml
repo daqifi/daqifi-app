@@ -24,7 +24,8 @@ jobs:
           $m = (Get-ChildItem msi\*.msi).FullName; Get-FileHash $m
           Start-Process msiexec -Wait -ArgumentList '/a',"`"$m`"",'/qn',"TARGETDIR=$env:RUNNER_TEMP\old"
           dotnet build zz/hook/hook.csproj -c Release -o zz/hook/out
-          dotnet publish fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP\new" -tl:off > publish.txt
+          dotnet restore fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj | Select -Last 1
+          dotnet publish fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 --self-contained --no-restore -o "$env:RUNNER_TEMP\new" -tl:off > publish.txt
           $c = $LASTEXITCODE; Select-String "error|->" publish.txt | Select -Last 8 -ExpandProperty Line; "publish ended with $c"; exit 0
       - name: This computer stands in for Sentry
         shell: bash
