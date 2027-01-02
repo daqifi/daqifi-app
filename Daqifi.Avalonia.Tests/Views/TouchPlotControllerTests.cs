@@ -69,6 +69,26 @@ public class TouchPlotControllerTests
         Assert.False(view.TrackerVisible);
     }
 
+    /// <summary>The second of two quick flicks came to the view as a double tap, which resets the zoom.</summary>
+    [Fact]
+    public void The_controller_knows_whether_the_touch_before_was_a_tap()
+    {
+        var controller = new TouchPlotController();
+        var view = new FakePlotView(controller);
+        var from = view.Center();
+        var away = from + new ScreenVector(TouchPlotController.TouchSlop * 3, 0);
+
+        controller.HandleTouchStarted(view, FakePlotView.Still(from));
+        controller.HandleTouchDelta(view, new OxyTouchEventArgs([away], [from]));
+        controller.HandleTouchCompleted(view, FakePlotView.Still(away));
+        controller.HandleTouchStarted(view, FakePlotView.Still(from));
+        Assert.True(controller.LastTouchMoved);
+        controller.HandleTouchCompleted(view, FakePlotView.Still(from));
+
+        controller.HandleTouchStarted(view, FakePlotView.Still(from));
+        Assert.False(controller.LastTouchMoved);
+    }
+
     [Fact]
     public void A_pinch_out_zooms_into_the_time_axis()
     {

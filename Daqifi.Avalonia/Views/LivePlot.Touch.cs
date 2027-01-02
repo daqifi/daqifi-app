@@ -87,6 +87,10 @@ public sealed partial class LivePlot
     private Gesture _gesture;
     private readonly List<(IPointer Pointer, Point Position)> _fingers = new(2);
     private Point _pressedAt;
+
+    /// <summary>Whether the finger that is down has moved, and whether the one before it did.</summary>
+    private bool _hasMoved, _lastTouchMoved;
+
     private bool _claimed;
     private IDisposable? _hold;
 
@@ -176,6 +180,8 @@ public sealed partial class LivePlot
         if (_fingers.Count == 1)
         {
             _gesture = Gesture.Pending;
+            _lastTouchMoved = _hasMoved;
+            _hasMoved = false;
             _pressedAt = position;
             _claimed = false;
             CancelHold();
@@ -183,6 +189,7 @@ public sealed partial class LivePlot
             return false;
         }
 
+        _hasMoved = true;
         // A second finger: a pinch, unless the first one already went to the page.
         CancelHold();
         if (_gesture == Gesture.Ignored || !Freeze())
@@ -213,6 +220,7 @@ public sealed partial class LivePlot
                     Claim(pointer);
                 }
                 if (Math.Sqrt(moved.X * moved.X + moved.Y * moved.Y) < TouchPlotController.TouchSlop) { return false; }
+                _hasMoved = true;
                 CancelHold();
                 // Along the value axis: the page's scroll, not a pan.
                 if (!_claimed || !Freeze())
@@ -304,7 +312,8 @@ public sealed partial class LivePlot
 
     private void OnDoubleTapped(object? sender, TappedEventArgs e)
     {
-        if (!IsFrozen) { return; }
+        // Two quick flicks start in one place within the time of a double tap, and Avalonia raises this for them too.
+        if (!IsFrozen || _lastTouchMoved) { return; }
         ResumeLive();
         e.Handled = true;
     }
