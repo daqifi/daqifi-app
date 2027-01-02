@@ -17,7 +17,6 @@ public sealed class SdCardTempFilesTests : IDisposable
     [Theory]
     [InlineData($"daqifi-sd-log-{Id}.bin")]
     [InlineData($"daqifi-sd-log-{Id}.csv")]
-    [InlineData("daqifi-export-k3v0x1ab.q2z")]
     [InlineData($"daqifi-sd-csv-{Id}/export.db")]
     public void An_old_file_of_the_app_is_deleted(string name)
     {
@@ -31,7 +30,6 @@ public sealed class SdCardTempFilesTests : IDisposable
     /// <summary>Another copy of the app can be in the middle of an import.</summary>
     [Theory]
     [InlineData($"daqifi-sd-log-{Id}.bin")]
-    [InlineData("daqifi-export-k3v0x1ab.q2z")]
     [InlineData($"daqifi-sd-csv-{Id}/export.db")]
     public void On_a_computer_a_new_file_stays(string name)
     {
@@ -66,6 +64,9 @@ public sealed class SdCardTempFilesTests : IDisposable
     [InlineData("daqifi-export-backup-k3v0x1ab.q2z", false)]
     [InlineData($"daqifi_{Id}.bin", false)]
     [InlineData("daqifi-export-motor-test.csv", true)]
+    [InlineData("daqifi-export-20261231.csv", false)]
+    [InlineData("daqifi-export-pressure.csv", false)]
+    [InlineData("daqifi-export-k3v0x1ab.q2z", false)]
     [InlineData("daqifi-sd-log-of-monday.bin", true)]
     [InlineData("daqifi-sd-csv-mine/export.db", true)]
     [InlineData("log_20261222_101500.bin", true)]
@@ -76,6 +77,40 @@ public sealed class SdCardTempFilesTests : IDisposable
         DeleteLeftovers(isOwnFolder);
 
         Assert.True(File.Exists(Path.Combine(_folder, name)));
+    }
+
+    /// <summary>Only the database of the export is the app's. The name of its folder says nothing about other files.</summary>
+    [Theory]
+    [InlineData("my-data.csv", false)]
+    [InlineData("daqifi-export-backup-k3v0x1ab.q2z", true)]
+    [InlineData("export.db.csv", true)]
+    [InlineData("more/export.db", true)]
+    public void A_file_of_somebody_else_in_the_folder_of_an_export_stays(string other, bool isOwnFolder)
+    {
+        string[] database = ["export.db", "export.db-wal", "export.db-shm", "export.db-journal"];
+        foreach (var name in database.Append(other)) { Write($"daqifi-sd-csv-{Id}/{name}", Now.AddDays(-2)); }
+        Directory.SetLastWriteTimeUtc(Path.Combine(_folder, $"daqifi-sd-csv-{Id}"), Now.AddDays(-2));
+
+        DeleteLeftovers(isOwnFolder);
+
+        Assert.Equal([Path.Combine(_folder, $"daqifi-sd-csv-{Id}", other)],
+            Directory.EnumerateFiles(_folder, "*", SearchOption.AllDirectories));
+    }
+
+    /// <summary>Windows lets only some users make a link.</summary>
+    [Fact]
+    public void A_link_stays_and_so_does_its_target()
+    {
+        if (OperatingSystem.IsWindows()) { return; }
+
+        Write("target/export.db", Now.AddDays(-2));
+        Directory.CreateSymbolicLink(Path.Combine(_folder, $"daqifi-sd-csv-{Id}"), Path.Combine(_folder, "target"));
+        File.CreateSymbolicLink(Path.Combine(_folder, $"daqifi-sd-log-{Id}.bin"), Path.Combine(_folder, "target", "export.db"));
+
+        DeleteLeftovers(isOwnFolder: true);
+
+        Assert.True(File.Exists(Path.Combine(_folder, "target", "export.db")));
+        Assert.Equal(3, Directory.EnumerateFileSystemEntries(_folder).Count());
     }
 
     [Fact]

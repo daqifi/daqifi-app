@@ -72,19 +72,28 @@ internal static partial class SdCardTempFiles
         {
             foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos("daqifi*"))
             {
-                var isLeftover = entry is DirectoryInfo ? ExportFolder().IsMatch(entry.Name)
-                    : AppFile().IsMatch(entry.Name) || (isOwnFolder && CoreFile().IsMatch(entry.Name));
-                if (!isLeftover) { continue; }
+                if (entry.LinkTarget is not null) { continue; }
 
                 try
                 {
-                    FileInfo[] files = entry is DirectoryInfo exportFolder ? exportFolder.GetFiles() : [(FileInfo)entry];
+                    var files = LeftoversIn(entry, isOwnFolder);
+                    if (files.Count == 0 && !ExportFolder().IsMatch(entry.Name)) { continue; }
+
                     var lastWrite = files.Select(f => f.LastWriteTimeUtc).Append(entry.LastWriteTimeUtc).Max();
                     if (!isOwnFolder && nowUtc - lastWrite < UnusedFor) { continue; }
 
-                    var size = files.Sum(f => f.Length);
-                    if (entry is DirectoryInfo old) { old.Delete(recursive: true); } else { entry.Delete(); }
-                    (count, bytes) = (count + 1, bytes + size);
+                    foreach (var file in files)
+                    {
+                        var size = file.Length;
+                        file.Delete();
+                        (count, bytes) = (count + 1, bytes + size);
+                    }
+
+                    // Not recursive: a file that somebody else put there stays, and so does the folder.
+                    if (entry is DirectoryInfo exportFolder && !exportFolder.EnumerateFileSystemInfos().Any())
+                    {
+                        exportFolder.Delete();
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                 {
@@ -103,17 +112,35 @@ internal static partial class SdCardTempFiles
         }
     }
 
+    /// <summary>The files to delete: the entry itself, or the private database in the folder of an export.</summary>
+    private static List<FileInfo> LeftoversIn(FileSystemInfo entry, bool isOwnFolder) => entry switch
+    {
+        DirectoryInfo folder when ExportFolder().IsMatch(folder.Name) =>
+            [.. folder.GetFiles().Where(f => f.LinkTarget is null && ExportDatabase().IsMatch(f.Name))],
+        FileInfo file when LogFile().IsMatch(file.Name)
+            || (isOwnFolder && PhoneFile().IsMatch(file.Name)) => [file],
+        _ => [],
+    };
+
     // A backup of a file that an export replaced (StorageExportWriter.BackupPrefix) fits none of these: it can
     // be the only copy of the user's data.
-    [GeneratedRegex(@"^(daqifi-sd-log-[0-9a-f]{32}\.\w+|daqifi-export-[0-9a-z]{8}\.[0-9a-z]{3})\z")]
-    private static partial Regex AppFile();
+    [GeneratedRegex(@"^daqifi-sd-log-[0-9a-f]{32}\.\w+\z")]
+    private static partial Regex LogFile();
 
     [GeneratedRegex(@"^daqifi-sd-csv-[0-9a-f]{32}\z")]
     private static partial Regex ExportFolder();
 
-    /// <summary>A download of Core, and of this app before 4.4.0. Another program can want to keep one.</summary>
-    [GeneratedRegex(@"^daqifi_[0-9a-f]{32}\.\w+\z")]
-    private static partial Regex CoreFile();
+    /// <summary>The private database of <see cref="Exporter.SdCardCsvExporter"/>, with the files of SQLite beside it.</summary>
+    [GeneratedRegex(@"^export\.db(-wal|-shm|-journal)?\z")]
+    private static partial Regex ExportDatabase();
+
+    /// <summary>
+    /// A shared file before it is complete, and a download of Core or of this app before 4.4.0. On a computer
+    /// these names prove nothing: a person can call a file daqifi-export-20261231.csv, and another program
+    /// can want to keep its download.
+    /// </summary>
+    [GeneratedRegex(@"^(daqifi-export-[0-9a-z]{8}\.[0-9a-z]{3}|daqifi_[0-9a-f]{32}\.\w+)\z")]
+    private static partial Regex PhoneFile();
 }
 
 /// <summary>The log on the card is larger than the free space on this computer or phone. Nothing was downloaded.</summary>
