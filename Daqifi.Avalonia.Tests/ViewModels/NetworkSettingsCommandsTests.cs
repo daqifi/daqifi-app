@@ -395,7 +395,7 @@ public sealed class NetworkSettingsCommandsTests
         var device = new UsbStreamingDevice(transport, "Bench") { NetworkRestartWaitEnd = restart.Token };
         try
         {
-            // A connect blocks its thread. Eleven at once on the thread pool can leave no thread for the answers.
+            // Connect and disconnect block their thread. Eleven at once on the thread pool can leave none for the answers.
             var connected = await Task.Factory.StartNew(
                 device.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
             Assert.True(connected, device.LastConnectError?.ToString());
@@ -436,7 +436,8 @@ public sealed class NetworkSettingsCommandsTests
         }
         finally
         {
-            device.Disconnect();
+            await Task.Factory.StartNew(
+                device.Disconnect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
     }
 
