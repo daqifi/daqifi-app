@@ -6,6 +6,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -267,6 +268,68 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Equal(["AI0", "AI3"], SubscribedNames(again));
         Assert.Equal("9", again.LastAdcMask());
         Assert.Empty(ActiveNames(other));
+        Assert.Equal("2 inputs from last time are on again.", nextRun.ChannelSets.Restored.Text);
+        Assert.False(firstRun.ChannelSets.Restored.IsShown);
+    }
+
+    /// <summary>
+    /// The notice about the inputs of an earlier run goes away when the user changes an input, when the
+    /// board starts a run and when it leaves. A connect in the same run shows none.
+    /// </summary>
+    [Theory]
+    [InlineData("other input on")]
+    [InlineData("input off")]
+    [InlineData("run starts")]
+    [InlineData("closed")]
+    [InlineData("leaves")]
+    public async Task The_notice_about_restored_inputs_goes_away(string how)
+    {
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-NOTICE", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
+        var manager = NewRun(settings);
+        var board = Board("SN-NOTICE");
+        await Connect(manager, board);
+        var notice = manager.ChannelSets.Restored;
+        Assert.True(notice.IsShown);
+
+        switch (how)
+        {
+            case "other input on": board.AddChannel(board.DataChannels[1]); break;
+            case "input off": board.RemoveChannel(board.DataChannels[0]); break;
+            case "run starts": manager.RememberRunningChannelSet(board); break;
+            case "closed": notice.Dismiss(); break;
+            default: UserDisconnect(manager, board); break;
+        }
+
+        Assert.False(notice.IsShown, how);
+        Assert.Empty(notice.Text);
+        if (how == "leaves")
+        {
+            var again = Board("SN-NOTICE");
+            await Connect(manager, again);
+            Assert.Equal(["AI0", "AI3"], ActiveNames(again));
+            Assert.False(notice.IsShown, "a connect in the same run");
+        }
+    }
+
+    [Fact]
+    public async Task Start_clean_turns_off_the_restored_inputs_of_every_board()
+    {
+        Daqifi.Desktop.App.InitializeMobile(); // the logger that the inputs leave
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-CLEAN-1", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
+        settings.RememberChannelSet("SN-CLEAN-2", [(ChannelType.Analog, 5)]);
+        var manager = NewRun(settings);
+        var (first, second) = (Board("SN-CLEAN-1"), Board("SN-CLEAN-2"));
+        await Connect(manager, first);
+        await Connect(manager, second);
+        Assert.Equal("3 inputs from last time are on again, on 2 devices.", manager.ChannelSets.Restored.Text);
+
+        manager.ChannelSets.Restored.StartClean();
+
+        Assert.Empty(ActiveNames(first));
+        Assert.Empty(ActiveNames(second));
+        Assert.False(manager.ChannelSets.Restored.IsShown);
     }
 
     /// <summary>The app was ended while a recording ran, so the board never left the run.</summary>

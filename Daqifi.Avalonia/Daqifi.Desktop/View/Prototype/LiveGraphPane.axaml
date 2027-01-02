@@ -958,6 +958,49 @@
                     </DockPanel>
                 </Border>
 
+                <!-- The inputs of an earlier run of the app came back at the connect. It blocks nothing, and
+                     it goes away at a start or when the user changes an input. -->
+                <Border x:Name="RestoredInputsNotice"
+                        IsVisible="{Binding RestoredInputs.IsShown}"
+                        HorizontalAlignment="Center"
+                        Padding="14,6,6,6"
+                        MaxWidth="640"
+                        CornerRadius="6"
+                        Background="{DynamicResource SurfaceRaised}"
+                        BorderBrush="{DynamicResource BorderBright}"
+                        BorderThickness="1">
+                    <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <i:Icon Value="mdi-history" FontSize="16" VerticalAlignment="Center" Margin="0,0,10,0"
+                                Foreground="{DynamicResource TextSecondary}"/>
+                        <TextBlock Grid.Column="1"
+                                   Text="{Binding RestoredInputs.Text}"
+                                   AutomationProperties.AutomationId="RestoredInputsText"
+                                   Foreground="{DynamicResource TextPrimary}"
+                                   FontSize="{DynamicResource FontSizeCaption}"
+                                   TextWrapping="Wrap"
+                                   VerticalAlignment="Center"/>
+                        <Button Grid.Column="2"
+                                Theme="{StaticResource PillButton}"
+                                AutomationProperties.AutomationId="StartCleanButton"
+                                AutomationProperties.HelpText="Turns these inputs off"
+                                Content="START CLEAN"
+                                Padding="12,5"
+                                Margin="12,0,0,0"
+                                VerticalAlignment="Center"
+                                Command="{Binding RestoredInputs.StartCleanCommand}"/>
+                        <Button Grid.Column="3"
+                                Theme="{StaticResource PlotIconButton}"
+                                AutomationProperties.AutomationId="DismissRestoredInputsButton"
+                                AutomationProperties.Name="Close the message about the inputs"
+                                Margin="4,0,0,0"
+                                VerticalAlignment="Center"
+                                Command="{Binding RestoredInputs.DismissCommand}">
+                            <i:Icon Value="mdi-close" FontSize="14"
+                                    Foreground="{DynamicResource TextSecondary}"/>
+                        </Button>
+                    </Grid>
+                </Border>
+
                 <!-- What a recording saved, after REC off (#1224), as the phone's recording banner
                      says it. OPEN shows the session in Logged Data. It stays until the user closes
                      it, opens the session, or starts the next run. After a recording to the SD card,

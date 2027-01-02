@@ -24,6 +24,9 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
     private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _setsBySerial =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>Tells the user about a set that came back from an earlier run.</summary>
+    public RestoredInputsNotice Restored { get; } = new();
+
     /// <summary>
     /// Records <paramref name="selected"/> as the set of the board <paramref name="serial"/>. An
     /// empty set is recorded too: a board the user cleared comes back cleared in this run. A board
@@ -39,6 +42,7 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
         }
 
         settings?.Invoke()?.RememberChannelSet(serial, set);
+        Restored.Remove(serial);
     }
 
     /// <summary>
@@ -54,5 +58,15 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
         }
 
         return settings?.Invoke()?.RememberedChannelSet(serial);
+    }
+
+    /// <summary>Whether <see cref="Recall"/> gives a set that no connect or run of this run of the app has recorded.</summary>
+    public bool IsFromEarlierRun(string? serial)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) { return false; }
+        lock (_setsBySerial)
+        {
+            return !_setsBySerial.ContainsKey(serial);
+        }
     }
 }

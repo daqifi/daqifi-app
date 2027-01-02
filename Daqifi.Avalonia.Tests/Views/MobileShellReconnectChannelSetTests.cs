@@ -116,6 +116,39 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         again.AdoptInto(restarted);
 
         Assert.Equal([(ChannelType.Analog, 0), (ChannelType.Analog, 3)], ActiveChannels(again));
+        Assert.Equal("2 inputs from last time are on again.", restarted.RestoredInputs.Text);
+        Assert.False(_shell.RestoredInputs.IsShown);
+
+        restarted.StreamToggleCommand.Execute(null);
+        Assert.False(restarted.RestoredInputs.IsShown);
+    }
+
+    /// <summary>START CLEAN also turns off an input that Core has not turned on yet, and a board that leaves then keeps none.</summary>
+    [Fact]
+    public async Task Start_clean_turns_every_input_off_also_while_they_are_on_their_way()
+    {
+        var settings = TestSettings.Private();
+        settings.RememberChannelSet(Serial, [(ChannelType.Analog, 0), (ChannelType.Digital, 1)]);
+        _shell.ChannelSets = new ChannelSetMemory(() => settings);
+        var held = NewDevice(out var core);
+        var release = await HoldTheDeviceAsync(core);
+        try
+        {
+            Connect(held);
+            Assert.Empty(ActiveChannels(held));
+            Assert.True(_shell.RestoredInputs.IsShown);
+
+            _shell.StartCleanCommand.Execute(null);
+        }
+        finally
+        {
+            await release();
+        }
+
+        Assert.False(_shell.RestoredInputs.IsShown);
+        await Eventually.True(() => ActiveChannels(held).Length == 0);
+        _shell.DisconnectCommand.Execute(null);
+        Assert.Null(settings.RememberedChannelSet(Serial));
     }
 
     /// <summary>A board with no input on starts after a restart as a new one does: every analog input (#838).</summary>

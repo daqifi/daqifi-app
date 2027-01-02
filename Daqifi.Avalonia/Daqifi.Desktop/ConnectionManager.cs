@@ -854,6 +854,7 @@ public partial class ConnectionManager : ObservableObject
                 .ToList();
             if (channels.Count == 0) { return; }
 
+            if (ChannelSets.IsFromEarlierRun(device.DeviceSerialNo)) { ChannelSets.Restored.Add(device, channels); }
             device.AddChannels(channels);
             foreach (var channel in channels)
             {

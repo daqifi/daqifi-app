@@ -1036,6 +1036,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Select none");
     }
 
+    /// <summary>Says that the inputs of an earlier run of the app are on again, as Live Graph on the desktop does.</summary>
+    public RestoredInputsNotice RestoredInputs => ChannelSets.Restored;
+
+    /// <summary>The button of that notice: every input off, also one that is still on its way.</summary>
+    [RelayCommand]
+    private void StartClean()
+    {
+        OnChannelPickedByHand();
+        RestoredInputs.StartClean();
+    }
+
     /// <summary>Empties the picker and detaches each entry from its channel.</summary>
     private void ClearChannelToggles()
     {
@@ -1556,6 +1567,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndDeviceLogStopConfirmation();
+        RestoredInputs.Dismiss();
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
         if (_connectDefault.TryQueueStart(preview))
