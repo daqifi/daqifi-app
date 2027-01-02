@@ -30,7 +30,7 @@ Two rules of [daqifi-core](https://github.com/daqifi/daqifi-core) apply: LOG-2 (
 
 Check a change against each entry.
 
-- **An import starts:** one log, IMPORT ALL, a log file from the disk, a CSV export of this app from the disk.
+- **An import starts:** one log, IMPORT ALL, a log file from the disk, a CSV export of this app or of DAQiFi Live from the disk.
 - **An import ends:** each reading stored, rows left out, no readings, a cancel, a lost board, a damaged file, a file of another board, a full disk or a database fault, the close or the end of the app.
 - **A session goes away while an import writes it:** DELETE ALL, the delete of one session, a second window.
 
