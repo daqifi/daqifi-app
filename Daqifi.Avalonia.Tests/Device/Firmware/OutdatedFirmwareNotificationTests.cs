@@ -459,6 +459,26 @@ public class OutdatedFirmwareNotificationTests : IDisposable
         Assert.Equal(nyquist.DeviceSerialNo, Assert.Single(_host.Notifications).DeviceSerialNo);
     }
 
+    /// <summary>
+    /// Each published firmware, from 3.0.0b0 on, reports "Nq1" on a Nyquist 1. So the oldest board still gets its
+    /// update. A board that names no model gets none, as before (issue #1634): it can be anything.
+    /// </summary>
+    [Theory]
+    [InlineData("Nq1", "3.0.0b0", true)]
+    [InlineData("NQ1", "3.1.0b2", true)]
+    [InlineData("", "3.0.0b0", false)]
+    public async Task An_old_Nyquist_1_is_offered_the_newest_release(string partNumber, string installed, bool isOffered)
+    {
+        var device = Nq1("9090539562006014104", installed);
+        device.Metadata = device.Metadata with { PartNumber = partNumber };
+        device.DeviceType = Daqifi.Core.Device.DeviceTypeDetector.DetectFromPartNumber(partNumber);
+        _host.SetConnectedDevices(device);
+
+        await CreateCoordinator().RefreshFirmwareUpdatesAsync();
+
+        Assert.Equal(isOffered, device.IsFirmwareOutdated);
+    }
+
     /// <summary>A release holds one image, and it is built for the inputs and outputs of the Nyquist 1.</summary>
     [Theory]
     [InlineData(Daqifi.Core.Device.DeviceType.Nyquist1, true)]
