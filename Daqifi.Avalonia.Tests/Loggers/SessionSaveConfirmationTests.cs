@@ -46,7 +46,8 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager = new LoggingManager(_contexts, Path.Combine(_directory, "profiles.xml"))
         {
             CurrentMode = LoggingMode.Stream,
-            SessionSaveWait = TimeSpan.FromMilliseconds(500),
+            // Long, because a slow computer can need a second for one sample. HoldTheSamples makes it short.
+            SessionSaveWait = TimeSpan.FromSeconds(60),
             LateSaveInterval = Timeout.InfiniteTimeSpan,
             SessionStore = _store,
         };
@@ -79,6 +80,15 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.HandleDeviceMessage(_channel, new DeviceMessage { DeviceName = "Nq1", DeviceSerialNo = Serial });
     }
 
+    private static readonly TimeSpan ShortWait = TimeSpan.FromMilliseconds(500);
+
+    /// <summary>The writer cannot store a sample from now on, and a save soon stops waiting for it.</summary>
+    private void HoldTheSamples()
+    {
+        _writerContexts.Fail = true;
+        _manager.SessionSaveWait = ShortWait;
+    }
+
     private long? StoredCount(int sessionId)
     {
         using var context = _contexts.CreateDbContext();
@@ -97,7 +107,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         NewWindow().LoadPersistedLoggingSessions();
         Assert.Null(StoredCount(session.ID));
 
-        _writerContexts.Fail = true;
+        HoldTheSamples();
         Sample(1);
         Sample(2);
         Sample(3);
@@ -143,7 +153,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.LateSaveInterval = TimeSpan.FromMilliseconds(50);
         _manager.Active = true;
         var session = _manager.Session;
-        _writerContexts.Fail = true;
+        HoldTheSamples();
         Sample(1);
         Sample(2);
         _manager.Active = false; // STOP while the writer cannot commit
@@ -224,7 +234,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         var keepAwake = new RecordingKeepAwake();
         _writer.KeepAwake = keepAwake;
         _writer.SuspendConsumer();
-        if (!fails) { _manager.SessionSaveWait = TimeSpan.FromSeconds(30); }
+        if (fails) { _manager.SessionSaveWait = ShortWait; }
         _manager.IsPreview = false;
         _manager.Active = true;
         Sample(1);
@@ -377,7 +387,6 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [Fact]
     public async Task A_reader_in_a_database_that_is_not_in_WAL_mode_delays_the_count_and_does_not_lose_it()
     {
-        _manager.SessionSaveWait = TimeSpan.FromSeconds(60);
         _manager.IsPreview = false;
         _manager.Active = true;
         var session = _manager.Session;
@@ -417,7 +426,6 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [InlineData(true)]
     public async Task A_recording_deleted_while_its_save_waits_is_not_confirmed(bool idUsedAgain)
     {
-        _manager.SessionSaveWait = TimeSpan.FromSeconds(60);
         _manager.IsPreview = false;
         _manager.Active = true;
         var session = _manager.Session;
@@ -466,7 +474,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.IsPreview = false;
         _manager.Active = true;
         var session = _manager.Session;
-        _writerContexts.Fail = true;
+        HoldTheSamples();
         Sample(1);
         Sample(2);
         Sample(3);
@@ -508,7 +516,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.IsPreview = false;
         _manager.Active = true;
         var session = _manager.Session;
-        _writerContexts.Fail = true;
+        HoldTheSamples();
         Sample(1);
         Sample(2);
         _manager.Active = false; // STOP while the writer cannot commit
@@ -537,7 +545,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         _manager.IsPreview = false;
         _manager.Active = true;
         var session = _manager.Session;
-        _writerContexts.Fail = true;
+        HoldTheSamples();
         Sample(1);
         Sample(2);
         _manager.Active = false; // STOP while the writer cannot commit
