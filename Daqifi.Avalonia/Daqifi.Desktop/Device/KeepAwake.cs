@@ -6,8 +6,8 @@ using Daqifi.Desktop.Common.Loggers;
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
-/// Keeps the computer awake while a device streams to the app, and while the app reads an SD card or
-/// writes a recording or an export.
+/// Keeps the computer awake while a device streams to the app, and while the app reads an SD card,
+/// writes a recording or an export, or updates the firmware of a board.
 /// </summary>
 /// <remarks>
 /// A device calls <see cref="Acquire"/> one time when its stream starts and <see cref="Release"/>
