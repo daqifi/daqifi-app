@@ -683,7 +683,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// (the cleanup path has already pulled the device out of transparent mode).
     /// </summary>
     private void ShowWifiFlashFailedDialog()
-        => ShowError("WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
+        => ShowError("WiFi firmware flash failed. " + DeviceRestart.Steps + " After that, start the update again.");
 
     private void ShowError(string message) => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
 
