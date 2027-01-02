@@ -1485,7 +1485,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
                 AvailableSerialDevices.Add(serialDevice);
                 AfterDeviceListsChanged();
                 Common.Loggers.AppLogger.Instance.Information(
-                    $"Added DAQiFi device on {portName}: {serialDevice.Name} (S/N: {serialDevice.DeviceSerialNo})");
+                    $"Added DAQiFi device on {portName}: {serialDevice.LogName()} (S/N: {serialDevice.DeviceSerialNo})");
                 return;
             }
 
