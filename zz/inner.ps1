@@ -43,7 +43,7 @@ if (-not (Get-Process msiexec -ErrorAction Ignore | ? MainWindowTitle)) { Say 'e
 $sh = New-Object -ComObject WScript.Shell
 foreach ($i in 2..7) {
   if (Test-Path C:\Users\kunde\AppData\Local\Daqifi.App\current) { Start-Sleep 8; Shot 'installed' }
-  [void]$sh.AppActivate('DAQiFi Setup'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 5; Show "installer $i"
+  [void]$sh.AppActivate('DAQiFi Setup'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait($(if ($i -eq 3) { '%y{ENTER}' } else { '{ENTER}' })); Start-Sleep $(if ($i -eq 4) { 25 } else { 4 }); Show "installer $i"
   if (-not (Get-Process msiexec -ErrorAction Ignore | ? MainWindowTitle)) { Say 'the installer window is gone'; break }
 }
 Get-ChildItem C:\Users\kunde\AppData\Local\Daqifi.App -ErrorAction Ignore | Select Name | Out-String | Write-Host
