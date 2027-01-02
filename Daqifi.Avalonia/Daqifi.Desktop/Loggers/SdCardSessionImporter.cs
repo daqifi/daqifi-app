@@ -777,7 +777,7 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         // The recorded digital channels, or null until the first pass has found the set bits. The
         // entry holds the port in 32 bits, so a channel number past that has no bit to read.
         var digitalChannels = recordedDigital?.Where(bit => bit is >= 0 and < 32).ToList();
-        var digitalPortMask = DigitalPortMask(logSession.DeviceConfig?.DigitalPortCount ?? 0);
+        var digitalPortMask = DigitalPortMask(logSession);
         uint digitalBitsSeen = 0;
 
         // A log with no analog values at all is a digital-only log, and every entry is a time point. The
@@ -937,13 +937,23 @@ public partial class SdCardSessionImporter : ISdCardSessionImporter
         KeptImport.Record(cancel, session, samples);
     }
 
-    /// <summary>The bits of the digital port that a channel can sit on, for a port of <paramref name="portCount"/> lines.</summary>
-    private static uint DigitalPortMask(int portCount) => portCount switch
+    /// <summary>
+    /// The bits of the digital port that a channel can sit on. All of them when a CSV or JSON log does not say how many
+    /// lines there are: Core gives 0 for a JSON log, and for a CSV log the number of its digital columns, which is 1
+    /// for all lines together. A binary log states the number, so 1 is one line there.
+    /// </summary>
+    private static uint DigitalPortMask(SdCardLogSession log)
     {
-        <= 0 => 0u,
-        >= 32 => uint.MaxValue,
-        _ => (1u << portCount) - 1
-    };
+        var portCount = log.DeviceConfig?.DigitalPortCount ?? 0;
+        var isText = SdCardLogFile.TryDetectFormat(log.FileName, out var format) && format is SdCardLogFormat.Csv or SdCardLogFormat.Json;
+        return portCount switch
+        {
+            <= 1 when isText => uint.MaxValue,
+            <= 0 => 0u,
+            >= 32 => uint.MaxValue,
+            _ => (1u << portCount) - 1
+        };
+    }
 
     /// <summary>
     /// Records an import that did not finish, at the level its cause deserves.
