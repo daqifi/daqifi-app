@@ -38,4 +38,9 @@ def typ(s): sh('shell','input text '+s.replace(' ','%s')); time.sleep(1)
 def key(k,wait=2): sh('shell','input keyevent '+k); time.sleep(wait)
 def swipe(up=True): sh('shell','input swipe 540 1700 540 700 400' if up else 'input swipe 540 700 540 1700 400'); time.sleep(1.5)
 def start(wait=15): sh('shell',f'monkey -p {P} -c android.intent.category.LAUNCHER 1'); time.sleep(wait)
-exec(open('phone/steps.py').read())
+import traceback
+env=dict(globals())
+for part in open('phone/steps.py').read().split('\n#--'):
+    try: exec(part,globals())
+    except Exception: traceback.print_exc(limit=-1); shot('broken')
+
