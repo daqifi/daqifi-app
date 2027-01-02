@@ -162,6 +162,7 @@ internal static class TestText
     {
         var parts = new List<string>();
         if (facts is { IsComplete: false }) { parts.Add("The recording is not complete, because its import stopped before the end."); }
+        if (facts is { TestEndedEarly.Length: > 0 }) { parts.Add($"The test ended early. {facts.TestEndedEarly}"); }
         if (facts is { Missing.Length: > 0 }) { parts.Add($"Samples are missing from the recording: {facts.Missing}."); }
         return string.Join(' ', parts);
     }
@@ -401,6 +402,25 @@ public sealed partial class TestViewModel : ObservableObject
     private void Remove(TestLimitViewModel row)
     {
         if (Selected is { } test) { Replace(test with { Limits = [.. Rows.Where(r => r != row).Select(r => r.Limit)] }); }
+    }
+
+    /// <summary>
+    /// Adds a test that somebody else made, and gives the one to use. A test with the same name and limits is there only one
+    /// time, and a test of the user with the same name stays as it is.
+    /// </summary>
+    internal LimitSet Keep(LimitSet test)
+    {
+        Load();
+        if (Tests.FirstOrDefault(t => IsNumbered(t.Name) && t.Limits.SequenceEqual(test.Limits)) is { } same) { return same; }
+        var name = test.Name;
+        for (var n = 2; Tests.Any(t => t.Name == name); n++) { name = $"{test.Name} ({n.ToString(CultureInfo.InvariantCulture)})"; }
+        test = test with { Name = name };
+        _store.Save(test);
+        Tests.Add(test);
+        return test;
+
+        bool IsNumbered(string other) => other == test.Name
+            || (other.StartsWith($"{test.Name} (", StringComparison.Ordinal) && other.EndsWith(')') && int.TryParse(other.AsSpan(test.Name.Length + 2, other.Length - test.Name.Length - 3), out _));
     }
 
     private void Add(LimitSet test)

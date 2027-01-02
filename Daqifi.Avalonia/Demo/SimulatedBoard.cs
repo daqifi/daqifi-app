@@ -24,9 +24,13 @@ public static class SimulatedBoard
     /// <param name="IsScanLate">The scanned inputs have the value of the scan before, as the firmware reads them.</param>
     /// <param name="SameHz">All the inputs have one sine of this frequency, 1 V high around 2.5 V. Null: each has its own signal.</param>
     /// <param name="LostPercent">How many frames never come, each one by chance and alone, as on a weak WiFi link.</param>
+    /// <param name="IsSilent">The link stays open, and nothing goes through it in either direction, as with a USB port without
+    /// power. The outputs keep their levels. This one works at once.</param>
+    /// <param name="HidesLevels">It never says which levels its digital lines have. It takes the commands for them.</param>
+    /// <param name="EndsStream">A stream ends, as when another program stops it. The board still answers.</param>
     /// <param name="IsDemo">It has the name of the demo board, and it describes itself in a capability document. Without
     /// that document the app waits 3 seconds for it at a connect and at a start.</param>
-    public sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0, bool IsDemo = false);
+    public sealed record Behaviour(bool IsScanLate = false, double? SameHz = null, double LostPercent = 0, bool IsDemo = false, bool IsSilent = false, bool HidesLevels = false, bool EndsStream = false);
 
     /// <summary>The highest rate of the demo board. The computer or the phone makes the samples and draws them too.</summary>
     public const int DemoMaximumHz = 1000;
@@ -97,6 +101,7 @@ public static class SimulatedBoard
                 while (lines.ReadLine() is { } line)
                 {
                     var command = line.Trim();
+                    if (behaviour().IsSilent) { continue; }
                     log($"{DateTime.Now:HH:mm:ss.fff} {command}");
                     Answer(command);
                 }
@@ -132,7 +137,8 @@ public static class SimulatedBoard
                 case "DIO:PORT:ENABLE" when parts.Length == 2: _hasDigital = parts[1] == "1"; break;
                 case "DIO:PORT:DIRECTION" when TryPin(parts, out var pin, out var isOutput): Write(0, pin, isOutput); break;
                 case "DIO:PORT:STATE" when TryPin(parts, out var pin, out var isHigh): Write(1, pin, isHigh); break;
-                case "DIO:PORT:STATE?": Send(Encoding.ASCII.GetBytes($"{Levels(0)}\r\n")); break;
+                // Core asks it when no stream runs. A line that the app drives reads back its level here too.
+                case "DIO:PORT:STATE?" when !behaviour().HidesLevels: Send(Encoding.ASCII.GetBytes($"{Levels(0)}\r\n")); break;
                 case "PWM:CHANNEL:ENABLE?" when behaviour().IsDemo: Send("0\r\n"u8.ToArray()); break;
                 case "CONFIGURE:CAPABILITIES:APIVERSION?" when behaviour().IsDemo: Send("2\r\n"u8.ToArray()); break;
                 case "CONFIGURE:CAPABILITIES:JSON?" when behaviour().IsDemo: Send(Encoding.ASCII.GetBytes(Capabilities() + "\r\n")); break;
@@ -201,6 +207,12 @@ public static class SimulatedBoard
             {
                 while (!stop.IsCancellationRequested)
                 {
+                    if (behaviour().EndsStream)
+                    {
+                        Stop();
+                        return;
+                    }
+
                     using var frames = new MemoryStream();
                     var due = (long)(clock.Elapsed.TotalSeconds * rate);
                     for (sent = NextFrame(sent, due, rate); sent < due; sent++)
@@ -214,11 +226,11 @@ public static class SimulatedBoard
                             frame.AnalogInData.Add(Counts(channel, MeasuredAt(channel, sent, rate, enabled, how.IsScanLate), how));
                         }
 
-                        if (_hasDigital) { frame.DigitalData = Lines(sent / (double)rate); }
+                        if (_hasDigital && !how.HidesLevels) { frame.DigitalData = Lines(sent / (double)rate); }
                         frame.WriteDelimitedTo(frames);
                     }
 
-                    if (frames.Length > 0) { Send(frames.ToArray()); }
+                    if (frames.Length > 0 && !behaviour().IsSilent) { Send(frames.ToArray()); }
                     Thread.Sleep(10);
                 }
             }
