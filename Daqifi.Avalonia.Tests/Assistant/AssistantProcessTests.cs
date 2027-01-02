@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text;
 using Daqifi.Desktop.Assistant;
 using Daqifi.Desktop.UpdateVersion;
 using Xunit;
@@ -35,6 +36,7 @@ public sealed class AssistantProcessTests
     [InlineData("--assistant", true)]
     [InlineData("--other", false)]
     [InlineData("x--assistant", false)]
+    [InlineData("one --assistant string", false)]
     public void Only_a_process_that_was_started_as_an_assistant_is_one(string argument, bool isAssistant)
     {
         // It waits for its input, and does not mind the argument.
@@ -46,7 +48,6 @@ public sealed class AssistantProcessTests
         try
         {
             Assert.Equal(isAssistant, AssistantProcess.Is(process.Id));
-            if (!OperatingSystem.IsWindows()) { Assert.Equal(isAssistant, AssistantProcess.WithPs(process.Id)!.Contains("--assistant")); }
         }
         finally
         {
@@ -55,6 +56,23 @@ public sealed class AssistantProcessTests
         }
 
         Assert.False(AssistantProcess.Is(process.Id));
+    }
+
+    /// <summary>An answer of macOS, so that this is checked on each system.</summary>
+    [Theory]
+    [InlineData(2, "/App/D\0\0\0\0D\0--assistant\0HOME=/x\0", "--assistant")]
+    [InlineData(2, "/App/D\0D\0one --assistant string\0", "one --assistant string")]
+    [InlineData(3, "/App/D\0\0D\0\0--other\0", "|--other")]
+    [InlineData(1, "/App/D\0\0D\0--assistant\0", "")] // the environment is no argument
+    [InlineData(3, "/App/D\0D\0--assistant\0", null)] // cut off
+    [InlineData(1, "/App/D", null)]
+    public void The_answer_of_a_Mac_keeps_each_argument_whole(int count, string text, string? arguments)
+    {
+        byte[] answer = [.. BitConverter.GetBytes(count), .. Encoding.UTF8.GetBytes(text)];
+
+        var found = AssistantProcess.ArgumentsInMacAnswer(answer);
+
+        Assert.Equal(arguments, found is null ? null : string.Join('|', found));
     }
 
     /// <summary>Codex, #1913: a program that holds a marker with the id of a window must not take the window out of the check.</summary>
