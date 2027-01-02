@@ -76,8 +76,8 @@ The privacy policy is at
 section comes from [store/privacy-policy-apps-section.md](store/privacy-policy-apps-section.md).
 If you change what the app sends, change that text, this section and the store answers together.
 
-Your recordings stay on your computer, phone or tablet. There are no accounts, no ads and
-no tracking. The app sends error reports (via Sentry) so defects can be found and fixed.
+Your recordings stay on your computer, phone or tablet, and in its own backup if you use one.
+There are no accounts, no ads and no tracking. The app sends error reports (via Sentry) so defects can be found and fixed.
 Each report carries a random ID for the installation and, if a Nyquist is connected, its
 model and firmware version. The app does not add a name, email address or IP address. A report
 includes the app's recent diagnostic messages, which can contain rejected readings. The app

@@ -75,8 +75,8 @@ RECORD
 • Export to a location you choose, ready to share or open on a computer
 
 PRIVACY
-Your recordings stay on your phone or tablet. There are no accounts, no
-ads and no tracking. When the app has an error, it sends a report to our
+Your recordings stay on your phone or tablet, and in its own backup if you
+use one. There are no accounts, no ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
 connected, its model and firmware version. The app does not add your name,
@@ -93,7 +93,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1922 / 4000`
+`1960 / 4000`
 
 ---
 

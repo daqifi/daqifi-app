@@ -32,11 +32,18 @@ for older versions. Change these lines together with the store answers, when a s
 | "Because a report contains the installation identifier, and can contain your DAQiFi device's serial number, reports from one installation can be associated with each other, and a serial number could be matched to a purchase record." | "Because a report contains the installation identifier, reports from one installation can be associated with each other." |
 | "Apart from the DAQiFi device's local address in a crash report, no information about your network ..." | "No information about your network ..." |
 
-One sentence is wrong for published versions too, so it does not need to wait:
+These sentences are wrong for published versions too, so they do not need to wait:
 
 | The published text | The new text |
 |---|---|
 | "**Update checks (Windows and Linux).** When the desktop application is installed with its installer (Windows) or as an AppImage (Linux), it checks ..." and "The macOS, Android and iOS applications do not check for application updates." | "**Update checks (Windows, macOS and Linux).** ... installed with its installer (Windows), from our download or Homebrew (macOS) or as an AppImage (Linux), it checks ..." and "The Android and iOS applications do not check for application updates." The macOS app checks too (`VelopackAppUpdateService`). |
+| "Readings streamed from your DAQiFi device stay on your phone, tablet or computer." | Add after it: "If the backup of your phone or tablet is on (Google or iCloud), it can include the recordings and settings of the application, in your own account." |
+| "Uninstalling the application from a phone or tablet deletes the identifier." | "Uninstalling the application from a phone or tablet deletes the identifier there. If that backup is on, it can bring the identifier back when you install the application again." |
+
+The reason for the last two: the Android app leaves `android:allowBackup` out, and Android then permits the backup
+(seen as `ALLOW_BACKUP` in `dumpsys package` on a Galaxy A16, versions 4.1.1 and 4.4.0). We keep it on, because it
+takes the recordings to a new phone. Google's backup holds at most 25 MB for each app, so it is no backup for large
+recordings. A real backup and restore was not tried, on Android or on an iPhone.
 
 ## Why the section was rewritten
 
