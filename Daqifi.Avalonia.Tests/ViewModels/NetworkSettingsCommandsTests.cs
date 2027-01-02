@@ -395,7 +395,10 @@ public sealed class NetworkSettingsCommandsTests
         var device = new UsbStreamingDevice(transport, "Bench") { NetworkRestartWaitEnd = restart.Token };
         try
         {
-            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            // Connect and disconnect block their thread. Eleven at once on the thread pool can leave none for the answers.
+            var connected = await Task.Factory.StartNew(
+                device.Connect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+            Assert.True(connected, device.LastConnectError?.ToString());
             var editor = new NetworkSettingsEditor(() => false) { Device = device };
             editor.Ssid = ssid;
             editor.Password = "site-pass";
@@ -433,7 +436,8 @@ public sealed class NetworkSettingsCommandsTests
         }
         finally
         {
-            device.Disconnect();
+            await Task.Factory.StartNew(
+                device.Disconnect, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
     }
 
