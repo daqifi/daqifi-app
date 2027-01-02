@@ -6,8 +6,8 @@ using Daqifi.Desktop.Common.Loggers;
 namespace Daqifi.Desktop.Device;
 
 /// <summary>
-/// Keeps the computer awake while a device streams to the app, and while the app reads an SD card or
-/// writes a recording or an export.
+/// Keeps the computer awake while a device streams to the app, and while the app reads an SD card,
+/// writes a recording or an export, or updates the firmware of a board.
 /// </summary>
 /// <remarks>
 /// A device calls <see cref="Acquire"/> one time when its stream starts and <see cref="Release"/>
@@ -90,8 +90,8 @@ internal sealed class KeepAwakeOwner : IKeepAwake, IDisposable
     /// <summary>
     /// The one the app uses. On Windows it sets the execution state, and on macOS it makes a request
     /// against idle sleep. On the other systems it calls what the head registered in
-    /// <see cref="PlatformKeepAwake"/>: on iOS the automatic screen lock, on Android and Linux nothing
-    /// (on Android the foreground service keeps a stream alive).
+    /// <see cref="PlatformKeepAwake"/>: on iOS the automatic screen lock, on Linux the suspend of the
+    /// desktop, on Android nothing (the foreground service keeps a stream alive).
     /// </summary>
     public static IKeepAwake ForThisProcess { get; } = OperatingSystem.IsMacOS()
         ? new KeepAwakeOwner(new MacIdleSleep(MacReason).Set)

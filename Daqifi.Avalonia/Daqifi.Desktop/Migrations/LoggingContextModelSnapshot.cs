@@ -110,6 +110,9 @@ partial class LoggingContextModelSnapshot : ModelSnapshot
                 b.Property<int>("Status")
                     .HasColumnType("INTEGER");
 
+                b.Property<string>("TestEndedEarly")
+                    .HasColumnType("TEXT");
+
                 b.Property<int?>("UtcOffsetMinutes")
                     .HasColumnType("INTEGER");
 

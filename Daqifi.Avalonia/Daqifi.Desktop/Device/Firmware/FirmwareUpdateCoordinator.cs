@@ -1220,6 +1220,11 @@ public class FirmwareUpdateCoordinator
     internal bool IsFlashRunning => _firmwareUpdateService.CurrentState is not
         (FirmwareUpdateState.Idle or FirmwareUpdateState.Complete or FirmwareUpdateState.Failed or FirmwareUpdateState.Recovered);
 
+    /// <summary>A computer that falls asleep during a flash leaves a board without firmware.</summary>
+    internal IKeepAwake KeepAwake { get; set; } = KeepAwakeOwner.ForThisProcess;
+
+    private IDisposable? _awake;
+
     /// <summary>
     /// Opens a cancellable firmware run: adopts a fresh cancellation source and marks the host as
     /// uploading, in that order, so the Cancel button is never enabled over a source that does not
@@ -1229,6 +1234,7 @@ public class FirmwareUpdateCoordinator
     private CancellationToken BeginUpload()
     {
         _firmwareUploadCts = new CancellationTokenSource();
+        _awake = KeepAwake.Hold();
         _host.IsFirmwareUploading = true;
         return _firmwareUploadCts.Token;
     }
@@ -1249,6 +1255,7 @@ public class FirmwareUpdateCoordinator
     private void EndUpload()
     {
         _firmwareUploadCts = null;
+        _awake?.Dispose();
         _host.IsFirmwareUploading = false;
     }
 

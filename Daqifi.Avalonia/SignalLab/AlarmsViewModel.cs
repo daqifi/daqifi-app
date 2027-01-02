@@ -523,6 +523,25 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
         Changed?.Invoke();
     }
 
+    /// <summary>Adds an alarm without the editor.</summary>
+    internal void Add(AlarmDefinition definition)
+    {
+        Alarms.Add(new AlarmViewModel(definition));
+        Sync();
+        Changed?.Invoke();
+    }
+
+    /// <summary>Removes an alarm without the editor, and closes the editor when it has this one.</summary>
+    internal void Remove(AlarmViewModel alarm)
+    {
+        if (_edited == alarm) { (_edited, IsEditorOpen) = (null, false); }
+        Drop(alarm);
+        Alarms.Remove(alarm);
+        Outputs.Sync(Alarms);
+        OnPropertyChanged(nameof(CanShow));
+        Changed?.Invoke();
+    }
+
     /// <summary>Removes the alarm that is in the editor.</summary>
     [RelayCommand]
     private void Delete()

@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
@@ -22,6 +23,7 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
 {
     private readonly ParkedDownloadService _downloads = new() { RefuseDownloads = true };
     private readonly FakeFirmwareUpdateService _updates = new() { ParkUntilCancelled = true, RefuseWifiFlash = true };
+    private readonly RecordingKeepAwake _awake = new();
     private readonly string _hexFile = Path.Combine(Path.GetTempPath(), $"daqifi-539-{Guid.NewGuid():N}.hex");
 
     public FirmwareDialogCloseDuringUploadTests()
@@ -37,7 +39,10 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
     private FirmwareDialogViewModel CreateViewModel() =>
         new(hidDeviceName: "DAQiFi Bootloader",
             firmwareDownloadService: _downloads,
-            firmwareUpdateService: _updates);
+            firmwareUpdateService: _updates)
+        {
+            KeepAwake = _awake,
+        };
 
     [Fact]
     public void An_idle_window_may_close()
@@ -66,6 +71,22 @@ public sealed class FirmwareDialogCloseDuringUploadTests : IDisposable
 
         Assert.False(viewModel.IsFirmwareUploading);
         Assert.False(viewModel.RefuseCloseDuringUpload());
+    }
+
+    /// <summary>A computer that falls asleep during the write leaves a board without firmware.</summary>
+    [Fact]
+    public async Task The_computer_stays_awake_during_the_write()
+    {
+        var viewModel = CreateViewModel();
+        viewModel.FirmwareFilePath = _hexFile;
+
+        var upload = viewModel.UploadFirmwareCommand.ExecuteAsync(null);
+        await _updates.Started.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(1, _awake.Held);
+
+        viewModel.CancelUploadFirmwareCommand.Execute(null);
+        await upload.WaitAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(0, _awake.Held);
     }
 
     /// <summary>
