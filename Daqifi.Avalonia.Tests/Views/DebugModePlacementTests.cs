@@ -56,4 +56,20 @@ public class DebugModePlacementTests
 
         Assert.Equal("{Binding IsDebugModeEnabled}", Attr(console, "IsVisible"));
     }
+
+    /// <summary>
+    /// The log summary (message counts and latencies) and the two hidden texts for UI tests are for
+    /// support, too. Every customer saw the button, and a screen reader could read the texts (#1901).
+    /// </summary>
+    [Theory]
+    [InlineData("LiveGraphPane.axaml", "AutomationProperties.Name", "Log summary (debug)")]
+    [InlineData("LiveGraphPane.axaml", "AutomationProperties.AutomationId", "PlotStatsText")]
+    [InlineData("LoggedDataPanePrototype.axaml", "AutomationProperties.AutomationId", "LoggedSessionStatsText")]
+    public void What_only_support_needs_shows_only_while_debug_mode_is_on(string view, string attribute, string value)
+    {
+        var control = XDocument.Parse(BindingFacts.Source($"Daqifi.Avalonia/Daqifi.Desktop/View/Prototype/{view}"))
+            .Descendants().Single(e => Attr(e, attribute) == value);
+
+        Assert.Equal("{Binding IsDebugModeEnabled}", Attr(control, "IsVisible"));
+    }
 }

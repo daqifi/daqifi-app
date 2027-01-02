@@ -770,15 +770,18 @@
                             UIA hook for the logged-data viewer (mirrors the PlotStatsText /
                             SdLoggingElapsedText hooks; cf. UITest README gotcha #18). The session
                             header strip collapses when no session is loaded and OxyPlot exposes no
-                            per-point UIA elements, so this always-present, invisible TextBlock is the
+                            per-point UIA elements, so this invisible TextBlock is the
                             harness's black-box proof that clicking a session row actually loaded it
                             onto the plot: its Name reports the displayed session's sample count — 0
                             with nothing displayed, the loaded count once DisplayLoggingSession runs.
                             Opacity=0 + IsHitTestVisible=False keep it invisible and non-interactive
                             while present in the automation tree (a collapsed element would be pruned).
+                            Only with Developer tools on, so that a screen reader does not read a number
+                            without a name to a customer (#1901).
                         -->
                         <TextBlock Grid.Row="1"
                                    AutomationProperties.AutomationId="LoggedSessionStatsText"
+                                   IsVisible="{Binding IsDebugModeEnabled}"
                                    Text="{Binding DbLogger.CurrentSessionSampleCount}"
                                    AutomationProperties.Name="{Binding DbLogger.CurrentSessionSampleCount}"
                                    HorizontalAlignment="Left"

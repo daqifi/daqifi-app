@@ -238,7 +238,7 @@ public partial class PlotLogger : ObservableObject, ILogger, IMathTraces
     // believable data while streaming (issue #560). OxyPlot draws every point to one canvas
     // and exposes no per-point UI Automation elements, so the harness cannot walk the tree
     // for points; this property is bound to an (invisible) UIA element's Name in
-    // LiveGraphPane.xaml, mirroring the LoggingStatusText hook. Format (invariant culture):
+    // LiveGraphPane.axaml, which is there while Developer tools is on. Format (invariant culture):
     //   "series={count};points={n};nonfinite={n};last={y};min={y};max={y};firstx={x};lastx={x}"
     // where series = PlotModel.Series.Count, points = real sample points across all series
     // (gap markers excluded), nonfinite = real samples whose VALUE is NaN/Inf (expected 0),
