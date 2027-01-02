@@ -40,14 +40,11 @@ Say "I am $(whoami)"
 Start-Process explorer.exe -ArgumentList "`"$msi`""   # a double click, with the mark of a download
 Start-Sleep 12; Show 'installer 1'
 if (-not (Get-Process msiexec -ErrorAction Ignore | ? MainWindowTitle)) { Say 'explorer did not open it'; Start-Process msiexec -ArgumentList '/i', "`"$msi`""; Start-Sleep 10; Show 'installer 1b' }
+$sh = New-Object -ComObject WScript.Shell
 foreach ($i in 2..7) {
-  $names = Elements | % { try { if ($_.Current.ControlType.ProgrammaticName -match 'Button' -and $_.Current.IsEnabled) { $_.Current.Name } } catch {} }
-  $b = @('Finish','Fertig','Close','Install','Next*','OK','Yes') | ? { $x = $_; $names | ? { $_ -like $x } } | Select -First 1
-  if (-not $b) { Say 'no button to go on'; Start-Sleep 10; Show "installer $i"; continue }
-  $accept = Elements | ? { try { $_.Current.Name -like '*accept*' -and $_.Current.ControlType.ProgrammaticName -match 'CheckBox' } catch { $false } } | Select -First 1
-  if ($accept) { Press '*accept*' }
-  Press $b; Start-Sleep 6; Show "installer $i"
-  if ($b -in 'Finish','Close') { break }
+  if (Test-Path C:\Users\kunde\AppData\Local\Daqifi.App\current) { Start-Sleep 8; Shot 'installed' }
+  [void]$sh.AppActivate('DAQiFi Setup'); Start-Sleep 1; [System.Windows.Forms.SendKeys]::SendWait('{ENTER}'); Start-Sleep 5; Show "installer $i"
+  if (-not (Get-Process msiexec -ErrorAction Ignore | ? MainWindowTitle)) { Say 'the installer window is gone'; break }
 }
 Get-ChildItem C:\Users\kunde\AppData\Local\Daqifi.App -ErrorAction Ignore | Select Name | Out-String | Write-Host
 Get-ChildItem 'C:\Users\kunde\AppData\Roaming\Microsoft\Windows\Start Menu\Programs','C:\Users\kunde\Desktop','C:\ProgramData\Microsoft\Windows\Start Menu\Programs','C:\Users\Public\Desktop' -Recurse -Filter *DAQ* -ErrorAction Ignore | % FullName | Write-Host
