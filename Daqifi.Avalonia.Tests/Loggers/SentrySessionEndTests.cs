@@ -115,6 +115,26 @@ public sealed class SentrySessionEndTests : IDisposable
         Assert.Contains(_worker.Envelopes, e => e.Contains("\"handled\":false", StringComparison.Ordinal)); // or it is in no list of crashes
     }
 
+    /// <summary>The mark "unhandled" is written into the exception, which can refuse it. The report must go all the same.</summary>
+    [Fact]
+    public void An_exception_that_takes_no_mark_is_reported_and_ends_the_session()
+    {
+        using (StartSentry())
+        {
+            DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new ReadOnlyException(), isTerminating: true));
+        }
+
+        Assert.Contains(_worker.Envelopes, e => e.Contains("takes no mark", StringComparison.Ordinal));
+        Assert.Single(SessionsEndedAs("crashed"));
+        Assert.Empty(OpenSessionFiles());
+    }
+
+    private sealed class ReadOnlyException() : Exception("takes no mark")
+    {
+        public override System.Collections.IDictionary Data { get; } =
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
+    }
+
     /// <summary>A program without a folder for waiting reports still reports: that start mostly fails a moment later.</summary>
     [Fact]
     public void An_unusable_folder_costs_no_report()

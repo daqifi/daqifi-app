@@ -533,10 +533,16 @@ public static class App
         }
     }
 
+    /// <summary>Without this mark the report says "handled", and nobody can list the crashes.</summary>
+    private static void MarkUnhandled(Exception ex, string caughtBy, bool endsTheApp)
+    {
+        // The mark goes into Exception.Data, which an exception can make read-only. The report itself matters more.
+        try { ex.SetSentryMechanism(caughtBy, handled: false, terminal: endsTheApp); } catch { /* reported without the mark */ }
+    }
+
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
-        // Nothing handles it, so the app ends. Without this mark the report says "handled", and nobody can list the crashes.
-        e.Exception.SetSentryMechanism("Dispatcher.UnhandledException", handled: false, terminal: true);
+        MarkUnhandled(e.Exception, "Dispatcher.UnhandledException", endsTheApp: true);
         AppLogger.Instance.Error(e.Exception, "Unhandled dispatcher exception");
     }
 
@@ -545,7 +551,7 @@ public static class App
     {
         if (e.ExceptionObject is Exception ex)
         {
-            ex.SetSentryMechanism("AppDomain.UnhandledException", handled: false, terminal: e.IsTerminating);
+            MarkUnhandled(ex, "AppDomain.UnhandledException", e.IsTerminating);
             AppLogger.Instance.Error(ex, "Unhandled AppDomain exception");
         }
 
