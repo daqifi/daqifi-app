@@ -1464,12 +1464,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             // Only reachable if Core's rule and FriendlyNameRule ever disagree. Never show
             // ex.Message: it is developer text that ends in "(Parameter 'name')" (issue #596).
-            _appLogger.Warning(ex, $"Rejected friendly name '{name}' for device {device.DeviceDisplayName}");
+            _appLogger.Warning(ex, $"Rejected the new name of device {device.DeviceDisplayName}");
             FriendlyNameError = FriendlyNameRule.RuleText;
         }
         catch (Exception ex)
         {
-            _appLogger.Warning(ex, $"Device {device.DeviceDisplayName} did not take the name '{name}'");
+            _appLogger.Warning(ex, $"Device {device.DeviceDisplayName} did not take its new name");
             // The drawer can show another device, or a newer edit, as after a save that worked.
             if (device == SelectedDevice && editWritten == _friendlyNameEditCount)
             {

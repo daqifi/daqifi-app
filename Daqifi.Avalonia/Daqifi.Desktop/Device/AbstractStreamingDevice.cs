@@ -412,6 +412,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        // Before the first message about this device can go into an error report.
+        if (e.PropertyName is nameof(DeviceSerialNo)) { PrivateDetails.Hide(DeviceSerialNo, "<serial>"); }
+        if (e.PropertyName is nameof(FriendlyName)) { PrivateDetails.Hide(FriendlyName, "<device>"); }
+
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
             or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
             or nameof(LabelSuffix))

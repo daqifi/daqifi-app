@@ -256,7 +256,7 @@ public sealed partial class RecordingResultNotice(
         AppLogger.Instance.AddBreadcrumb(
             "logging",
             result.IsSaved
-                ? $"Mobile recording saved as {result.SessionName}, {result.CommittedSamples} samples"
+                ? $"Mobile recording saved, {result.CommittedSamples} samples"
                 : $"Mobile recording not confirmed: {result.Problem ?? "no samples"}",
             result.Problem is null ? BreadcrumbLevel.Info : BreadcrumbLevel.Warning);
     }
