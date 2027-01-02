@@ -79,10 +79,9 @@ Your recordings stay on your phone or tablet. There are no accounts, no
 ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
-connected, its serial number. The app does not add your name, email
-address or IP address. A report also includes the app's recent diagnostic
-messages, which can contain readings it rejected and names you gave
-profiles or export files.
+connected, its model and firmware version. The app does not add your name,
+email address or IP address. A report also includes the app's recent
+diagnostic messages, which can contain readings it rejected.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -94,7 +93,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1953 / 4000`
+`1922 / 4000`
 
 ---
 
@@ -210,8 +209,11 @@ Analytics (the same answers as Crash logs and Diagnostics). The same day, "Per-c
 scaling" became "Per-channel scaling" in the Play Console description. Both changes are saved in
 Play Console and wait for "Send for review". Play's form has no "linked" question. The App
 Store's has one, and the answer there is Yes (see `apple-listing-copy.md`), so the PRIVACY
-paragraph above no longer calls the reports anonymous. It names what a report carries: the
-installation ID and, when a device is connected, the Nyquist serial number.
+paragraph above no longer calls the reports anonymous. It names what a report carries.
+
+*2027-01-02:* After 4.3.0 a report no longer carries the serial number or the names of profiles and
+files, so the paragraph names the model and the firmware version instead. Use it in the Play Console
+only together with a release after 4.3.0.
 
 The description live in Play Console (last fully edited 2026-08-14) is an older text than the
 one above. On 2026-11-30 two parts of it were changed to match: the range bullet, and the PRIVACY
