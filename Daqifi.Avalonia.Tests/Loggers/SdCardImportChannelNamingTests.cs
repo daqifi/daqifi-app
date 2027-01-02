@@ -296,11 +296,31 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal(TimePoints * 2, result.SamplesImported);
     }
 
-    /// <summary>A bit past the device's digital port is not a channel, so it gets no row.</summary>
-    [Fact]
-    public async Task A_bit_past_the_digital_port_is_not_a_channel()
+    /// <summary>
+    /// A CSV or JSON log does not say how many digital lines the board has, so without a record every line that is
+    /// set in it counts. Core gives such a CSV log a port of one line, because it has one digital column.
+    /// </summary>
+    [Theory]
+    [InlineData("csv", "ain0_ts,ain0_val,dio_ts,dio_val\n42000,100,42000,0\n84000,100,84000,2147483656\n")]
+    [InlineData("json", "{\"ts\":42000,\"di\":[{\"ts\":42000,\"mask\":4294967295,\"val\":0}],\"ai\":[{\"ch\":0,\"val\":100}]}\n{\"ts\":84000,\"di\":[{\"ts\":84000,\"mask\":4294967295,\"val\":2147483656}],\"ai\":[{\"ch\":0,\"val\":100}]}\n")]
+    public async Task Without_a_record_a_text_log_keeps_every_digital_line_that_is_set(string format, string content)
     {
-        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts: 16);
+        var path = Path.Combine(_directory, $"copied.{format}");
+        await File.WriteAllTextAsync(path, content);
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(["AI0", "DI3", "DI31"], ChannelsOf(result.Session.ID));
+        Assert.Equal([0.0, 1.0], ValuesOf(result.Session.ID, "DI3"));
+    }
+
+    /// <summary>A bit past the device's digital port is not a channel, so it gets no row.</summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(16)]
+    public async Task A_bit_past_the_digital_port_is_not_a_channel(int digitalPorts)
+    {
+        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts);
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None);
 
