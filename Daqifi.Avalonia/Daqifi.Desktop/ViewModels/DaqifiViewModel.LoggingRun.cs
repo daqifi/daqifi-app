@@ -48,7 +48,11 @@ public partial class DaqifiViewModel
 
     void ILoggingRunHost.ReportClosedSdRecording(ClosingSdRecording closed) => ReportClosedSdRecording(closed);
 
-    void ILoggingRunHost.DismissRecordingOutcome() => DismissRecordingOutcome();
+    void ILoggingRunHost.DismissRecordingOutcome()
+    {
+        DismissRecordingOutcome();
+        RestoredInputs.Dismiss();
+    }
 
     void ILoggingRunHost.ReportRefusedScaling() => ReportRefusedScaling();
 

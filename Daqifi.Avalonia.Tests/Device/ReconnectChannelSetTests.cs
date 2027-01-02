@@ -6,6 +6,7 @@ using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.Desktop.ViewModels;
 using Xunit;
+using ChannelType = Daqifi.Core.Channel.ChannelType;
 using IStreamingDevice = Daqifi.Desktop.Device.IStreamingDevice;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -56,9 +57,9 @@ public sealed class ReconnectChannelSetTests : IDisposable
             OnCoreStatusChanged(this, new DeviceStateChangedEventArgs(DeviceState.Ready, DeviceState.Lost));
     }
 
-    private ConnectionManager NewRun() =>
+    private ConnectionManager NewRun(DaqifiSettings? settings = null) =>
         new(() => _subscribed.ToList(), c => _subscribed.Remove(c),
-            settings: null, subscribeChannel: c => _subscribed.Add(c));
+            settings, subscribeChannel: c => _subscribed.Add(c));
 
     private ReconnectingBenchDevice Board(string serial, int inputs = 8)
     {
@@ -245,24 +246,130 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Empty(SubscribedNames(third));
     }
 
-    /// <summary>
-    /// The decision of the PR: the set is kept in memory, so a new run of the app starts the board
-    /// from the empty set again (#165). A set that must survive a restart is a profile.
-    /// </summary>
+    /// <summary>A new run of the app, with the same settings file, gives the board its inputs back.</summary>
     [Fact]
-    public async Task A_new_run_of_the_app_starts_the_same_board_with_no_active_channel()
+    public async Task A_new_run_of_the_app_gives_the_same_board_its_active_channels_back()
     {
-        var firstRun = NewRun();
+        var file = SettingsFile();
+        var firstRun = NewRun(new DaqifiSettings(file));
         var first = Board("SN-878-RUN");
         await Connect(firstRun, first);
-        Select(first, _subscribed.Add, "AI0", "AI1");
+        Assert.Empty(ActiveNames(first));
+        Select(first, _subscribed.Add, "AI0", "AI3");
         UserDisconnect(firstRun, first);
 
+        var nextRun = NewRun(new DaqifiSettings(file));
         var again = Board("SN-878-RUN");
-        await Connect(NewRun(), again);
+        await Connect(nextRun, again);
+        var other = Board("SN-878-RUN-OTHER");
+        await Connect(nextRun, other);
 
-        Assert.Empty(ActiveNames(again));
+        Assert.Equal(["AI0", "AI3"], ActiveNames(again));
+        Assert.Equal(["AI0", "AI3"], SubscribedNames(again));
+        Assert.Equal("9", again.LastAdcMask());
+        Assert.Empty(ActiveNames(other));
+        Assert.Equal("2 inputs from last time are on again.", nextRun.ChannelSets.Restored.Text);
+        Assert.False(firstRun.ChannelSets.Restored.IsShown);
     }
+
+    /// <summary>
+    /// The notice about the inputs of an earlier run goes away when the user changes an input, when the
+    /// board starts a run and when it leaves. A connect in the same run shows none.
+    /// </summary>
+    [Theory]
+    [InlineData("other input on")]
+    [InlineData("input off")]
+    [InlineData("run starts")]
+    [InlineData("closed")]
+    [InlineData("leaves")]
+    public async Task The_notice_about_restored_inputs_goes_away(string how)
+    {
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-NOTICE", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
+        var manager = NewRun(settings);
+        var board = Board("SN-NOTICE");
+        await Connect(manager, board);
+        var notice = manager.ChannelSets.Restored;
+        Assert.True(notice.IsShown);
+
+        switch (how)
+        {
+            case "other input on": board.AddChannel(board.DataChannels[1]); break;
+            case "input off": board.RemoveChannel(board.DataChannels[0]); break;
+            case "run starts": manager.RememberRunningChannelSet(board); break;
+            case "closed": notice.Dismiss(); break;
+            default: UserDisconnect(manager, board); break;
+        }
+
+        Assert.False(notice.IsShown, how);
+        Assert.Empty(notice.Text);
+        if (how == "leaves")
+        {
+            var again = Board("SN-NOTICE");
+            await Connect(manager, again);
+            Assert.Equal(["AI0", "AI3"], ActiveNames(again));
+            Assert.False(notice.IsShown, "a connect in the same run");
+        }
+    }
+
+    [Fact]
+    public async Task Start_clean_turns_off_the_restored_inputs_of_every_board()
+    {
+        Daqifi.Desktop.App.InitializeMobile(); // the logger that the inputs leave
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-CLEAN-1", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
+        settings.RememberChannelSet("SN-CLEAN-2", [(ChannelType.Analog, 5)]);
+        var manager = NewRun(settings);
+        var (first, second) = (Board("SN-CLEAN-1"), Board("SN-CLEAN-2"));
+        await Connect(manager, first);
+        await Connect(manager, second);
+        Assert.Equal("3 inputs from last time are on again, on 2 devices.", manager.ChannelSets.Restored.Text);
+
+        manager.ChannelSets.Restored.StartClean();
+
+        Assert.Empty(ActiveNames(first));
+        Assert.Empty(ActiveNames(second));
+        Assert.False(manager.ChannelSets.Restored.IsShown);
+    }
+
+    /// <summary>The app was ended while a recording ran, so the board never left the run.</summary>
+    [Fact]
+    public async Task An_app_that_ended_during_a_recording_gives_the_channels_back()
+    {
+        var file = SettingsFile();
+        var firstRun = NewRun(new DaqifiSettings(file));
+        var first = Board("SN-878-KILLED");
+        await Connect(firstRun, first);
+        Select(first, _subscribed.Add, "AI2");
+        firstRun.RememberRunningChannelSet(first);
+        _subscribed.Clear(); // the process is gone, and the logger with it
+
+        var again = Board("SN-878-KILLED");
+        await Connect(NewRun(new DaqifiSettings(file)), again);
+
+        Assert.Equal(["AI2"], ActiveNames(again));
+    }
+
+    /// <summary>A start records the set of that moment; the departure still records the last one.</summary>
+    [Fact]
+    public async Task A_change_after_a_recording_is_kept_when_the_board_leaves()
+    {
+        var manager = NewRun();
+        var first = Board("SN-878-AFTER-RUN");
+        await Connect(manager, first);
+        Select(first, _subscribed.Add, "AI0");
+        manager.RememberRunningChannelSet(first);
+        Select(first, _subscribed.Add, "AI4");
+        UserDisconnect(manager, first);
+
+        var again = Board("SN-878-AFTER-RUN");
+        await Connect(manager, again);
+
+        Assert.Equal(["AI0", "AI4"], ActiveNames(again));
+    }
+
+    private static string SettingsFile() =>
+        Path.Combine(TestDataDirectory.ProcessDirectory, "settings", $"DAQifiConfiguration-{Guid.NewGuid():N}.xml");
 
     /// <summary>
     /// Review of PR #884: Core records a channel as active only when its command goes out, and
