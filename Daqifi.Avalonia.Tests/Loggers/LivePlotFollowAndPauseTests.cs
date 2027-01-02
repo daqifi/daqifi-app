@@ -105,6 +105,37 @@ public class LivePlotFollowAndPauseTests
         Assert.Equal(LastX(20 * SamplesPerSecond), plotter.LoggedPoints.Values.Single()[^1].X);
     }
 
+    /// <summary>Each marker costs time on every redraw: with 1,000 old ones the plot redrew 3 times a second instead of 12.</summary>
+    [Fact]
+    public void A_marker_goes_when_no_sample_of_its_time_is_left()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(5) };
+        Feed(plotter, 0, 10);
+        plotter.AddMark(new SessionMark(Ticks(5), "old"));
+        Feed(plotter, 10, 60 * SamplesPerSecond);
+        plotter.AddMark(new SessionMark(Ticks(60 * SamplesPerSecond), "new"));
+
+        Assert.True(plotter.LoggedPoints.Values.Single()[0].X > 50, "The first samples should be gone.");
+        Assert.Equal(["new"], Marks(plotter));
+    }
+
+    [Fact]
+    public void A_marker_stays_while_its_samples_are_there_and_while_the_plot_is_paused()
+    {
+        var plotter = new PlotLogger { TimeWindow = LiveGraphWindow.FromSeconds(5) };
+        Feed(plotter, 0, 10);
+        plotter.AddMark(new SessionMark(Ticks(5), "first"));
+        Feed(plotter, 10, 10 * SamplesPerSecond);
+        plotter.AddMark(new SessionMark(Ticks(10 * SamplesPerSecond), "second"));
+        Assert.Equal(["first", "second"], Marks(plotter));
+
+        // The held view still shows the samples of the first marker.
+        plotter.PauseCommand.Execute(null);
+        Feed(plotter, 10 * SamplesPerSecond, 70 * SamplesPerSecond);
+        plotter.AddMark(new SessionMark(Ticks(70 * SamplesPerSecond), "third"));
+        Assert.Equal(["first", "second", "third"], Marks(plotter));
+    }
+
     [Fact]
     public void A_long_pause_keeps_the_live_buffer_inside_its_cap()
     {
@@ -466,6 +497,11 @@ public class LivePlotFollowAndPauseTests
             .Select(x => (time.FormatValue(x), Math.Round(x - time.ActualMinimum, 6)))
             .ToList();
     }
+
+    private static long Ticks(int sample) => T0 + sample * (TimeSpan.TicksPerSecond / SamplesPerSecond);
+
+    private static List<string?> Marks(PlotLogger plotter) =>
+        plotter.PlotModel.Annotations.OfType<OxyPlot.Annotations.LineAnnotation>().Select(mark => mark.Text).ToList();
 
     private static Axis TimeAxis(PlotLogger plotter) => plotter.PlotModel.Axes.Single(a => a.Key == "Time");
 
