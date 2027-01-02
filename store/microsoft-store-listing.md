@@ -114,7 +114,7 @@ WITHOUT A DEVICE YOU CAN CHECK
 - The app starts and shows the Live Graph, Channels, Logged Data, Profiles and Settings pages.
 - "Connect a device" opens the connection dialog. Its USB and WiFi tabs scan and find nothing. Manual USB (COM port) and Manual WiFi (IP address) are also there.
 - Settings: CSV delimiter, and Updates (version, channel, "Check now").
-- Help (F1) opens daqifi.com/support.
+- Help (F1) opens the user guide on github.com.
 
 WITH A DEVICE
 Connect a Nyquist by USB, or put it on the same network. "Connect a device", select it, Connect. On Channels, turn on an analog input. On Live Graph, press START to stream; REC records a session, which Logged Data lists and exports to CSV.

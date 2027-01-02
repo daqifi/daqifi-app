@@ -359,9 +359,11 @@
                                    VerticalAlignment="Center"/>
                     </StackPanel>
 
-                    <!-- Sample rate (stream mode) -->
+                    <!-- Sample rate (stream mode). It is set on another tab, and the tip says where. -->
                     <StackPanel Orientation="Horizontal"
                                 VerticalAlignment="Center"
+                                Background="Transparent"
+                                ToolTip.Tip="Samples per second from each channel. To change it, open the settings of the device on the Devices tab."
                                 IsVisible="{Binding !IsSdCardLoggingActive}">
                         <TextBlock Text="RATE"
                                    FontSize="9"
