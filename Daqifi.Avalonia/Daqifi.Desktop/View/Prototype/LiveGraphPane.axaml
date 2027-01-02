@@ -588,6 +588,7 @@
                         </Button>
                         <Button Theme="{StaticResource PlotIconButton}"
                                 Command="{Binding OpenLogSummaryCommand}"
+                                IsVisible="{Binding IsDebugModeEnabled}"
                                 AutomationProperties.Name="Log summary (debug)"
                                 ToolTip.Tip="Log summary (debug)">
                             <i:Icon Value="mdi-clipboard-pulse-outline"
@@ -1158,9 +1159,11 @@
                     invisible and non-interactive while remaining present and readable in the UIA
                     tree (an IsVisible=False element would be pruned from it). Both Text and
                     AutomationProperties.Name are bound so the Name tracks the value, mirroring
-                    the LoggingStatusText hook.
+                    the LoggingStatusText hook. Only with Developer tools on: a screen reader
+                    would read "series=3;points=…" to a customer (#1901).
                 -->
                 <TextBlock AutomationProperties.AutomationId="PlotStatsText"
+                           IsVisible="{Binding IsDebugModeEnabled}"
                            Text="{Binding Plotter.PlotStatsSummary}"
                            AutomationProperties.Name="{Binding Plotter.PlotStatsSummary}"
                            HorizontalAlignment="Left"
