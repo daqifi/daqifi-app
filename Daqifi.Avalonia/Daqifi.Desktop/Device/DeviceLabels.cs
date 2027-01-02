@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Demo;
 using DeviceType = Daqifi.Core.Device.DeviceType;
 using DeviceTypeDetector = Daqifi.Core.Device.DeviceTypeDetector;
@@ -31,6 +32,12 @@ public static class DeviceLabels
     /// </remarks>
     public static string For(IStreamingDevice device) =>
         device is AbstractStreamingDevice connected ? connected.ShortLabel : Alone(device);
+
+    /// <summary>
+    /// <see cref="IStreamingDevice.DeviceDisplayName"/> for a message of the log. An error report then leaves the
+    /// name out, however short it is.
+    /// </summary>
+    internal static string LogName(this IStreamingDevice device) => PrivateDetails.InMessage(device.DeviceDisplayName);
 
     /// <summary><see cref="For(IStreamingDevice)"/> in its two pieces.</summary>
     public static DeviceLabel InPieces(IStreamingDevice device) =>

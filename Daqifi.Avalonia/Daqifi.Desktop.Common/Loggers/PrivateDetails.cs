@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Diagnostics.CodeAnalysis;
+using System.Net;
+using System.Net.Sockets;
 using System.Text.RegularExpressions;
 
 namespace Daqifi.Desktop.Common.Loggers;
@@ -63,7 +65,10 @@ internal static class PrivateDetails
     private static readonly Regex Ip4 = new(
         @"(?<![\w.=-])(?!127\.)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.]*\w)", OPTIONS);
 
-    private static readonly Regex Ip6 = new(@"(?<![\w:])(?:fe80|f[cd][0-9a-f]{2}):[0-9a-f:]+(?:%\w+)?", OPTIONS);
+// Anything with two colons can be one; IsIp6 decides, so a time of day ("12:14:26") stays.
+    private static readonly Regex Ip6 = new(
+        @"(?<![\w:.])(?<address>[0-9a-f]*:[0-9a-f]*:(?:(?:[0-9a-f:]*:)?\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]*))(?:%[\w.-]*\w)?(?!\w)",
+        OPTIONS);
 
     private static readonly Regex Mac = new(@"(?<![\w:-])(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}(?![\w:-])", OPTIONS);
 
@@ -74,8 +79,15 @@ internal static class PrivateDetails
     internal static void Hide(string? word, string placeholder)
     {
         word = word?.Trim();
-        if (word is { Length: > 1 }) { Words[word] = placeholder; }
+        if (!string.IsNullOrEmpty(word)) { Words[InMessage(word)] = placeholder; }
     }
+
+    /// <summary>
+    /// A name as a report message has to write it: one of a single character ("Q") in “ ”. Without them it could not
+    /// be told from a letter of the sentence, and <see cref="Remove"/> would have to leave it or to damage the text.
+    /// </summary>
+    internal static string InMessage(string? name) =>
+        name?.Trim() is { Length: 1 } single ? $"“{single}”" : name ?? "";
 
     /// <summary>
     /// For a file or folder that the user chose: its name from now on goes out as <paramref name="placeholder"/>, also in
@@ -113,11 +125,22 @@ internal static class PrivateDetails
         text = QuotedFileName.Replace(text, NameOf);
         text = FileName.Replace(text, NameOf);
         text = Mac.Replace(text, "<address>");
-        text = Ip6.Replace(text, "<address>");
+        text = Ip6.Replace(text, match => !IsIp6(match.Groups["address"].Value) ? match.Value
+            : match.Value.EndsWith(':') && !match.Value.EndsWith("::", StringComparison.Ordinal) ? "<address>:" : "<address>");
         text = Ip4.Replace(text, "<address>");
         return Serial.Replace(text, "<serial>");
     }
 
     private static string NameOf(Match match) =>
         OwnFileNames.Contains(match.Groups["name"].Value) ? match.Groups["name"].Value : $"<file>.{match.Groups["type"].Value}";
+
+    /// <summary>Also with what a sentence or a port adds to the end: "2001:db8::23:" and "fe80:0:0:0:1:2:3:4:9760".</summary>
+    private static bool IsIp6(string text)
+    {
+        var address = text.TrimEnd(':');
+        return IsOne(text) || IsOne(address) || IsOne(address[..Math.Max(address.LastIndexOf(':'), 0)]);
+
+        static bool IsOne(string text) => IPAddress.TryParse(text, out var ip)
+            && ip.AddressFamily == AddressFamily.InterNetworkV6 && !ip.Equals(IPAddress.IPv6Loopback) && !ip.Equals(IPAddress.IPv6Any);
+    }
 }

@@ -1,6 +1,7 @@
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Device.SerialDevice;
 using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
 using Xunit;
@@ -23,6 +24,8 @@ public class PrivateDetailsTests
     [InlineData("Device connected: Nq1 (S/N: 9090500000000000001) via usb", "Device connected: Nq1 (S/N: <serial>) via usb")]
     [InlineData("Device at 192.168.1.30:9760 did not respond", "Device at <address>:9760 did not respond")]
     [InlineData("No route to host [fe80::1c2b:3d4e%en0]:9760", "No route to host [<address>]:9760")]
+    [InlineData("No route to host [2001:db8::23]:9760", "No route to host [<address>]:9760")]
+    [InlineData("2001:db8::23: refused; ::ffff:192.168.1.30, 2001:DB8:0:0:1:2:3:4:9760", "<address>: refused; <address>, <address>")]
     [InlineData("The board 00:1E:C0:33:8A:F4 is not the one", "The board <address> is not the one")]
     public void A_private_detail_goes_out_as_what_it_is(string text, string expected) =>
         Assert.Equal(expected, PrivateDetails.Remove(text));
@@ -37,6 +40,7 @@ public class PrivateDetailsTests
     [InlineData("Tapped Start streaming — 16 channel(s) at 1000 Hz, 0.12345678901234567 V, 5 m/s and/or nothing")]
     [InlineData("See https://github.com/daqifi/daqifi-app/releases for it")]
     [InlineData("Firmware 3.10.0, WiFi 19.7.7, 2026-12-20 12:14:26")]
+    [InlineData("No answer from [::1]:9760 in Daqifi.Core::Connect since 01:02:03.456")]
     public void What_explains_a_failure_stays(string text) => Assert.Equal(text, PrivateDetails.Remove(text));
 
     [Fact]
@@ -60,6 +64,17 @@ public class PrivateDetailsTests
 
         Assert.Equal(
             "Lost <device> (<serial>)", PrivateDetails.Remove("Lost Qzx kiln (SN-QZX-71)"));
+    }
+
+    /// <summary>A name can have one character. A letter of the sentence stays.</summary>
+    [Fact]
+    public void A_name_of_one_character_stays_out_of_the_messages_that_name_the_device()
+    {
+        var device = new SerialStreamingDevice("COM5") { FriendlyName = "Q" };
+
+        Assert.Equal(
+            "Could not apply the remembered rate to <device>. See plan Q.",
+            PrivateDetails.Remove($"Could not apply the remembered rate to {device.LogName()}. See plan Q."));
     }
 
     [Fact]

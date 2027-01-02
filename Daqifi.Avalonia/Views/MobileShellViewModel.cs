@@ -2190,7 +2190,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {PrivateDetails.InMessage(name)}");
         try
         {
             // Off the UI thread, because a wedged transport must not stall the UI. A start still in
@@ -2937,7 +2937,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var device = _connected;
         if (device == null) { return; }
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {PrivateDetails.InMessage(name)}");
 
         // Before the end of a start, nobody knows if the device records. The disconnect would end that recording.
         if (!_deviceLogStart.IsCompleted)

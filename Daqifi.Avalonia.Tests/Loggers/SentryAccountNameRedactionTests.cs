@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Device;
+using Daqifi.Desktop.Device.SerialDevice;
 using System.Text;
 using System.Text.Json;
 using Daqifi.Desktop.Common.Loggers;
@@ -340,6 +342,28 @@ public class SentryAccountNameRedactionTests
         Assert.Equal($"Could not write '{stays}' again.", Assert.Single(captured.ExceptionValues));
         Assert.Equal($"Export: could not put back {stays}", captured.Extra("message"));
         Assert.DoesNotContain(secret, captured.Raw, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A device name of one character, and the address that the user typed, in every part of a report.</summary>
+    [Fact]
+    public void A_short_device_name_and_an_IPv6_address_are_in_no_part_of_a_report()
+    {
+        var device = new SerialStreamingDevice("COM5") { FriendlyName = "Ω" };
+        var options = Shipped();
+        var scope = new Scope(options);
+        scope.AddBreadcrumb($"Could not apply the remembered rate to {device.LogName()}.", "log");
+        scope.AddBreadcrumb("Connecting to [2001:db8::23]:9760", "device");
+        var problem = new SentryEvent(new IOException("No route to host [2001:db8::23]:9760"));
+        problem.SetExtra("message", $"Problem connecting to {device.LogName()} at 2001:db8::23");
+
+        var captured = Capture(problem, options, scope);
+
+        Assert.Equal(["Could not apply the remembered rate to <device>.", "Connecting to [<address>]:9760"], captured.BreadcrumbMessages);
+        Assert.Equal("No route to host [<address>]:9760", Assert.Single(captured.ExceptionValues));
+        Assert.Equal("Problem connecting to <device> at <address>", captured.Extra("message"));
+        Assert.DoesNotContain("2001:db8", captured.Raw, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Ω", captured.Raw, StringComparison.Ordinal);
+        Assert.DoesNotContain("u03a9", captured.Raw, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>

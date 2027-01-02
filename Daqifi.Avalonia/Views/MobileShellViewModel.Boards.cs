@@ -130,7 +130,7 @@ public partial class MobileShellViewModel
     internal void SelectBoard(MobileConnectedBoard board)
     {
         if (board.IsSelected || IsDeviceSetupLockedByRun || !Boards.Contains(board)) { return; }
-        AppLogger.Instance.AddBreadcrumb("ui", $"Selected device {board.Name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Selected device {PrivateDetails.InMessage(board.Name)}");
         ShowBoard(board);
         Status = "";
     }
@@ -212,7 +212,7 @@ public partial class MobileShellViewModel
             _ => reason
         };
         var what = reason is null ? $"Lost connection to {board.Name}" : $"{board.Name} {reason}";
-        AppLogger.Instance.AddBreadcrumb("device", $"Connection lost: {board.Name}", BreadcrumbLevel.Error);
+        AppLogger.Instance.AddBreadcrumb("device", $"Connection lost: {PrivateDetails.InMessage(board.Name)}", BreadcrumbLevel.Error);
         GoOnWithout(board, what, drop: true);
     }
 
@@ -226,7 +226,7 @@ public partial class MobileShellViewModel
         }
 
         AppLogger.Instance.AddBreadcrumb(
-            "streaming", $"Stream of {board.Name} lost: {reason}", BreadcrumbLevel.Warning);
+            "streaming", $"Stream of {PrivateDetails.InMessage(board.Name)} lost: {reason}", BreadcrumbLevel.Warning);
         GoOnWithout(board, $"{board.Name} {reason}", drop: false);
     }
 
