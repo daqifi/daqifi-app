@@ -18,6 +18,9 @@ internal sealed class TalkingBoard(int digitalChannels = 1) : CoreBackedBenchDev
     /// <summary>No stream data comes. The board can still answer.</summary>
     public bool IsSilent { get; set; }
 
+    /// <summary>How long the frames that come now were held back.</summary>
+    public TimeSpan Late { get; set; }
+
     public override bool IsStreamSilent => IsSilent;
 
     private uint High()
@@ -30,7 +33,7 @@ internal sealed class TalkingBoard(int digitalChannels = 1) : CoreBackedBenchDev
     /// <summary>The board takes the commands that were sent until now.</summary>
     public void Take() => High();
 
-    public override BoardLevels? StreamedLevels => !IsInStream ? null : new BoardLevels(High(), IsDead ? _frames : ++_frames);
+    public override BoardLevels? StreamedLevels => !IsInStream ? null : new BoardLevels(High(), IsDead ? _frames : ++_frames, Late);
 
     public override Task<bool?> AskForLevelAsync(DigitalChannel pin) =>
         Task.FromResult<bool?>(IsInStream || IsDead ? null : new BoardLevels(High(), 0).IsHigh(pin.Index));

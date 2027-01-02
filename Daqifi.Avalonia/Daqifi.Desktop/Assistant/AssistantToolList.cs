@@ -53,7 +53,7 @@ public static class AssistantToolList
             AssistantJson.Default.NoArgs, (t, _, _) => t.ListAlarmsAsync()),
         Read("check_action", "Check an action", "Waits up to 25 seconds for an action that runs or waits for the person, and says how far it is.",
             AssistantJson.Default.CheckActionArgs, (t, a, c) => t.CheckActionAsync(a, c)),
-        Act("run_test", "Run a test", "Records the inputs for a set time, switches outputs at set times, checks limits, and opens the recording in the app. The person sees the whole plan and allows it when it switches outputs. An output has a level only when isConfirmed is true. Tell the person about each output in possiblyStillOn.",
+        Act("run_test", "Run a test", "Records the inputs for a set time, switches outputs at set times, checks limits, and opens the recording in the app. The person sees the whole plan and allows it when it switches outputs. An output has a level only when isConfirmed is true. Compare the inputs with seenAtSeconds, when the output had the level in the recording. sentAtSeconds is when the app sent the command; over WiFi that can be more than a second earlier. Tell the person about each output in possiblyStillOn.",
             AssistantJson.Default.RunTestArgs, (t, a, c) => t.RunTestAsync(a, c), asks: true),
         Act("test_recording", "Check limits", "Checks a recording against limits and keeps the test in the app, where the person sees the same result.",
             AssistantJson.Default.TestRecordingArgs, (t, a, c) => t.TestRecordingAsync(a, c)),

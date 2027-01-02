@@ -286,6 +286,57 @@ public sealed class StreamStallWatchTests
         Assert.False(device.IsStreamSilent);
     }
 
+    /// <summary>A pause of the WiFi holds frames back. Their levels are from before it.</summary>
+    [Fact]
+    public void A_real_device_says_how_late_its_levels_came_and_when_a_pin_changed()
+    {
+        var now = 5_000L;
+        using var harness = CoreDecodingHarness.Create(digitalPorts: 1);
+        harness.Device.StreamTicks = () => now;
+        harness.EnableDigital(0).IsOutput = true;
+        IStreamingDevice device = harness.Device;
+        harness.Device.InitializeStreaming();
+        Assert.Null(device.StreamedLevelSince(0));
+        var period = harness.TicksPerSample;
+
+        Feed(0, 0);
+        var first = Assert.NotNull(device.StreamedLevelSince(0));
+        Assert.Equal(TimeSpan.Zero, device.StreamedLevels!.Value.Late);
+        now += 1_400;
+        Feed(1, 0);
+        Assert.InRange(device.StreamedLevels!.Value.Late.TotalMilliseconds, 1_000, 1_400);
+        Assert.False(device.StreamedLevels!.Value.IsHigh(0));
+        Feed(2, 1);
+        Feed(3, 1);
+
+        Assert.True(device.StreamedLevels!.Value.IsHigh(0));
+        Assert.Equal(4, device.StreamedLevels!.Value.Frames);
+        var changed = Assert.NotNull(device.StreamedLevelSince(0));
+        Assert.InRange(changed - first, TimeSpan.FromTicks(1), TimeSpan.FromMilliseconds(1_000));
+        Assert.Equal(first, device.StreamedLevelSince(1));
+
+        // A board clock that is slow by 0.01 %, for five days: no frame is late.
+        for (var step = 1u; step <= 14_400; step++)
+        {
+            now += 30_003;
+            Feed(3 + step * 30 * (uint)harness.RateHz, 1);
+        }
+
+        Assert.InRange(device.StreamedLevels!.Value.Late.TotalMilliseconds, 0, 50);
+
+        // A pause in which the counter of the board wrapped: the time goes back, and the next frames are not late for ever.
+        now += 60_000;
+        Feed(3 + (14_400 * 30 + 60) * (uint)harness.RateHz, 1);
+        Feed(4 + (14_400 * 30 + 60) * (uint)harness.RateHz, 1);
+        Assert.InRange(device.StreamedLevels!.Value.Late.TotalMilliseconds, 0, 50);
+
+        void Feed(uint sample, byte levels) => harness.Core.Feed(new Daqifi.Core.Communication.Messages.DaqifiOutMessage
+        {
+            MsgTimeStamp = CoreDecodingHarness.FirstCounter + sample * period,
+            DigitalData = Google.Protobuf.ByteString.CopyFrom(levels)
+        });
+    }
+
     /// <summary>A real board sends its frames too when only an output is on.</summary>
     [Fact]
     public void A_real_device_with_only_an_output_on_can_be_silent()

@@ -366,8 +366,10 @@ internal sealed record LimitResult
 
 internal sealed record TestResult(string Name, string Verdict, IReadOnlyList<LimitResult> Limits, string? Warning);
 
+/// <param name="SentAtSeconds">When the app sent the command, on the clock of the test.</param>
 /// <param name="IsConfirmed">The board said that the output has this level. If not, the app only sent the command.</param>
-internal sealed record SwitchedOutput(string Output, OutputLevel Level, double AtSeconds, bool IsConfirmed);
+/// <param name="SeenAtSeconds">When the output got the level, on the clock of the recording. Null when it had it before, or when nobody knows.</param>
+internal sealed record SwitchedOutput(string Output, OutputLevel Level, double SentAtSeconds, bool IsConfirmed, double? SeenAtSeconds = null);
 
 internal sealed record TestRun
 {

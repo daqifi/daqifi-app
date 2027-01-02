@@ -73,6 +73,24 @@ public sealed class BoardSilenceTests
         Assert.Equal(isCovered, AssistantTools.IsCovered(new OneInput(ticks), new SignalKey("SN-1", "AI0"), test));
     }
 
+    /// <summary>Over WiFi an output can switch more than a second after the command. A real board did it after 1.4 s.</summary>
+    [Theory]
+    [InlineData(6.41, true, 6.41)]
+    [InlineData(5.0, true, 5.0)]
+    [InlineData(6.41, false, null)]
+    [InlineData(0.0, true, null)] // it had the level before the step
+    public void A_step_has_the_time_of_the_recording_at_which_its_output_got_the_level(double since, bool isConfirmed, double? seen)
+    {
+        var origin = new DateTime(2027, 1, 2).Ticks;
+        var step = new SwitchedOutput("DIO0", OutputLevel.High, 5.01, isConfirmed);
+
+        var timed = AssistantTools.WithTime(step, new DateTime(origin).AddSeconds(since), origin);
+
+        Assert.Equal(seen, timed.SeenAtSeconds);
+        Assert.Equal(5.01, timed.SentAtSeconds);
+        Assert.Null(AssistantTools.WithTime(step, null, origin).SeenAtSeconds);
+    }
+
     private sealed class OneInput(long[] ticks) : IRecording
     {
         public Guid? Id => null;

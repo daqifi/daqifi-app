@@ -76,6 +76,23 @@ public sealed class AssistantOutputsTests : IDisposable
         Assert.True(_pin.IsLevelUnknown);
     }
 
+    /// <summary>A pause of the WiFi: the board measured LOW before the output went HIGH, and the app gets that after it sent LOW.</summary>
+    [Fact]
+    public async Task INV_AI_12_A_level_from_before_the_command_confirms_nothing()
+    {
+        _device.IsInStream = true;
+        _device.Late = TimeSpan.FromSeconds(6);
+        _outputs.Set(_pin, isHigh: false, after: false);
+
+        Assert.False(await EndOf(_outputs.HasLevelAsync(_pin, isHigh: false, TimeSpan.FromSeconds(5))));
+
+        // Held back for a shorter time, the frames from after the command count.
+        _device.Late = TimeSpan.FromSeconds(1.4);
+        var start = _clock.GetTimestamp();
+        Assert.True(await EndOf(_outputs.HasLevelAsync(_pin, isHigh: false, TimeSpan.FromSeconds(5))));
+        Assert.InRange(_clock.GetElapsedTime(start).TotalSeconds, 1.5, 1.8);
+    }
+
     [Fact]
     public async Task INV_AI_12_An_output_that_stays_HIGH_at_the_end_is_confirmed_again()
     {

@@ -74,7 +74,7 @@ internal static partial class HeadlessBench
             var ran = Finish(waits);
             var marks = Ask("get_recording", $$"""{"recordingId":{{ran.Value?.GetProperty("result").GetProperty("recording").GetProperty("recordingId")}}}""").Value?.GetProperty("marks").GetArrayLength();
             var confirmed = ran.Value?.GetProperty("result").GetProperty("outputs").EnumerateArray().Count(o => o.GetProperty("isConfirmed").GetBoolean());
-            Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && confirmed == 2 && pin.IsDigitalOn, $"the board confirmed {confirmed} steps, {marks} marks in the recording, and DIO0 has the level for after the test", null);
+            Step(1, row, "yes", sawHigh && State(ran) == "done" && marks == 2 && confirmed == 2 && pin.IsDigitalOn, $"the board confirmed {confirmed} steps of {ran.Value?.GetProperty("result").GetProperty("outputs")}, {marks} marks in the recording, and DIO0 has the level for after the test", null);
 
             // INV-AI-12: a level that is too short to read back is refused, and one that something else replaced is no pass.
             var quick = Work("run_test", """{"name":"Quick","channels":["AI0"],"durationSeconds":2,"outputSteps":[{"atSeconds":0.5,"output":"DIO0","level":"high"},{"atSeconds":0.6,"output":"DIO0","level":"low"}]}""");

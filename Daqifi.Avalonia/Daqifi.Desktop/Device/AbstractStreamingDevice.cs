@@ -177,14 +177,29 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <inheritdoc />
     public long ReceivedStreamFrameCount => Interlocked.Read(ref _receivedStreamFrameCount);
 
-    // The levels of the last frame that had them in the low 32 bits, and the number of these frames above. One number, so
-    // that the UI thread never reads half of a change.
+    // The levels of the last frame that had them (16 bits), how late it came in ms (16 bits), and above them the number of
+    // these frames. One number, so that the UI thread never reads half of a change.
     private long _streamedLevels;
+
+    // When each pin changed in the stream, in ticks of the samples. 0 is not in this stream.
+    private readonly long[] _levelSince = new long[16];
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual DateTime? StreamedLevelSince(int pin) =>
+        pin >= 0 && pin < _levelSince.Length && Interlocked.Read(ref _levelSince[pin]) is var ticks and not 0 ? new DateTime(ticks) : null;
+
+    // The shortest way of a frame of this stream: its arrival on StreamTicks less its time on the board, in ms. The two clocks
+    // have different starts, so only the difference to the way of another frame has a meaning.
+    private long _shortestWay = long.MaxValue;
+    private long _shortestWayAt;
+    private DateTime _lastOnBoard;
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
     public virtual BoardLevels? StreamedLevels =>
-        Interlocked.Read(ref _streamedLevels) is var levels and not 0 ? new BoardLevels((uint)levels, levels >>> 32) : null;
+        Interlocked.Read(ref _streamedLevels) is var levels and not 0
+            ? new BoardLevels((ushort)levels, levels >>> 32, TimeSpan.FromMilliseconds((ushort)(levels >>> 16))) : null;
 
     /// <summary>A good link has shorter pauses than this nearly always. At a slow rate it is some sample periods.</summary>
     private const int SilentAfterMs = 1000;
@@ -1627,13 +1642,6 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
 
         Interlocked.Increment(ref _receivedStreamFrameCount);
-        if (message.DigitalData is { Length: > 0 } levels)
-        {
-            uint high = levels[0];
-            if (levels.Length > 1) { high |= (uint)levels[1] << 8; }
-            Interlocked.Exchange(ref _streamedLevels, ((Interlocked.Read(ref _streamedLevels) >>> 32) + 1) << 32 | high);
-        }
-
         Interlocked.Exchange(ref _ownFrameSeenAt, StreamTicks());
         var rollover = _hasSeenStreamFrameCounter && message.MsgTimeStamp < _lastStreamFrameCounter;
         _lastStreamFrameCounter = message.MsgTimeStamp;
@@ -1699,6 +1707,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             raw = null;
         }
 
+        NoteLevels(raw?.Message, e.Timestamp);
+
         if (raw is { } frame && (frame.Message.AnalogInData.Count > 0 || frame.Message.AnalogInDataFloat.Count > 0))
         {
             SendDebugData(frame.Message, e.Timestamp);
@@ -1735,6 +1745,38 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             ReportStreamProcessingFailure(
                 ref _deviceMessageFailureCount, ex, "Error dispatching a stream frame's device message");
         }
+    }
+
+    /// <summary>Keeps the levels of a frame, and how much longer than the quickest frame it was on its way.</summary>
+    // Downstream-only: no upstream counterpart.
+    private void NoteLevels(DaqifiOutMessage? frame, DateTime onBoard)
+    {
+        var now = StreamTicks();
+        var way = now - onBoard.Ticks / TimeSpan.TicksPerMillisecond;
+        var shortest = Interlocked.Read(ref _shortestWay);
+        // The clock of the board can go slower than this one. In a stream of days each frame would look late, so the shortest
+        // way gets longer by 1 ms in each second: more than any clock is off, and nothing in a pause of the WiFi.
+        if (shortest != long.MaxValue) { shortest += (now - Interlocked.Read(ref _shortestWayAt)) / 1000; }
+        // A time that goes back is a new count, after a pause in which the counter of the board wrapped.
+        if (way <= shortest || onBoard < _lastOnBoard)
+        {
+            shortest = way;
+            Interlocked.Exchange(ref _shortestWay, way);
+            Interlocked.Exchange(ref _shortestWayAt, now);
+        }
+
+        _lastOnBoard = onBoard;
+
+        if (frame?.DigitalData is not { Length: > 0 } levels) { return; }
+        long high = levels[0] | (levels.Length > 1 ? levels[1] << 8 : 0);
+        var late = Math.Min(way - shortest, ushort.MaxValue);
+        var changed = Interlocked.Read(ref _streamedLevels) ^ high;
+        for (var pin = 0; pin < _levelSince.Length; pin++)
+        {
+            if ((changed >> pin & 1) != 0 || _levelSince[pin] == 0) { Interlocked.Exchange(ref _levelSince[pin], onBoard.Ticks); }
+        }
+
+        Interlocked.Exchange(ref _streamedLevels, ((Interlocked.Read(ref _streamedLevels) >>> 32) + 1) << 32 | late << 16 | high);
     }
 
     /// <summary>
@@ -2668,6 +2710,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         Interlocked.Exchange(ref _streamStoppedAt, 0);
         Interlocked.Exchange(ref _silentAfterMs, Math.Max(SilentAfterMs, SilentAfterSamplePeriods * 1000 / Math.Max(1, StreamingFrequency)));
         Interlocked.Exchange(ref _streamStartedAt, StreamTicks());
+        Interlocked.Exchange(ref _shortestWay, long.MaxValue);
+        Array.Clear(_levelSince);
         var framesBefore = ReceivedStreamFrameCount;
         coreStreamingDevice.StartStreaming();
         RefuseStartInReconnect();
