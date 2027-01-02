@@ -168,6 +168,7 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         bench.Device.InitializeStreaming();
 
         Assert.True(bench.Device.IsStreaming);
+        Assert.Single(bench.EachStart(1));
         Assert.True(bench.Board.Streams);
     }
 
