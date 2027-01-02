@@ -1308,7 +1308,7 @@ public partial class ConnectionManager : ObservableObject
             return;
         }
 
-        AppLogger.Instance.Warning(reason);
+        AppLogger.Instance.Warning(PrivateDetails.InText(reason));
         TearDownDroppedDevice(device, reason);
     }
 

@@ -2014,11 +2014,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         if (isDefect)
         {
-            _appLogger.Error(message);
+            _appLogger.Error(Common.Loggers.PrivateDetails.InText(message));
         }
         else
         {
-            _appLogger.Warning($"{title}: {message}");
+            _appLogger.Warning($"{title}: {Common.Loggers.PrivateDetails.InText(message)}");
         }
 
         // A refusal can name several devices, so it has no single owner and is an app-level
@@ -2347,7 +2347,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
             if (value.Length > 0 && _streamStallMessage.Length == 0)
             {
-                _appLogger.Warning($"Stream stalled: {value.ReplaceLineEndings(" ")}");
+                _appLogger.Warning($"Stream stalled: {Common.Loggers.PrivateDetails.InText(value.ReplaceLineEndings(" "))}");
             }
             else if (value.Length == 0 && _streamStallMessage.Length > 0)
             {
@@ -3007,7 +3007,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             notice.Title = DeviceLostNotice.TitleOf(state);
             notice.ErrorMessage = DeviceLostNotice.Compose(state);
             notice.IsGoodNews = state.ReconnectedLabel is not null;
-            _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
+            _appLogger.Information($"Connection-lost notice: {Common.Loggers.PrivateDetails.InText(notice.ErrorMessage.ReplaceLineEndings(" "))}");
         }
 
         // When the watch ends without the board (the 2-minute window ended), the notice stops

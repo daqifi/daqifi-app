@@ -78,6 +78,19 @@ public class PrivateDetailsTests
             PrivateDetails.Remove($"Could not apply the remembered rate to {device.LogName()}. See plan Q."));
     }
 
+    /// <summary>A notice for the user names a device plainly, and some notices go to the log too.</summary>
+    [Fact]
+    public void A_short_name_in_a_text_for_the_user_goes_away()
+    {
+        PrivateDetails.Hide("Ж", "<device>");
+
+        var text = PrivateDetails.InText("Ж did not start. Жук and “Ж” stay, and so does this sentence.");
+
+        Assert.Equal("“Ж” did not start. Жук and “Ж” stay, and so does this sentence.", text);
+        Assert.DoesNotContain("“Ж”", PrivateDetails.Remove(text));
+        Assert.StartsWith("<device> did not start. Жук", PrivateDetails.Remove(text));
+    }
+
     /// <summary>
     /// A message of the log names a device with <c>LogName()</c>. <c>Name</c>, <c>DeviceDisplayName</c> and
     /// <c>ShortLabel</c> can be a name of one character, which the filter can't find in a text.
