@@ -7,6 +7,7 @@ using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.ViewModels;
 using Daqifi.SignalLab;
+using Daqifi.SignalLab.Analysis;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Assistant;
@@ -113,6 +114,82 @@ public sealed class AssistantToolsTests : IDisposable
         Assert.Equal(asked.ActionId, _assistant.WorkStatus!.ActionId);
         Assert.Equal(ActionState.Failed, _assistant.WorkStatus.State);
         Assert.Contains("the board did not confirm it", _assistant.WorkStatus.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>INV-AI-7: no question for an output that the app must not switch.</summary>
+    [Theory]
+    [InlineData("an input", "DIO0 is an input. Only the person can make it an output")]
+    [InlineData("PWM", "DIO0 gives PWM.")]
+    [InlineData("an alarm", "Two must not switch one output.")]
+    public async Task An_output_that_is_not_free_is_refused(string use, string why)
+    {
+        var pin = AddBoard("Oven", "SN-1");
+        AddBoard("Pump rig", "SN-2", at: 1);
+        switch (use)
+        {
+            case "an input": pin.IsOutput = false; break;
+            case "PWM": pin.IsPwmEnabled = true; break;
+            default:
+                _shell.SignalLab!.Alarms.Alarms.Add(new AlarmViewModel(new AlarmDefinition(
+                    new SignalKey("SN-1", "AI0"), "AI0", AlarmKind.Above, 3, Output: new AlarmOutput(AlarmOutputs.KeyOf(pin), pin.Name))));
+                break;
+        }
+
+        foreach (var work in new[] { SwitchAsync, (Func<string, Task<object>>)TestAsync })
+        {
+            var end = (ActionStatus)await work("Oven: DIO0");
+            Assert.Equal(ActionState.Failed, end.State);
+            Assert.Contains(why, end.Message, StringComparison.Ordinal);
+            Assert.Null(_assistant.Question);
+        }
+
+        Assert.False(pin.IsDigitalOn);
+    }
+
+    /// <summary>A test that could never pass is refused before the question.</summary>
+    [Fact]
+    public async Task A_test_that_cannot_end_well_is_refused()
+    {
+        AddBoard("Oven", "SN-1");
+        Assert.Contains("must hold for 1 s or longer", await RefusalAsync(0.5), StringComparison.Ordinal);
+
+        // The recording of a test goes on for up to 3 s after the test.
+        (_shell.RecordingPlan.Amount, _shell.RecordingPlan.Unit) = ("10", RecordingPlan.Units[0]);
+        _shell.RecordingPlan.Apply();
+        Assert.Contains("a recording stops after 10 s", await RefusalAsync(0, seconds: 8), StringComparison.Ordinal);
+
+        async Task<string> RefusalAsync(double at, double seconds = 1)
+        {
+            var end = (ActionStatus)await _tools.RunTestAsync(new RunTestArgs
+            {
+                Name = "Pump", Channels = ["AI0"], DurationSeconds = seconds, OutputSteps = [new OutputStep { AtSeconds = at, Output = "DIO0", Level = OutputLevel.High }],
+            }, default);
+            Assert.Equal(ActionState.Failed, end.State);
+            Assert.Null(_assistant.Question);
+            return end.Message;
+        }
+    }
+
+    [Fact]
+    public async Task INV_AI_5_A_recording_stays_after_a_no()
+    {
+        var recording = new LoggingSession { ID = 4711, Name = "Motor", RecordingId = Guid.NewGuid(), Status = SessionStatus.Complete };
+        _shell.LoggedData.LoggingSessions.Add(recording);
+        try
+        {
+            var asked = (ActionStatus)await _tools.DeleteRecordingAsync(new RecordingArgs { RecordingId = 4711 }, default);
+
+            Assert.Equal(ActionState.WaitingForUser, asked.State);
+            Assert.Equal("Motor", _assistant.Question!.Lines[0]);
+            Assert.Contains(recording, _shell.LoggedData.LoggingSessions);
+            _assistant.AnswerNoCommand.Execute(null);
+            Assert.Equal(ActionState.Declined, ((ActionStatus)await _assistant.CheckWorkAsync(asked.ActionId, default)).State);
+            Assert.Contains(recording, _shell.LoggedData.LoggingSessions);
+        }
+        finally
+        {
+            _shell.LoggedData.LoggingSessions.Remove(recording);
+        }
     }
 
     [Theory]

@@ -206,6 +206,35 @@ public sealed class AssistantViewModelTests : IDisposable
         Assert.True(_assistant.IsAllowed);
     }
 
+    /// <summary>INV-AI-4: each end of the access gives an output its level for the end.</summary>
+    [Theory]
+    [InlineData("STOP")]
+    [InlineData("the switch in the settings")]
+    [InlineData("the assistant closes")]
+    [InlineData("the app closes")]
+    public async Task INV_AI_4_An_output_does_not_stay_on_after(string end)
+    {
+        using var board = new TalkingBoard { DeviceSerialNo = "SN-AI" };
+        var pin = board.AddDigitalChannel(0, "DIO0");
+        pin.IsOutput = true;
+        _assistant.IsAllowed = true;
+        await using var link = Link();
+        await ConnectAsync(link);
+        Assert.True(_assistant.Outputs.Set(pin, isHigh: true, after: false));
+
+        switch (end)
+        {
+            case "STOP": _assistant.StopAssistantCommand.Execute(null); break;
+            case "the switch in the settings": _assistant.IsAllowed = false; break;
+            case "the assistant closes": await link.DisposeAsync(); break;
+            default: _assistant.Dispose(); break;
+        }
+
+        if (end != "the assistant closes") { Assert.False(pin.IsDigitalOn); } // at once: the app can end after this
+        await Eventually.True(() => !pin.IsDigitalOn);
+        Assert.False(_assistant.Outputs.HasAny);
+    }
+
     [Fact]
     public async Task An_error_of_the_app_is_a_failure_without_its_details()
     {

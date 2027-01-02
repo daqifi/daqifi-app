@@ -116,11 +116,15 @@ internal static partial class HeadlessBench
             PumpUntil(() => card.IsVisible, TimeSpan.FromSeconds(5));
             Click(main, card.FindControl<Button>("Yes")!);
             sawHigh = PumpUntil(() => pin.IsDigitalOn && shell.IsRecording, TimeSpan.FromSeconds(10));
+            // What the recording says when the app ends now, without a word.
+            PumpUntil(() => LoggingManager.Instance.Session?.TestEndedEarly is not null, TimeSpan.FromSeconds(5));
+            var ifTheAppEnds = LoggingManager.Instance.Session?.TestEndedEarly;
             shell.Assistant.StopAssistantCommand.Execute(null);
             var isLow = !pin.IsDigitalOn;
             var saved = PumpUntil(() => LoggingManager.Instance.LoggingSessions.Count == before + 1, TimeSpan.FromSeconds(10));
             var after = Ask("get_app_status");
-            Step(1, row, "stop-in-a-test", sawHigh && isLow && !shell.IsRecording && saved && after.Error is not null,
+            Step(1, row, "stop-in-a-test", sawHigh && isLow && !shell.IsRecording && saved && after.Error is not null
+                && ifTheAppEnds?.Contains("app closed", StringComparison.Ordinal) == true,
                 "the output was LOW at once, the recording is saved, and the assistant cannot connect", null);
 
             // INV-AI-9: each value was good, and a part of a test is no pass. Also when the person opens it again.
@@ -188,6 +192,18 @@ internal static partial class HeadlessBench
             Click(main, card.FindControl<Button>("Yes")!);
             var set = Finish(waits);
             Step(1, row, "board-confirms", State(set) == "done" && Message(set).Contains("confirmed", StringComparison.Ordinal), Message(set), null);
+
+            // INV-AI-4: STOP while a recording of the assistant still starts: the board needs a moment, and nobody knows yet whose it is.
+            // No question, so the call waits for the first sample.
+            var starts = link.CallAsync("start_recording", JsonDocument.Parse("{}").RootElement, CancellationToken.None);
+            var isStarting = PumpUntil(() => shell.IsRecording, TimeSpan.FromSeconds(10)) && shell.IsStartingRun;
+            shell.Assistant.StopAssistantCommand.Execute(null);
+            PumpUntil(() => starts.IsCompleted && !shell.IsRecording && !shell.IsStartingRun, TimeSpan.FromSeconds(10));
+            PumpFor(TimeSpan.FromSeconds(1));
+            Step(1, row, "stop-in-a-start", isStarting && !shell.IsRecording && !LoggingManager.Instance.IsRecording,
+                isStarting ? $"recording after STOP: {shell.IsRecording}" : "the recording had started before the STOP", null);
+            shell.Assistant.IsAllowed = true;
+            PumpUntil(() => Ask("get_app_status").Error is null, TimeSpan.FromSeconds(10));
 
             // The short one ends before the board counts as silent, and its step to LOW is lost.
             foreach (var (name, seconds, off) in new[] { ("silent-board", 5, 3.5), ("silent-board-long", 60, 2.5) })

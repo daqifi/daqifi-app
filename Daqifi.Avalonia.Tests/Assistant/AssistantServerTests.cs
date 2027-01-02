@@ -131,6 +131,22 @@ public sealed class AssistantServerTests : IDisposable
     }
 
     [Fact]
+    public async Task An_assistant_that_closes_during_a_call_leaves_the_place_to_the_next_one()
+    {
+        Start();
+        var link = Link("Claude");
+        var call = Call(link, "wait");
+        await Eventually.True(() => _host.IsWaiting);
+
+        await link.DisposeAsync();
+
+        Assert.NotNull((await call).Error);
+        await Eventually.True(() => _host is { Disconnects: 1, IsWaiting: false });
+        await using var next = Link("Other");
+        await Eventually.True(async () => (await Call(next, "echo")).Error is null);
+    }
+
+    [Fact]
     public async Task A_second_window_does_not_take_the_access_away()
     {
         Start();
