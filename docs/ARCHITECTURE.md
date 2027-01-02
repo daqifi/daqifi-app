@@ -148,7 +148,11 @@ runs only when nothing records or imports, and it stops when something wants to 
 ## Settings, profiles and files
 
 `AppDataPaths.DataDirectory` is the only source for the data folder. The default is the `DAQiFi`
-folder in the local application data of the user.
+folder in the local application data of the user. Settings on the desktop has a button that shows it: a copy
+of the folder is the backup, and it opens on any computer with the same or a newer version of the app.
+So no file in it may need a path of the computer that wrote it.
+The copy must take the place of the other folder. Merged into it, a `DAQiFiDatabase.db-wal` that an
+interrupted run left there brings back the recordings of that folder.
 
 | File | Owner |
 | --- | --- |
