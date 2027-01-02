@@ -57,6 +57,24 @@ internal sealed class WifiBoardNetwork : IBoardNetwork
         return new Release(this);
     }
 
+    public bool IsOnWifi
+    {
+        get
+        {
+            if (_connectivity is null) { return true; }
+
+            try
+            {
+                return FindWifi() is not null;
+            }
+            catch (Java.Lang.Exception ex)
+            {
+                AppLogger.Instance.Warning(ex, "The networks of the phone could not be read");
+                return true;
+            }
+        }
+    }
+
     private void OnConnectionManagerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(ConnectionManager.ConnectedDevices)) { return; }
