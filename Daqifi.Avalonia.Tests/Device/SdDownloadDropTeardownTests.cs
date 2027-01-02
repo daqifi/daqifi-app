@@ -5,6 +5,7 @@ using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Communication.Transport;
 using Daqifi.Desktop.Device.SerialDevice;
 using Daqifi.Desktop.Device.UsbDevice;
+using Daqifi.Desktop.Loggers;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Device;
@@ -138,18 +139,26 @@ public static class SdDownloadDropTeardownTests
         [Fact]
         public async Task A_cancel_ends_the_download_at_once_while_its_read_is_parked()
         {
+            // An extension of this run only: all tests share the temporary folder, and other runs too.
+            var extension = ".cancelled" + Guid.NewGuid().ToString("N");
+            var fileName = "log_20261206_120000" + extension;
             var (device, transport) = ConnectedBoard();
             try
             {
                 using var cancel = new CancellationTokenSource();
-                var download = Task.Run(() => device.DownloadSdCardFileAsync(FileName, null, cancel.Token));
-                await UntilTheDownloadWaitsInItsRead(transport, download);
+                var download = Task.Run(() => device.DownloadSdCardFileAsync(fileName, null, cancel.Token));
+                await UntilTheDownloadWaitsInItsRead(transport, download, fileName);
+                Assert.Single(TempFiles());
 
                 await cancel.CancelAsync();
                 await Assert.ThrowsAnyAsync<OperationCanceledException>(() => download.WaitAsync(StepTimeout));
 
                 Assert.False(transport.AsyncRead!.IsCompleted, "The read ended, so the cancel is not proved to end the download.");
                 Assert.True(device.IsConnected);
+                // It can have up to 4 GB.
+                Assert.Empty(TempFiles());
+
+                string[] TempFiles() => Directory.GetFiles(Path.GetTempPath(), SdCardTempFiles.LogPrefix + "*" + extension);
             }
             finally
             {
@@ -331,9 +340,10 @@ public static class SdDownloadDropTeardownTests
         await teardown;
     }
 
-    private static async Task UntilTheDownloadWaitsInItsRead(ScriptedReplyTransport transport, Task download)
+    private static async Task UntilTheDownloadWaitsInItsRead(
+        ScriptedReplyTransport transport, Task download, string fileName = FileName)
     {
-        var get = ScpiMessageProducer.GetSdFile(FileName).Data.Trim();
+        var get = ScpiMessageProducer.GetSdFile(fileName).Data.Trim();
         await Eventually.True(() =>
         {
             Assert.False(download.IsCompleted, $"The download ended before it waited for the file: {download.Exception}");

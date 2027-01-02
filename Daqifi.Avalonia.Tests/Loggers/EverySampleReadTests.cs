@@ -1,4 +1,5 @@
 using System.Reflection;
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -178,6 +179,18 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             var path = Path.Combine(directory, "test.db");
             File.Copy(session.Database, path);
             Insert(path, 2, 1000, Enumerable.Range(0, LongSession.Samples).Select(i => (Analog, Start + i * 10_000L, 2 + i % 7 * 0.01)));
+            // The two recordings are read at the same time, and one thread draws both, as in the app.
+            using var ui = new SerialTestUi();
+            await await ui.Get(() => CompareAndZoom(path));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+
+        async Task CompareAndZoom(string path)
+        {
+            await Task.Yield(); // the limit of the test thread is for the start only
             var (viewer, readEverySample) = OpenPhoneViewer(path);
             await viewer.CompareWithCommand.ExecuteAsync(new LoggingSession(2, "Session 2").AsStored(path));
             viewer.ShowEverySample(readEverySample());
@@ -196,10 +209,6 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             Assert.Equal(Enumerable.Range(100_000, 51).Average(LongSession.AnalogValue), change.Open.Mean, 9);
 
             List<DataPoint> Within() => Drawn(compared).FindAll(point => point.X is >= 100_000 and <= 100_050);
-        }
-        finally
-        {
-            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
         }
     }
 
