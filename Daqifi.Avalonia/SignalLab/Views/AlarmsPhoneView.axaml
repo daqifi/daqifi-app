@@ -56,6 +56,9 @@
                                FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource TextSecondary}" TextWrapping="Wrap"/>
                     <TextBlock Text="{Binding Problem}" IsVisible="{Binding HasProblem}" AutomationProperties.LiveSetting="Polite"
                                FontSize="{DynamicResource FontSizeFootnote}" Foreground="{DynamicResource StatusAmber}" TextWrapping="Wrap"/>
+                    <Button Theme="{StaticResource PillButton}" Content="Open settings" HorizontalAlignment="Center" MinHeight="40"
+                            AutomationProperties.AutomationId="AlarmNotificationSettings"
+                            IsVisible="{Binding CanOpenSettings}" Command="{Binding OpenSettingsCommand}"/>
                 </StackPanel>
             </Panel>
             <Button Theme="{StaticResource AccentPillButton}" Content="Add an alarm" HorizontalAlignment="Center" MinHeight="40"

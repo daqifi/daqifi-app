@@ -39,6 +39,12 @@ internal sealed class AndroidAlarmSignaler(Context context) : IAlarmSignaler
 
     public string RefusedText => "Allow the notifications of DAQiFi, and its category \"Alarms\", in the Android settings. Then turn this on again.";
 
+    // NEW_TASK, because the application context has no task of its own to start it in.
+    public Action? OpenSettings => () => context.StartActivity(
+        new Intent(global::Android.Provider.Settings.ActionAppNotificationSettings)
+            .PutExtra(global::Android.Provider.Settings.ExtraAppPackage, context.PackageName)
+            .AddFlags(ActivityFlags.NewTask));
+
     private NotificationManager? Manager => context.GetSystemService(Context.NotificationService) as NotificationManager;
 
     /// <summary>Not on the UI thread: it opens the file of the sound.</summary>

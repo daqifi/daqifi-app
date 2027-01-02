@@ -59,6 +59,7 @@ internal static partial class HeadlessBench
         // The longest texts of the platforms.
         public string NotificationHint => "The notification comes while the app is not on the screen. iOS stops the stream about 30 s after you leave the app, and then no alarm comes.";
         public string RefusedText => "Allow the notifications of DAQiFi, and its category \"Alarms\", in the Android settings. Then turn this on again.";
+        public Action? OpenSettings => static () => { };
         public void PlaySound() => Sounds++;
         public Task<bool> AskToNotifyAsync() => Task.FromResult(IsAllowed);
         public void Withdraw(int id) => Notifications--;

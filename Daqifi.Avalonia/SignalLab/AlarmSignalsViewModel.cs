@@ -34,9 +34,12 @@ public sealed partial class AlarmSignalsViewModel(IAlarmSignaler? signaler = nul
     /// <summary>Why the notifications are off after the user turned them on.</summary>
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(HasProblem))]
+    [NotifyPropertyChangedFor(nameof(CanOpenSettings))]
     private string _problem = string.Empty;
 
     public bool HasProblem => Problem.Length > 0;
+
+    public bool CanOpenSettings => HasProblem && signaler is { OpenSettings: not null };
 
     public string NotificationHint => signaler?.NotificationHint ?? string.Empty;
 
@@ -80,6 +83,20 @@ public sealed partial class AlarmSignalsViewModel(IAlarmSignaler? signaler = nul
         IsNotificationOn = !IsNotificationOn;
         Changed?.Invoke();
         if (IsNotificationOn) { Asking = AskAsync(); }
+    }
+
+    [RelayCommand]
+    private void OpenSettings()
+    {
+        try
+        {
+            signaler?.OpenSettings?.Invoke();
+        }
+        catch (Exception ex)
+        {
+            // The text above the button still says where the settings are.
+            AppLogger.Instance.Warning(ex, "The notification settings did not open.");
+        }
     }
 
     private async Task AskAsync()

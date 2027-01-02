@@ -37,6 +37,10 @@ internal sealed class LocalNotificationAlarmSignaler : IAlarmSignaler
 
     public string RefusedText => "Allow notifications in Settings > Notifications > DAQiFi. Then turn this on again.";
 
+    /// <summary>The page of the app, which has its notifications. The direct page needs iOS 16.</summary>
+    public Action? OpenSettings => static () => UIApplication.SharedApplication.OpenUrl(
+        new NSUrl(UIApplication.OpenSettingsUrlString), new UIApplicationOpenUrlOptions(), null);
+
     public void PlaySound() => _sound.PlaySystemSound();
 
     public async Task<bool> AskToNotifyAsync() =>

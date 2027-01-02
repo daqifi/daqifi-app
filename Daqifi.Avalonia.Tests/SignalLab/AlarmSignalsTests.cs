@@ -145,6 +145,29 @@ public sealed class AlarmSignalsTests : IDisposable
         Assert.False(signaling.HasProblem);
     }
 
+    /// <summary>The way back from "Don't allow" (#1907): the button is there only with the text, and where the app can open the page.</summary>
+    [Fact]
+    public async Task RefusedNotification_HasAButtonToTheSettings_WhereTheAppCanOpenThem()
+    {
+        var signaling = new AlarmSignalsViewModel(_signaler);
+        _signaler.OpenSettings = () => _signaler.Calls.Add("settings");
+        Assert.False(signaling.CanOpenSettings);
+
+        _signaler.Answer = Task.FromResult(false);
+        signaling.ToggleNotificationCommand.Execute(null);
+        await signaling.Asking;
+        Assert.True(signaling.CanOpenSettings);
+        signaling.OpenSettingsCommand.Execute(null);
+        Assert.Equal(["ask", "settings"], _signaler.Calls);
+
+        _signaler.OpenSettings = () => throw new InvalidOperationException("no activity");
+        signaling.OpenSettingsCommand.Execute(null);
+        Assert.Equal("Allow it.", signaling.Problem);
+
+        _signaler.OpenSettings = null;
+        Assert.False(signaling.CanOpenSettings);
+    }
+
     [Fact]
     public async Task Answer_ThatComesAfterTheUserTurnedItOff_SaysNothing()
     {
@@ -303,6 +326,7 @@ public sealed class AlarmSignalsTests : IDisposable
         public bool IsAppInFront { get; set; } = true;
         public string NotificationHint => "";
         public string RefusedText => "Allow it.";
+        public Action? OpenSettings { get; set; }
         public Task<bool> Answer { get; set; } = Task.FromResult(true);
         public Exception? Error { get; set; }
         public string Title { get; private set; } = "";
