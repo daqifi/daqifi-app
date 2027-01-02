@@ -1108,6 +1108,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         ClearDevice(device);
         ConnectionManager.Instance.GiveChannelSettings(given);
         device.StreamingFrequency = rate;
+        ConnectionManager.Instance.NoteProfileRate(device, rate);
         device.AddChannels(channels);
         foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
         return new ActivatedDevice(device, rate, device.StreamingFrequency, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());

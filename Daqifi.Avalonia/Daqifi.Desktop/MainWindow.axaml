@@ -213,6 +213,11 @@
         <!-- Neutralize the Fluent ToggleButton default accent-fill on :checked so the
              settings toggle doesn't light up blue when its drawer is open —
              the original MahApps RightWindowCommands stayed flat (#12). -->
+        <!-- Off during the question of an AI assistant. The theme would draw a gray box. -->
+        <Style Selector="Button.windowCommand:disabled /template/ ContentPresenter, ToggleButton.windowCommand:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+        </Style>
         <Style Selector="ToggleButton.windowCommand:checked /template/ ContentPresenter">
             <Setter Property="Background" Value="Transparent"/>
         </Style>
@@ -315,7 +320,7 @@
         </iacustom:RoutedEventTriggerBehavior>
     </ia:Interaction.Behaviors>
 
-    <Grid RowDefinitions="Auto,*">
+    <Grid RowDefinitions="Auto,Auto,*">
 
         <!-- MetroWindow.RightWindowCommands → client-area toolbar row -->
         <Border Grid.Row="0"
@@ -395,7 +400,7 @@
             it, for example), where the SplitView never sees the key.
         -->
         <SplitView x:Name="DrawerHost"
-                   Grid.Row="1"
+                   Grid.Row="2"
                    PanePlacement="Right"
                    DisplayMode="Overlay"
                    OpenPaneLength="380"
@@ -591,6 +596,9 @@
                                 </StackPanel>
                                 </Border>
 
+                                <Border Classes="drawerSection">
+                                    <local:AssistantSettingsView DataContext="{Binding Assistant}"/>
+                                </Border>
                                 <!-- YOUR DATA section: for a backup, or to go on at another computer. -->
                                 <Border Classes="drawerSection">
                                 <StackPanel>
@@ -793,5 +801,18 @@
 
             </Grid>
         </SplitView>
+
+        <!-- What an AI assistant wants to do needs a yes (INV-AI-5). Over the drawers too. -->
+        <local:AssistantQuestionCard x:Name="AssistantQuestion"
+                                     Grid.Row="2"
+                                     DataContext="{Binding Assistant}"
+                                     local:BusyCover.IsQuestion="True"
+                                     IsVisible="{Binding Question, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}"/>
+
+        <!-- Last, so that the question does not turn its STOP off. -->
+        <local:AssistantBar x:Name="AssistantBar"
+                            Grid.Row="1"
+                            DataContext="{Binding Assistant}"
+                            IsVisible="{Binding IsBarShown, FallbackValue=False}"/>
     </Grid>
 </Window>

@@ -1,0 +1,66 @@
+<UserControl x:Class="Daqifi.Desktop.View.AssistantQuestionCard"
+             xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:assistant="using:Daqifi.Desktop.Assistant"
+             x:DataType="assistant:AssistantViewModel"
+             x:CompileBindings="True">
+    <!-- The card of the confirm dialogs, with each step on its own line. A click beside it does nothing: a test with
+         outputs needs an answer that the person gave on purpose. -->
+    <Grid KeyboardNavigation.TabNavigation="Cycle">
+        <Rectangle Fill="#A0000000"/>
+        <Border Width="460"
+                MaxHeight="560"
+                Margin="16"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Background="{DynamicResource SurfaceRaised}"
+                BorderBrush="{DynamicResource BorderDim}"
+                BorderThickness="1"
+                CornerRadius="4"
+                Padding="24">
+            <Grid RowDefinitions="Auto,Auto,*,Auto">
+                <TextBlock FontSize="{DynamicResource FontSizeSmall}"
+                           Foreground="{DynamicResource Accent}"
+                           TextTrimming="CharacterEllipsis">
+                    <Run Text="{Binding Name}"/><Run Text=" asks"/>
+                </TextBlock>
+                <TextBlock Grid.Row="1"
+                           Text="{Binding Question.Title, FallbackValue=''}"
+                           FontSize="16"
+                           FontWeight="SemiBold"
+                           TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextPrimary}"
+                           Margin="0,4,0,0"/>
+                <ScrollViewer Grid.Row="2" Margin="0,10,0,20" HorizontalScrollBarVisibility="Disabled" AllowAutoHide="False">
+                    <ItemsControl ItemsSource="{Binding Question.Lines, FallbackValue={x:Null}}"
+                                  AutomationProperties.AutomationId="AssistantQuestionLines">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="x:String">
+                                <TextBlock Text="{Binding}"
+                                           FontSize="{DynamicResource FontSizeCaption}"
+                                           Foreground="{DynamicResource TextSecondary}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,0,12,6"/>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+                <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right">
+                    <Button x:Name="No" Content="NO" IsCancel="True"
+                            Theme="{StaticResource PillButton}"
+                            Command="{Binding AnswerNoCommand}"/>
+                    <Button x:Name="Yes" Content="{Binding Question.Yes, FallbackValue=''}"
+                            Theme="{StaticResource AccentPillButton}"
+                            Margin="10,0,0,0"
+                            Command="{Binding AnswerYesCommand}"
+                            IsVisible="{Binding !Question.IsDestructive, FallbackValue=False}"/>
+                    <Button x:Name="YesDestructive" Content="{Binding Question.Yes, FallbackValue=''}"
+                            Theme="{StaticResource DangerPillButton}"
+                            Margin="10,0,0,0"
+                            Command="{Binding AnswerYesCommand}"
+                            IsVisible="{Binding Question.IsDestructive, FallbackValue=False}"/>
+                </StackPanel>
+            </Grid>
+        </Border>
+    </Grid>
+</UserControl>

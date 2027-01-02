@@ -36,6 +36,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
     private readonly ParkingDownloadService _downloads = new() { LatestRelease = FakeFirmwareDownloadService.Release("0.0.0") };
     private readonly FakeFirmwareUpdateService _updates = new() { RequireTarget = true };
     private readonly RecordingAppLogger _logger = new();
+    private readonly RecordingKeepAwake _awake = new();
     private readonly string _dataDirectory =
         Path.Combine(Path.GetTempPath(), "daqifi-firmware-cancel-tests", Guid.NewGuid().ToString("N"));
 
@@ -56,6 +57,7 @@ public class FirmwareUpdateCancellationTests : IDisposable
             canFlashWifiModule: true)
         {
             // The devices here answer nothing, so the real question would wait.
+            KeepAwake = _awake,
             AskOtherProgramUse = (_, _) => Task.FromResult(Daqifi.Desktop.Device.OtherProgramUse.None),
         };
 
@@ -101,10 +103,12 @@ public class FirmwareUpdateCancellationTests : IDisposable
         await _downloads.WaitUntilRunningAsync();
 
         Assert.True(_host.IsFirmwareUploading);
+        Assert.Equal(1, _awake.Held);
 
         coordinator.CancelUpload();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => flash.WaitAsync(UnwindTimeout));
         Assert.False(_host.IsFirmwareUploading);
+        Assert.Equal(0, _awake.Held);
     }
 
     /// <summary>
@@ -137,10 +141,12 @@ public class FirmwareUpdateCancellationTests : IDisposable
         var upload = coordinator.UploadFirmwareAsync();
 
         await _host.WaitUntilQuiescingAsync();
+        Assert.Equal(1, _awake.Held);
         coordinator.CancelUpload();
 
         await upload.WaitAsync(UnwindTimeout);
 
+        Assert.Equal(0, _awake.Held);
         // UploadFirmwareAsync swallows the cancellation and reports it on the status line.
         Assert.Equal("Firmware update canceled.", _host.FirmwareUpdateStatusText);
         Assert.False(_host.IsFirmwareUploading);

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
 using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.Desktop.Assistant;
 using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
@@ -218,6 +219,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
     /// <summary>The spectrum panel of the Live Graph (docs/signal-lab.md). Null until the app has started.</summary>
     public SignalLabViewModel? SignalLab { get; internal set; }
+
+    private AssistantViewModel? _assistant;
+
+    /// <summary>The access for an AI assistant. Off until the user turns it on.</summary>
+    public AssistantViewModel Assistant => _assistant ??= new AssistantViewModel(this);
     public DatabaseLogger DbLogger { get; internal set; }
     public SummaryLogger SummaryLogger { get; private set; }
 
@@ -665,6 +671,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
                     // failure leaves the flag clear (retryable) instead of permanently stranding the
                     // loggers that XAML bindings and ILoggingSessionListHost depend on.
                     App.IsWindowInit = true;
+
+                    // Last: an assistant can call as soon as this runs.
+                    Assistant.Start();
                 }
                 catch (Exception ex)
                 {
@@ -1117,6 +1126,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             Firmware.CancelFirmwareUploadCommand.Execute(null);
         }
 
+        // While the devices can still get the levels of their outputs.
+        _assistant?.Dispose();
         EndRunForQuit();
         var released = DisconnectAllForQuit();
         while (QuitHasUnsavedSamples())
@@ -1275,6 +1286,9 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             SetQuitting(false);
             return false;
         }
+
+        // While the devices can still get the levels of their outputs.
+        _assistant?.Dispose();
 
         var updateEnded = StopFirmwareUpdateForQuitAsync();
 
@@ -3363,6 +3377,8 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             return;
         }
         _disposed = true;
+
+        _assistant?.Dispose();
 
         // The update checks every few hours and the watch of an offered update (#346).
         _appUpdate?.Dispose();

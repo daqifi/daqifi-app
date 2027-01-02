@@ -15,7 +15,12 @@ public enum TestVerdict
 /// <summary>What a report says of the recording, apart from its samples.</summary>
 /// <param name="IsComplete">False for an import that stopped in the middle.</param>
 /// <param name="Missing">The samples that the app knows are missing, as a text, or an empty one.</param>
-public sealed record RecordingFacts(string Name, DateTime Start, bool IsComplete, string Missing);
+/// <param name="TestEndedEarly">Why the test that made the recording ended before its time, or an empty text.</param>
+public sealed record RecordingFacts(string Name, DateTime Start, bool IsComplete, string Missing, string TestEndedEarly = "")
+{
+    /// <summary>A part of what was to be recorded is no pass, however good it is.</summary>
+    public bool IsWhole => IsComplete && TestEndedEarly.Length == 0;
+}
 
 /// <summary>What the samples of one channel say about its limit.</summary>
 /// <param name="Signal">The channel of the recording, or null when there is none for the limit.</param>
@@ -36,7 +41,7 @@ public sealed record RecordedTest(LimitSet Test, RecordingFacts? Facts, IReadOnl
     /// </summary>
     public TestVerdict Verdict =>
         Channels.Any(c => c.Verdict == TestVerdict.Fail) ? TestVerdict.Fail
-        : Channels.Count == 0 || Channels.Any(c => c.Verdict != TestVerdict.Pass) || Facts is { IsComplete: false } ? TestVerdict.Incomplete
+        : Channels.Count == 0 || Channels.Any(c => c.Verdict != TestVerdict.Pass) || Facts is { IsWhole: false } ? TestVerdict.Incomplete
         : TestVerdict.Pass;
 
     /// <summary>Checks each sample of each channel that has a limit. Null when the recording is not there any more.</summary>

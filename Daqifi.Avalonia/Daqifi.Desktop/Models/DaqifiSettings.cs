@@ -139,6 +139,12 @@ public class DaqifiSettings
     private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _channelSetBySerial =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The rate that a profile gave a board in this run (<see cref="NoteProfileRate"/>). Guarded by <see cref="_channelSetBySerial"/>.</summary>
+    private readonly Dictionary<string, int> _profileRateBySerial = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rate of a profile that was saved with the inputs of a board. Guarded by <see cref="_channelSetBySerial"/>.</summary>
+    private readonly Dictionary<string, int> _rateOfSetBySerial = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// The changes of this run that the file does not have yet, the oldest first. Each one changes only
     /// its own entry, so that a save keeps what another copy of the app wrote. A change stays here when
@@ -337,6 +343,9 @@ public class DaqifiSettings
                 changed = true;
             }
 
+            // This choice replaces the rate of a profile, also the one saved with the inputs.
+            if (ForgetProfileRate(serial)) { changed = true; }
+
             if (!changed)
             {
                 return;
@@ -348,6 +357,9 @@ public class DaqifiSettings
             var rates = GetOrAddElement(xml, StreamingFrequenciesElement);
             rates.SetAttributeValue(LastChosenAttribute, hz.ToString(CultureInfo.InvariantCulture));
             if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            xml.Element(ActiveChannelsElement)?.Elements(DeviceElement).Where(entry => HasSerial(entry, serial))
+                .Attributes(HzAttribute).Remove();
 
             rates.Elements(DeviceElement).Where(entry => HasSerial(entry, serial)).Remove();
             rates.Add(RateToXml(serial, hz));
@@ -419,19 +431,59 @@ public class DaqifiSettings
     internal void RememberChannelSet(string serial, IReadOnlyCollection<(ChannelType Type, int Index)> selected)
     {
         var set = selected.Order().ToList();
+        int? rate;
         lock (_channelSetBySerial)
         {
+            rate = _profileRateBySerial.TryGetValue(serial, out var given) ? given : null;
             if (set.Count == 0) { _channelSetBySerial.Remove(serial); }
             else { _channelSetBySerial[serial] = set; }
+            if (set.Count == 0 || rate is null) { _rateOfSetBySerial.Remove(serial); }
+            else { _rateOfSetBySerial[serial] = rate.Value; }
         }
 
         SaveSettings(xml =>
         {
             var sets = GetOrAddElement(xml, ActiveChannelsElement);
             sets.Elements(DeviceElement).Where(entry => HasSerial(entry, serial)).Remove();
-            if (set.Count > 0) { sets.Add(ChannelSetToXml(serial, set)); }
+            if (set.Count > 0) { sets.Add(ChannelSetToXml(serial, set, rate)); }
             if (!sets.HasElements) { sets.Remove(); }
         });
+    }
+
+    /// <summary>
+    /// A profile gave the board <paramref name="serial"/> the rate <paramref name="hz"/>, or <c>null</c>: the
+    /// board has no rate of a profile. It does not replace the rate that the user chose
+    /// (<see cref="RememberStreamingFrequency"/>). <see cref="RememberChannelSet"/> saves it with the inputs, so
+    /// that they do not come back after a restart at another rate than the one they ran at.
+    /// </summary>
+    internal void NoteProfileRate(string? serial, int? hz)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) { return; }
+        lock (_channelSetBySerial)
+        {
+            if (hz is { } rate) { _profileRateBySerial[serial] = rate; }
+            else { _profileRateBySerial.Remove(serial); }
+        }
+    }
+
+    /// <summary>The rate of a profile that <see cref="RememberedChannelSet"/> ran at; <c>null</c> when it ran at the rate the user chose.</summary>
+    internal int? RememberedProfileRate(string serial)
+    {
+        lock (_channelSetBySerial)
+        {
+            return _rateOfSetBySerial.TryGetValue(serial, out var hz) ? hz : null;
+        }
+    }
+
+    /// <summary>Returns whether a rate was saved with the inputs of the board.</summary>
+    private bool ForgetProfileRate(string? serial)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) { return false; }
+        lock (_channelSetBySerial)
+        {
+            _profileRateBySerial.Remove(serial);
+            return _rateOfSetBySerial.Remove(serial);
+        }
     }
 
     /// <summary>
@@ -843,10 +895,10 @@ public class DaqifiSettings
                 }
             }
         }
-
-        static int? ParseRate(string? text) =>
-            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
     }
+
+    private static int? ParseRate(string? text) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
 
     /// <summary>
     /// The remembered streaming rates as the element <see cref="LoadStreamingFrequencies"/> reads;
@@ -968,6 +1020,7 @@ public class DaqifiSettings
                 if ((string?)device.Attribute(SerialAttribute) is { } serial && !string.IsNullOrWhiteSpace(serial) && set.Count > 0)
                 {
                     _channelSetBySerial[serial] = set;
+                    if (ParseRate((string?)device.Attribute(HzAttribute)) is { } rate) { _rateOfSetBySerial[serial] = rate; }
                 }
             }
         }
@@ -987,13 +1040,15 @@ public class DaqifiSettings
         lock (_channelSetBySerial)
         {
             return _channelSetBySerial.Count == 0 ? null
-                : new XElement(ActiveChannelsElement, _channelSetBySerial.Select(entry => ChannelSetToXml(entry.Key, entry.Value)));
+                : new XElement(ActiveChannelsElement, _channelSetBySerial.Select(entry => ChannelSetToXml(
+                    entry.Key, entry.Value, _rateOfSetBySerial.TryGetValue(entry.Key, out var rate) ? rate : null)));
         }
     }
 
-    private static XElement ChannelSetToXml(string serial, IEnumerable<(ChannelType Type, int Index)> set) =>
+    private static XElement ChannelSetToXml(string serial, IEnumerable<(ChannelType Type, int Index)> set, int? rate) =>
         new(DeviceElement,
             new XAttribute(SerialAttribute, serial),
+            rate is { } hz ? new XAttribute(HzAttribute, hz.ToString(CultureInfo.InvariantCulture)) : null,
             set.Select(channel => new XElement(ChannelElement,
                 new XAttribute(TypeAttribute, channel.Type.ToString()),
                 new XAttribute(IndexAttribute, channel.Index.ToString(CultureInfo.InvariantCulture)))));

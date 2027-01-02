@@ -669,6 +669,8 @@ public partial class ConnectionManager : ObservableObject
     {
         try
         {
+            // A new connect starts at the user's rate. A profile that applies after this notes its own again.
+            settings?.NoteProfileRate(device.DeviceSerialNo, null);
             if (settings?.RememberedStreamingFrequency(device.DeviceSerialNo) is not { } remembered)
             {
                 return;
@@ -854,7 +856,7 @@ public partial class ConnectionManager : ObservableObject
                 .ToList();
             if (channels.Count == 0) { return; }
 
-            if (ChannelSets.IsFromEarlierRun(device.DeviceSerialNo)) { ChannelSets.Restored.Add(device, channels); }
+            ChannelSets.BringBack(device, channels);
             device.AddChannels(channels);
             foreach (var channel in channels)
             {
@@ -960,6 +962,9 @@ public partial class ConnectionManager : ObservableObject
             ? new ImmutableSolidColorBrush(color)
             : ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index);
     }
+
+    /// <summary>A profile gave <paramref name="device"/> the rate <paramref name="hz"/>; see <see cref="DaqifiSettings.NoteProfileRate"/>.</summary>
+    internal void NoteProfileRate(IStreamingDevice device, int hz) => _settings()?.NoteProfileRate(device.DeviceSerialNo, hz);
 
     /// <summary>
     /// Gives channels of connected devices the settings that a profile holds for them (issue #999).

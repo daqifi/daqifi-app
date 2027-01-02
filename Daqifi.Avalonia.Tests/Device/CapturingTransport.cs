@@ -25,7 +25,9 @@ internal sealed class CapturingTransport : IStreamTransport
     /// A transport that records, and answers <c>SYSTem:StreamData?</c> with <c>0</c>, as a board that
     /// does not stream: each live start asks this first. Core's question on a new connection gets the
     /// same answer. It answers that it is on, except as <see cref="StandbyAnswers"/> says, and it says who it
-    /// is: Core sends <c>*IDN?</c> before a question whose answer is a number. With <paramref name="answersErrorQueue"/>,
+    /// is: Core sends <c>*IDN?</c> before a question whose answer is a number. It answers that it does not know the
+    /// capability document: each start asks for it, and with no answer Core waits more than 3 s of the 5 s that
+    /// the app gives a start. With <paramref name="answersErrorQueue"/>,
     /// it also answers each <c>SYSTem:ERRor?</c> with <c>0,"No error"</c>: Core empties the error queue before
     /// some commands (an SD log start, for one), and it fails the command when no answer comes.
     /// With <paramref name="entersWifiBridge"/> as well, it goes quiet as a board does in the WiFi
@@ -148,6 +150,7 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
     private static readonly byte[] IdentityQuery = Command(ScpiMessageProducer.GetDeviceIdentity.Data);
     private static readonly byte[] StreamQuery = Command("SYSTem:StreamData?");
     private static readonly byte[] PowerQuery = Command("SYSTem:POWer:STATe?");
+    private static readonly byte[] CapabilitiesQuery = Command(ScpiMessageProducer.GetCapabilitiesJson.Data);
     private static readonly byte[] LogQuery = Command(ScpiMessageProducer.GetSystemLog.Data);
     private static readonly byte[] Reboot = Command(ScpiMessageProducer.RebootDevice.Data);
     private static readonly byte[] BridgeRequest = Command(ScpiMessageProducer.SetLanFirmwareUpdateMode.Data);
@@ -324,6 +327,11 @@ internal sealed class CapturingStream(bool answersErrorQueue = false, bool enter
             if (DeviceLog != null && written.IndexOf(LogQuery) >= 0)
             {
                 Answer(Encoding.ASCII.GetBytes(DeviceLog.ReplaceLineEndings("\r\n") + "\r\n"));
+            }
+
+            if (!_inBridge && written.IndexOf(CapabilitiesQuery) >= 0)
+            {
+                Answer("**ERROR: -113, \"Undefined header\"\r\n"u8);
             }
 
             if (!_inBridge && ScriptedReplyTransport.IsConnectQuestion(Encoding.ASCII.GetString(written)))
