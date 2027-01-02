@@ -62,6 +62,10 @@ internal static class SdCardImportGuidance
     internal const string IncompleteImportReplaced =
         "The earlier incomplete import of this log was removed.";
 
+    /// <summary>A file of DAQiFi Live can be read whole although its recording has gaps.</summary>
+    internal static string RecordingHasGaps(string losses) =>
+        $"DAQiFi Live did not get all data of this recording from the device ({losses}).";
+
     /// <summary>A CSV export that was sorted, edited or joined after the export.</summary>
     internal const string RowsGoBackInTime =
         "Some rows of the file have an earlier time than the row before them. The app kept the times of "

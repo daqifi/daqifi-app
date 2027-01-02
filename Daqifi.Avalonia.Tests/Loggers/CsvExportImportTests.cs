@@ -371,6 +371,22 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal("Relative Time (s),\"Pump, left [AI0] (V)\",AI3 (V),Door [DIO0] (0/1)", again.Replace(';', ','));
     }
 
+    /// <summary>Each row of the file is read, but the recording itself lacks samples, and Live says so only in the name.</summary>
+    [Theory]
+    [InlineData("-missing2-damaged1.csv", "missing samples: 2, damaged parts: 1")]
+    [InlineData("-missing0-damaged1-incomplete12 (1).csv", "damaged parts: 1, incomplete samples: 12")]
+    [InlineData("-missing0.csv", null)]
+    public async Task A_file_of_Live_says_what_its_recording_lacks(string end, string? losses)
+    {
+        var path = Path.Combine(_root, $"daqifi-2026-12-24-16-21-34-0700-100Hz-fw3.10.0{end}");
+        File.WriteAllText(path, "time_s,AI0 (V)\r\n0.000000,1.0000\r\n0.030000,1.0000\r\n");
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.Equal(0, result.RowsSkipped);
+        Assert.Equal(losses is null ? "" : SdCardImportGuidance.RecordingHasGaps(losses), result.OutcomeGuidance);
+    }
+
     private List<long> StoredTicks(int sessionId)
     {
         using var context = Contexts().CreateDbContext();

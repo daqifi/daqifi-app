@@ -62,6 +62,11 @@ internal sealed class CsvExportFile
     private static readonly Regex LiveFileName = new(
         "^daqifi-(?:simulated-)?(?<start>[0-9]{4}(?:-[0-9]{2}){5})(?<offset>[+-][0-9]{2})(?<minutes>[0-9]{2})-", RegexOptions.CultureInvariant);
 
+    /// <summary>What the recording lacks, in the name of a file of DAQiFi Live: <c>…-missing3-damaged1-incomplete2</c>.</summary>
+    private static readonly Regex LiveLosses = new(
+        "-missing(?<missing>[0-9]+)(?:-damaged(?<damaged>[0-9]+))?(?:-incomplete(?<incomplete>[0-9]+))?(?: ?\\([0-9]+\\))?\\.csv$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     /// <summary>One channel column of the file.</summary>
     /// <param name="Device">The device label in front of the header, or <c>null</c> for a file of one device.</param>
     /// <param name="Name">The channel name the samples carry.</param>
@@ -196,6 +201,27 @@ internal sealed class CsvExportFile
             "yyyy-MM-dd-HH-mm-sszzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
             ? start
             : null;
+
+    /// <summary>
+    /// What DAQiFi Live did not get from the board, from the name that it gave the file, or <c>null</c> when the name
+    /// says of no loss. The rows of the file are whole, so an import that reads each of them does not see it.
+    /// </summary>
+    internal string? LossesInName(string path)
+    {
+        if (!IsLive || LiveLosses.Match(Path.GetFileName(path)) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        (string Group, string Text)[] kinds =
+            [("missing", "missing samples"), ("damaged", "damaged parts"), ("incomplete", "incomplete samples")];
+        var losses = kinds
+            .Select(kind => (Count: match.Groups[kind.Group].Value.TrimStart('0'), kind.Text))
+            .Where(loss => loss.Count.Length > 0)
+            .Select(loss => $"{loss.Text}: {loss.Count}")
+            .ToList();
+        return losses.Count == 0 ? null : string.Join(", ", losses);
+    }
 
     /// <summary>
     /// Whether <paramref name="labels"/>, the channel headers of a file, start with a device label. It

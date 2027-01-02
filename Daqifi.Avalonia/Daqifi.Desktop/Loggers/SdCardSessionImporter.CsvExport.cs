@@ -108,6 +108,7 @@ public partial class SdCardSessionImporter
             if (persisted) { session.PartialSourceLogPath = leftOutOf; }
             guidance = SdCardImportGuidance.Join(
                 relativeStart != null && statedStart == null ? RelativeTimeStart : null,
+                file.LossesInName(filePath) is { } losses ? SdCardImportGuidance.RecordingHasGaps(losses) : null,
                 writer.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
                 writer.ReadingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished);
