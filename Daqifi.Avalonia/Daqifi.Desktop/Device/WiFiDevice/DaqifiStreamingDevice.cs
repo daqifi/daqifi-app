@@ -146,6 +146,7 @@ public class DaqifiStreamingDevice : AbstractStreamingDevice
         // The dialog already refuses a blank box; stating it makes the "invalid endpoint" contract
         // one exception type rather than whatever Dns happens to do with whitespace.
         ArgumentException.ThrowIfNullOrWhiteSpace(endpointInput);
+        Common.Loggers.PrivateDetails.Hide(endpointInput, "<address>"); // a host name can hold the name of a person
 
         var ipAddress = ParseManualAddress(endpointInput);
         if (ipAddress is null)

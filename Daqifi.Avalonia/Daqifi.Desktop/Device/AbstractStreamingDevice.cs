@@ -2818,7 +2818,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (channel == null)
         {
             AppLogger.Error($"There was a problem adding channel: {PrivateDetails.InMessage(channelToAdd.Name)}.  " +
-                            $"Trying to add a channel that does not belong to the device: {Name}");
+                            $"Trying to add a channel that does not belong to the device: {this.LogName()}");
             return;
         }
 

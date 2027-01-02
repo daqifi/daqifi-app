@@ -732,7 +732,7 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
         if (AbstractStreamingDevice.IsReportedDiscardOccurrence(occurrence))
         {
             AppLogger.Instance.Warning(
-                $"Dropped a sample on channel {Name}: {reason}. Scaling stays on. " +
+                $"Dropped a sample on channel {PrivateDetails.InMessage(Name)}: {reason}. Scaling stays on. " +
                 $"{occurrence.ToString(System.Globalization.CultureInfo.InvariantCulture)} dropped on this channel " +
                 "so far this session.");
         }
