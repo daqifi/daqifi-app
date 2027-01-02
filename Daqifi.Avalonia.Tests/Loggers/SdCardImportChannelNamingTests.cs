@@ -315,10 +315,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     }
 
     /// <summary>A bit past the device's digital port is not a channel, so it gets no row.</summary>
-    [Fact]
-    public async Task A_bit_past_the_digital_port_is_not_a_channel()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(16)]
+    public async Task A_bit_past_the_digital_port_is_not_a_channel(int digitalPorts)
     {
-        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts: 16);
+        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts);
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None);
 
