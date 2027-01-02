@@ -20,7 +20,14 @@ public sealed partial class MobileAboutViewModel : ObservableObject
     /// </summary>
     public static readonly Uri PrivacyPolicyUri = new("https://daqifi.com/privacy-policy/");
 
-    /// <summary>The support page. The same page that HELP opens, on the phone and on the desktop.</summary>
+    /// <summary>
+    /// The user guide: what HELP opens, on the phone and on the desktop. Its last section leads to
+    /// <see cref="SupportUri"/>, but no page of the website leads to the guide. The file on <c>main</c>
+    /// describes the published version.
+    /// </summary>
+    public static readonly Uri GuideUri = new("https://github.com/daqifi/daqifi-app/blob/main/docs/user-guide.md");
+
+    /// <summary>The support page.</summary>
     public static readonly Uri SupportUri = new("https://www.daqifi.com/support");
 
     /// <summary>The name of the embedded notices file (Daqifi.Avalonia.csproj).</summary>

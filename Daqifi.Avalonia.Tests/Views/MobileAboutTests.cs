@@ -34,10 +34,22 @@ public class MobileAboutTests
     public void The_privacy_policy_is_the_one_the_store_listings_give(string listing) =>
         Assert.Contains(MobileAboutViewModel.PrivacyPolicyUri.ToString(), Read(listing));
 
+    [Theory]
+    [InlineData("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs", "OpenHelp() =>")]
+    [InlineData("Daqifi.Avalonia/Views/MobileMainView.axaml.cs", "OnHelp(object? sender, RoutedEventArgs e) =>")]
+    public void Help_opens_the_user_guide(string file, string handler) =>
+        Assert.Contains($"{handler} _ = WebLink.OpenAsync(MobileAboutViewModel.GuideUri.AbsoluteUri", Read(file));
+
+    /// <summary>The guide is the only way from HELP to the support page.</summary>
     [Fact]
-    public void Support_is_the_page_the_desktop_help_button_opens() =>
-        Assert.Contains("OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);",
-            Read("Daqifi.Avalonia/Daqifi.Desktop/ViewModels/DaqifiViewModel.cs"));
+    public void The_user_guide_exists_and_leads_to_the_support_page()
+    {
+        const string repository = "https://github.com/daqifi/daqifi-app/blob/main/";
+        var address = MobileAboutViewModel.GuideUri.ToString();
+
+        Assert.StartsWith(repository, address);
+        Assert.Contains($"]({MobileAboutViewModel.SupportUri})", Read(address[repository.Length..]));
+    }
 
     [Fact]
     public void The_licenses_page_reads_the_embedded_notices()

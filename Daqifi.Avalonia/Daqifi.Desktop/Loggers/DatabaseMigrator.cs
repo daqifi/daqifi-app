@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Assistant;
 using System.Globalization;
 using System.IO;
 using System.Runtime.ExceptionServices;
@@ -1171,7 +1172,8 @@ public static partial class DatabaseMigrator
             : ex.HResult == (OperatingSystem.IsLinux() || OperatingSystem.IsAndroid() ? 11 : 35);
 
     /// <summary>
-    /// Whether a DAQiFi desktop process other than this one runs. It can be an older build that
+    /// Whether a DAQiFi desktop process other than this one runs, apart from the program of an AI assistant, which opens no
+    /// database. It can be an older build that
     /// migrates without the lock file. If the processes cannot be listed, the answer is yes: the row
     /// then stays, and the user gets the close-and-start-again path, not a race.
     /// </summary>
@@ -1182,7 +1184,7 @@ public static partial class DatabaseMigrator
             var processes = System.Diagnostics.Process.GetProcessesByName(DesktopProcessName);
             try
             {
-                return processes.Any(process => process.Id != Environment.ProcessId);
+                return processes.Any(process => process.Id != Environment.ProcessId && !AssistantProcess.Is(process.Id));
             }
             finally
             {

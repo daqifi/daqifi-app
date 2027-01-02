@@ -1,6 +1,6 @@
 using System.Globalization;
 using Daqifi.Avalonia.Services;
-using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.SupportUri: one support page for both heads
+using Daqifi.Avalonia.Views.Mobile; // MobileAboutViewModel.GuideUri: one guide for both heads
 using Daqifi.Desktop.Assistant;
 using Daqifi.SignalLab;
 using Daqifi.Desktop.Channel;
@@ -1915,7 +1915,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     }
 
     [RelayCommand]
-    private void OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri);
+    private void OpenHelp() => _ = WebLink.OpenAsync(MobileAboutViewModel.GuideUri.AbsoluteUri);
 
     #region Firmware version checking methods
 

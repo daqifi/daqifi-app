@@ -9,7 +9,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 
 namespace Daqifi.Desktop.Loggers;
 
-/// <summary>The import of a CSV file that this app exported (issue #1125).</summary>
+/// <summary>The import of a CSV file that this app (issue #1125) or DAQiFi Live saved.</summary>
 public partial class SdCardSessionImporter
 {
     /// <summary>
@@ -55,15 +55,20 @@ public partial class SdCardSessionImporter
     {
         var fileName = Path.GetFileName(filePath);
         _logger.Information(
-            $"'{fileName}' is a CSV export of this app ({file.Columns.Count} channel column(s), " +
+            $"'{fileName}' is a CSV export of {(file.IsLive ? "DAQiFi Live" : "this app")} ({file.Columns.Count} channel column(s), " +
             $"{(file.RelativeTime ? "relative" : "absolute")} time, delimiter '{file.Delimiter}'); " +
             "importing it from its header, not as an SD card log.");
 
         using var lease = _sessions.HoldLease();
 
-        // A relative file states no instant. Its rows are placed after the time it was saved.
-        var relativeStart = file.RelativeTime ? File.GetLastWriteTime(filePath) : (DateTime?)null;
-        var session = CreateCsvSession(filePath, file, relativeStart);
+        // A relative file states no instant, except in the name of a file of DAQiFi Live. Without it, the rows are
+        // placed after the time the file was saved.
+        var statedStart = file.StartInName(filePath);
+        DateTimeOffset? start = !file.RelativeTime ? null
+            : statedStart is { } stated ? TimeZoneInfo.ConvertTime(stated, LocalZone)
+            : SavedAt(filePath);
+        var relativeStart = start?.DateTime;
+        var session = CreateCsvSession(filePath, file, start);
         var clocks = DeviceClocks(file);
         var writer = new CsvSampleWriter(this, session, file, fileName, progress, ct);
         int rowsSkipped;
@@ -102,7 +107,8 @@ public partial class SdCardSessionImporter
             persisted = _sessions.Finish(session, writer.Written, SessionStatus.Complete, session.Name, RawCounts(file), leftOutOf);
             if (persisted) { session.PartialSourceLogPath = leftOutOf; }
             guidance = SdCardImportGuidance.Join(
-                relativeStart != null ? RelativeTimeStart : null,
+                relativeStart != null && statedStart == null ? RelativeTimeStart : null,
+                file.LossesInName(filePath) is { } losses ? SdCardImportGuidance.RecordingHasGaps(losses) : null,
                 writer.RowsEarlier > 0 ? SdCardImportGuidance.RowsGoBackInTime : null,
                 writer.ReadingsDropped > 0 ? SdCardImportGuidance.NaNReadingsLeftOut : null,
                 persisted ? null : SdCardImportGuidance.SessionNotFinished);
@@ -543,7 +549,7 @@ public partial class SdCardSessionImporter
     /// per device, which keeps the input and the unit of each column for the next export: without it
     /// a renamed channel loses its input, and a scaled channel reads as volts.
     /// </summary>
-    private LoggingSession CreateCsvSession(string filePath, CsvExportFile file, DateTime? relativeStart)
+    private LoggingSession CreateCsvSession(string filePath, CsvExportFile file, DateTimeOffset? relativeStart)
     {
         var devices = file.Columns.GroupBy(SerialOf, StringComparer.Ordinal).Select(device => new SessionDeviceMetadata
         {
@@ -556,11 +562,17 @@ public partial class SdCardSessionImporter
         });
 
         // A relative file, or one with no time that reads, starts at the time it was saved, which is known in UTC too.
-        var saved = File.GetLastWriteTime(filePath);
-        var (start, utcOffset) = (relativeStart is null ? FirstTime(filePath, file) : null)
-                                 ?? (relativeStart ?? saved, saved - File.GetLastWriteTimeUtc(filePath));
+        var known = relativeStart ?? SavedAt(filePath);
+        var (start, utcOffset) = (relativeStart is null ? FirstTime(filePath, file) : null) ?? (known.DateTime, known.Offset);
         return _sessions.Create(
             CsvImportPrefix + Path.GetFileNameWithoutExtension(filePath), start, [.. devices], utcOffset);
+    }
+
+    /// <summary>When the file was last saved, on the clock of this computer.</summary>
+    private static DateTimeOffset SavedAt(string filePath)
+    {
+        var saved = File.GetLastWriteTime(filePath);
+        return new DateTimeOffset(DateTime.SpecifyKind(saved, DateTimeKind.Unspecified), saved - File.GetLastWriteTimeUtc(filePath));
     }
 
     /// <summary>

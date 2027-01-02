@@ -19,6 +19,7 @@ internal static class Program
         // whatever it does (#509), so it stops here, before any work starts. First, and apart from
         // any updater setup below, which can fail: the note is all it needs. Hook runs pass.
         var isAssistant = args.Contains(AssistantEndpoint.Argument, StringComparer.Ordinal);
+        using var announced = isAssistant ? AssistantProcess.Announce() : null;
         if (PendingUpdateCheck(args) is { } pending)
         {
             if (isAssistant) { Console.Error.WriteLine(pending.Message); }

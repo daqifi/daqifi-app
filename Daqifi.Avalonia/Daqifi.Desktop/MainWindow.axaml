@@ -599,6 +599,25 @@
                                 <Border Classes="drawerSection">
                                     <local:AssistantSettingsView DataContext="{Binding Assistant}"/>
                                 </Border>
+                                <!-- YOUR DATA section: for a backup, or to go on at another computer. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="YOUR DATA" Classes="drawerSectionLabel"/>
+                                <TextBlock Text="Your recordings, settings and profiles are in one folder. For a backup, close every DAQiFi window and copy the whole folder."
+                                           Classes="appSettingsHelpText"/>
+                                <!-- Never "replace": a file manager can merge the folders, and a -wal file that stays
+                                     behind then brings the old recordings back instead of the copied ones. -->
+                                <TextBlock Text="To use the copy, here or on another computer with the same or a newer version: close DAQiFi there and rename its data folder. Then put the copy in its place, with the old name. Do not merge the two folders. Keep the renamed one until you have checked your recordings."
+                                           Classes="appSettingsHelpText"
+                                           Margin="0,8,0,0"/>
+                                <Button Content="Show data folder"
+                                        Command="{Binding AppSettings.ShowDataFolderCommand}"
+                                        Theme="{StaticResource PillButton}"
+                                        Margin="0,10,0,0"
+                                        Cursor="Hand"/>
+                                </StackPanel>
+                                </Border>
+
                                 <!-- APP LOG section: messages send the user to the app log, and support asks
                                      for it. Nothing is sent from here: it saves a file. -->
                                 <Border Classes="drawerSection">
