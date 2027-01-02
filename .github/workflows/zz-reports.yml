@@ -24,7 +24,8 @@ jobs:
           $m = (Get-ChildItem msi\*.msi).FullName; Get-FileHash $m
           Start-Process msiexec -Wait -ArgumentList '/a',"`"$m`"",'/qn',"TARGETDIR=$env:RUNNER_TEMP\old"
           dotnet build zz/hook/hook.csproj -c Release -o zz/hook/out
-          dotnet publish fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP\new" | Select -Last 2
+          dotnet publish fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP\new" -tl:off > publish.txt
+          $c = $LASTEXITCODE; Select-String "error|->" publish.txt | Select -Last 8 -ExpandProperty Line; "publish ended with $c"; exit 0
       - name: This computer stands in for Sentry
         shell: bash
         run: |
@@ -73,7 +74,7 @@ jobs:
           ls -la $(find . -name '*-Signed.apk'); cp $(find . -name '*-Signed.apk' | head -1) ../app.apk
       - name: Run it in the emulator
         run: |
-          set -uo pipefail
+          set +e +o pipefail
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
           export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
           yes | sdkmanager --install emulator platform-tools "system-images;android-34;google_apis;x86_64" > sdk.txt 2>&1; tail -1 sdk.txt
