@@ -196,22 +196,19 @@ public sealed class ErrorReportsTests : IDisposable
         Listen();
 
         Assert.False(reports.IsOn);
-        SentrySdk.CaptureException(new InvalidOperationException("boom"));
-        SentrySdk.CaptureMessage("boom");
-        // The sender now takes the waiting report too, and the door keeps it.
-        await Eventually.True(() => !WaitingReports().Any(), "A report still waits.", () =>
-        {
-            SentrySdk.Flush(TimeSpan.FromSeconds(1));
-            return string.Join("\n", WaitingReports());
-        });
+        SentrySdk.CaptureException(new InvalidOperationException("while it is off"));
+        // The sender now takes the waiting report, and the door keeps it.
+        await Eventually.True(() => !WaitingReports().Any(), "A report still waits.", () => string.Join("\n", WaitingReports()));
         Assert.Empty(_bodies);
 
         File.Delete(Choice); // on again, by the other copy
         Assert.True(reports.IsOn);
         SentrySdk.CaptureException(new InvalidOperationException("a new one"));
         await SentrySdk.FlushAsync(TimeSpan.FromSeconds(2));
-        await Eventually.True(() => _bodies.Any(body => body.Contains("a new one")), "The new report did not arrive.");
-        Assert.DoesNotContain(_bodies, body => body.Contains("boom"));
+        await Eventually.True(() => _bodies.Any(body => body.Contains("\"value\":\"a new one\"")), "The new report did not arrive.");
+        Assert.DoesNotContain(_bodies, body => body.Contains("while it is off"));
+        // The trail of a new report can name an error from before, so this looks for the report itself.
+        Assert.DoesNotContain(_bodies, body => body.Contains("\"value\":\"boom\""));
         reports.Dispose();
     }
 

@@ -131,14 +131,11 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Again at the next start. */ }
     }
 
-    /// <summary>
-    /// The files alone: another copy of the app still uses its folder, and its ".lock" says that the folder is taken.
-    /// </summary>
+    /// <summary>The files alone: another running copy of the app uses the same folders and would lose its next reports.</summary>
     private void DeleteWaiting()
     {
         foreach (var file in waitingReports.Where(Directory.Exists)
-            .SelectMany(folder => Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
-            .Where(file => !file.EndsWith(".lock", StringComparison.Ordinal)))
+            .SelectMany(folder => Directory.GetFiles(folder, "*", SearchOption.AllDirectories)))
         {
             try { File.Delete(file); }
             catch (DirectoryNotFoundException) { /* Gone with its folder. */ }
