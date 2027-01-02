@@ -95,6 +95,9 @@ public sealed partial class CursorsViewModel(
     /// <summary>The read that runs now, for tests.</summary>
     internal Task Work { get; private set; } = Task.CompletedTask;
 
+    /// <summary>The wait for a cursor that the user still drags. For the tests.</summary>
+    internal Func<CancellationToken, Task> Settled { get; init; } = token => Task.Delay(Settle, token);
+
     /// <summary>The cursors go on the first time, and every time that they are out of the picture.</summary>
     public void Place(double from, double to)
     {
@@ -178,7 +181,7 @@ public sealed partial class CursorsViewModel(
         {
             try
             {
-                await Task.Delay(Settle, token).ConfigureAwait(false);
+                await Settled(token).ConfigureAwait(false);
                 // One after the other: the user sees the first line soon, and the disk has one reader.
                 foreach (var line in missing) { Take(line, line.Between(part.Item1, part.Item2, token)); }
             }
