@@ -431,6 +431,22 @@ public sealed class MobileShareSessionTests : IDisposable
     }
 
     [Fact]
+    public void A_file_that_waited_for_the_choice_has_its_hour_from_the_hand_over()
+    {
+        var share = Directory.CreateDirectory(Path.Combine(_root, "waited")).FullName;
+        var path = Path.Combine(share, "recording.xlsx");
+        File.WriteAllText(path, "rows");
+        Directory.SetLastWriteTimeUtc(share, DateTime.UtcNow.AddMinutes(-59));
+
+        FileSharer.BeginLifetime(path);
+
+        FileSharer.DeleteExpiredShares(_root, DateTime.UtcNow.AddMinutes(30));
+        Assert.True(File.Exists(path));
+        FileSharer.DeleteExpiredShares(_root, DateTime.UtcNow.AddMinutes(61));
+        Assert.False(File.Exists(path));
+    }
+
+    [Fact]
     public void DeleteExpiredShares_OfAFolderThatIsNotThere_Succeeds() =>
         Assert.True(FileSharer.DeleteExpiredShares(Path.Combine(_root, "never-made"), DateTime.UtcNow));
 

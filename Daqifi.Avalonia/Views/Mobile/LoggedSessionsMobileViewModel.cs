@@ -839,7 +839,6 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 return;
             }
 
-            FileSharer.DeleteWhenExpired(sharer.ShareDirectory);
             await HandOverAsync(sharer, path, average, type, anchor);
         }
         finally
@@ -910,6 +909,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 return;
             }
 
+            FileSharer.BeginLifetime(path);
             await sharer.ShareAsync(path, MimeType(type), anchor);
             StatusMessage = note;
         }
@@ -924,7 +924,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool OpenWorkbook(IFileSharer sharer, string path)
     {
-        try { return sharer.Open(path, WorkbookMimeType); }
+        try
+        {
+            FileSharer.BeginLifetime(path);
+            return sharer.Open(path, WorkbookMimeType);
+        }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not open the spreadsheet");
@@ -934,7 +938,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private async Task ShareWorkbookAsync(IFileSharer sharer, string path)
     {
-        try { await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke()); }
+        try
+        {
+            FileSharer.BeginLifetime(path);
+            await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke());
+        }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not open the share sheet");
