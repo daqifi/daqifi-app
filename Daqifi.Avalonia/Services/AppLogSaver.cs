@@ -39,8 +39,10 @@ internal static class AppLogSaver
                 DefaultExtension = "zip",
                 FileTypeChoices = [new FilePickerFileType("Zip file") { Patterns = ["*.zip"] }.IgnoringCase()],
             });
-            if (file?.TryGetLocalPath() is not { } path) { return; }
-            problem = await Task.Run(() => SaveTo(path, AppDataPaths.LogDirectory));
+            if (file is null) { return; }
+            problem = file.TryGetLocalPath() is { } path
+                ? await Task.Run(() => SaveTo(path, AppDataPaths.LogDirectory))
+                : "The app log was not saved. Choose a folder on this computer.";
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

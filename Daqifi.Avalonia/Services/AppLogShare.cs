@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Text.RegularExpressions;
 
 namespace Daqifi.Avalonia.Services;
 
@@ -14,17 +15,18 @@ namespace Daqifi.Avalonia.Services;
 /// </summary>
 /// <remarks>
 /// Only the files that the app's logger writes (<c>AppLogger</c>: <c>DAQifiAppLog.log</c> and
-/// <c>DAQifiAppLog.{#}.log</c> in the log folder) go in, byte for byte. Nothing is added to them.
+/// its archives in the log folder) go in, byte for byte. Nothing is added to them.
 /// One zip, not two files, because <see cref="IFileSharer"/> shares one file, and the log compresses
 /// well: an archive rolls at 10 MB, which is too large for some mail servers as text.
 /// </remarks>
-public static class AppLogShare
+public static partial class AppLogShare
 {
     /// <summary>The current log's name, as <c>AppLogger</c> sets it.</summary>
     internal const string CurrentLogName = "DAQifiAppLog.log";
 
-    private const string LogNamePrefix = "DAQifiAppLog";
-    private const string LogExtension = ".log";
+    /// <summary>The names of the archives: <c>DAQifiAppLog_08.log</c>, and <c>DAQifiAppLog.1.log</c> as older versions wrote it.</summary>
+    [GeneratedRegex(@"^DAQifiAppLog[._][0-9]+\.log\z", RegexOptions.CultureInvariant)]
+    private static partial Regex ArchiveName();
 
     /// <summary>The MIME type of the file that <see cref="WriteShareFile"/> writes.</summary>
     public const string MimeType = "application/zip";
@@ -33,13 +35,17 @@ public static class AppLogShare
     /// The logs to share: the current log and the newest archive, the oldest first. A file that is
     /// not there is left out.
     /// </summary>
+    /// <remarks>
+    /// Only these names, and no links: the user sends the zip to support and believes that it holds the log of the app
+    /// and nothing else.
+    /// </remarks>
     internal static IReadOnlyList<FileInfo> PickLogs(string logDirectory)
     {
         if (!Directory.Exists(logDirectory)) { return []; }
 
         var logs = new DirectoryInfo(logDirectory).EnumerateFiles()
-            .Where(file => file.Name.StartsWith(LogNamePrefix, StringComparison.Ordinal)
-                           && file.Name.EndsWith(LogExtension, StringComparison.Ordinal))
+            .Where(file => (file.Name == CurrentLogName || ArchiveName().IsMatch(file.Name))
+                           && (file.Attributes & FileAttributes.ReparsePoint) == 0)
             .ToList();
         var current = logs.FirstOrDefault(file => file.Name == CurrentLogName);
         var previous = logs.Where(file => file.Name != CurrentLogName)

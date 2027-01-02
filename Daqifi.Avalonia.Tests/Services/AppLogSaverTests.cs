@@ -29,6 +29,40 @@ public sealed class AppLogSaverTests : IDisposable
         Assert.Equal(["DAQifiAppLog.1.log", "DAQifiAppLog.log"], zip.Entries.Select(entry => entry.Name));
     }
 
+    /// <summary>The user sends the zip to support and believes that it holds only the log of the app.</summary>
+    [Fact]
+    public void OtherFilesAndLinksInTheLogFolder_StayOutOfTheZip()
+    {
+        var logs = Directory.CreateDirectory(Path.Combine(_root, "Logs")).FullName;
+        var now = DateTime.UtcNow;
+        void Write(string name, string text, int minutesAgo)
+        {
+            File.WriteAllText(Path.Combine(logs, name), text);
+            File.SetLastWriteTimeUtc(Path.Combine(logs, name), now.AddMinutes(-minutesAgo));
+        }
+        Write("DAQifiAppLog.1.log", "old archive", 60);
+        Write("DAQifiAppLog_08.log", "newest archive", 30);
+        Write("DAQifiAppLog.log", "current", 20);
+        Write("DAQifiAppLog.notes.log", "private", 0);
+        var outside = Path.Combine(_root, "private.txt");
+        File.WriteAllText(outside, "private");
+        // Windows lets only some users make a link.
+        try { File.CreateSymbolicLink(Path.Combine(logs, "DAQifiAppLog.2.log"), outside); }
+        catch (IOException) when (OperatingSystem.IsWindows()) { }
+        var path = Path.Combine(_root, "log.zip");
+
+        Assert.Null(AppLogSaver.SaveTo(path, logs));
+
+        using var zip = ZipFile.OpenRead(path);
+        Assert.Equal(
+            [("DAQifiAppLog_08.log", "newest archive"), ("DAQifiAppLog.log", "current")],
+            zip.Entries.Select(entry =>
+            {
+                using var reader = new StreamReader(entry.Open());
+                return (entry.Name, reader.ReadToEnd());
+            }));
+    }
+
     [Fact]
     public void WithoutALog_TheEarlierFileStaysAndTheUserIsTold()
     {
