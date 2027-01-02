@@ -343,6 +343,34 @@ public sealed class CsvExportImportTests : IDisposable
         Assert.Equal(new DateTime(2026, 7, 1, 12, 0, 0), stored.SessionStart.AddMinutes(-stored.UtcOffsetMinutes!.Value));
     }
 
+    /// <summary>
+    /// A file that DAQiFi Live saved (rows and name from its own code). The SD card parser skipped every row of it.
+    /// Live puts the start of the recording only in the name of the file.
+    /// </summary>
+    [Theory]
+    [InlineData("daqifi-2026-12-24-16-21-34-0700-100Hz-fw3.10.0-missing0.csv", true)]
+    [InlineData("daqifi-simulated-2026-12-25-00-21-34+0100-100Hz-fw3.10.0-missing0 (1).csv", true)]
+    [InlineData("pump.csv", false)]
+    public async Task A_file_of_Live_imports_with_its_names_and_its_start(string name, bool hasStart)
+    {
+        var path = Path.Combine(_root, name);
+        File.WriteAllText(path,
+            "time_s,\"AI0 Pump, left (V)\",AI3 (V),DIO0 Door\r\n0.000000,0.0000,4.8828,0\r\n0.010000,0.0012,,1\r\n");
+        File.SetLastWriteTimeUtc(path, new DateTime(2027, 1, 2, 8, 0, 0, DateTimeKind.Utc));
+
+        var result = await Importer().ImportFromFileAsync(path);
+
+        Assert.True(result.SessionPersisted);
+        Assert.Equal((0, 5L), (result.RowsSkipped, (long)result.SamplesImported));
+        Assert.Equal(!hasStart, result.OutcomeGuidance?.Contains(SdCardSessionImporter.RelativeTimeStart, StringComparison.Ordinal) ?? false);
+        var start = hasStart ? new DateTime(2026, 12, 24, 23, 21, 34) : File.GetLastWriteTime(path); // Importer() works in UTC
+        Assert.Equal(start, result.Session.SessionStart);
+        Assert.Equal([start.Ticks, start.Ticks + TenMs], StoredTicks(result.Session.ID).Distinct());
+
+        var again = File.ReadLines(Export(result.Session.ID, "again.csv", Time.Relative, 1)).First();
+        Assert.Equal("Relative Time (s),\"Pump, left [AI0] (V)\",AI3 (V),Door [DIO0] (0/1)", again.Replace(';', ','));
+    }
+
     private List<long> StoredTicks(int sessionId)
     {
         using var context = Contexts().CreateDbContext();
@@ -523,6 +551,9 @@ public sealed class CsvExportImportTests : IDisposable
     [InlineData("Relative Time (s);Light sensor [AI5] (V);Temp [AI3]", true, ';', "Light sensor|AI5|Analog|V", "Temp|AI3|Analog|")]
     [InlineData("Time,Temp (AI3) (V),AI1 (raw counts)", false, ',', "Temp (AI3)|AI3|Analog|V", "AI1|AI1|Analog|raw counts")]
     [InlineData("Time,'=x (V),\"a,b \"\"c\"\" (V)\"", false, ',', "=x||Analog|V", "a,b \"c\"||Analog|V")]
+    [InlineData("time_s,AI0 (V),AI1 Oven (left) (V),DIO0,DIO1 Door", true, ',', "AI0|AI0|Analog|V", "Oven (left)|AI1|Analog|V", "DIO0|DIO0|Digital|0/1", "Door|DIO1|Digital|0/1")]
+    [InlineData("time_s simulated,AI0 simulated (V),AI1 Oven simulated (V)", true, ',', "AI0 simulated|AI0|Analog|V", "Oven simulated|AI1|Analog|V")]
+    [InlineData("time_s,AI0 Temp (V),AI1 Temp (V)", true, ',', "Temp (AI0)|AI0|Analog|V", "Temp (AI1)|AI1|Analog|V")]
     [InlineData("Time,A · B (V),A · C (V)", false, ',', "A · B||Analog|V", "A · C||Analog|V")]
     [InlineData("Time,A\u00A0·\u00A0B (V),C (V)", false, ',', "A\u00A0·\u00A0B||Analog|V", "C||Analog|V")]
     public void The_header_gives_each_column(string header, bool relative, char delimiter, params string[] columns)
@@ -554,6 +585,9 @@ public sealed class CsvExportImportTests : IDisposable
     [InlineData("Time\tAI0 (V)")]
     [InlineData("Timestamp,AI0 (V)")]
     [InlineData("Time,\"AI0 (V)")]
+    [InlineData("time_s")]
+    [InlineData("time_s,voltage")]
+    [InlineData("time_seconds,AI0 (V)")]
     [InlineData("")]
     [InlineData(null)]
     public void Other_files_are_not_exports(string? header) => Assert.Null(CsvExportFile.FromHeader(header));
