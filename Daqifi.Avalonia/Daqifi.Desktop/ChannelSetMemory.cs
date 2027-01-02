@@ -70,12 +70,24 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
     /// </summary>
     public void BringBack(IStreamingDevice device, IReadOnlyList<IChannel> channels)
     {
-        if (IsFromEarlierRun(device.DeviceSerialNo)) { Restored.Add(device, channels); }
+        var chosen = device.StreamingFrequency;
         var memory = settings?.Invoke();
-        if (memory?.RememberedProfileRate(device.DeviceSerialNo) is not { } hz) { return; }
+        if (memory?.RememberedProfileRate(device.DeviceSerialNo) is { } hz)
+        {
+            device.StreamingFrequency = Math.Clamp(hz, 1, device.MaxStreamingFrequency);
+            memory.NoteProfileRate(device.DeviceSerialNo, hz);
+        }
 
-        device.StreamingFrequency = Math.Clamp(hz, 1, device.MaxStreamingFrequency);
-        memory.NoteProfileRate(device.DeviceSerialNo, hz);
+        if (!IsFromEarlierRun(device.DeviceSerialNo)) { return; }
+
+        var given = device.StreamingFrequency;
+        Restored.Add(device, channels, startClean: () =>
+        {
+            // The user can have picked another rate since.
+            if (given == chosen || device.StreamingFrequency != given) { return; }
+            device.StreamingFrequency = chosen;
+            memory?.NoteProfileRate(device.DeviceSerialNo, null);
+        });
     }
 
     /// <summary>Whether <see cref="Recall"/> gives a set that no connect or run of this run of the app has recorded.</summary>

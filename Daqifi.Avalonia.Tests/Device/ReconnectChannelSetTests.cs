@@ -358,6 +358,10 @@ public sealed class ReconnectChannelSetTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile(); // the logger that the inputs leave
         var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberStreamingFrequency("SN-CLEAN-1", 50);
+        settings.RememberStreamingFrequency("SN-CLEAN-2", 50);
+        settings.NoteProfileRate("SN-CLEAN-1", 1000);
+        settings.NoteProfileRate("SN-CLEAN-2", 1000);
         settings.RememberChannelSet("SN-CLEAN-1", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
         settings.RememberChannelSet("SN-CLEAN-2", [(ChannelType.Analog, 5)]);
         var manager = NewRun(settings);
@@ -366,10 +370,14 @@ public sealed class ReconnectChannelSetTests : IDisposable
         await Connect(manager, second);
         Assert.Equal("3 inputs from last time are on again, on 2 devices.", manager.ChannelSets.Restored.Text);
 
+        Assert.Equal((1000, 1000), (first.StreamingFrequency, second.StreamingFrequency));
+        second.StreamingFrequency = 250; // the user picks another rate
+
         manager.ChannelSets.Restored.StartClean();
 
         Assert.Empty(ActiveNames(first));
         Assert.Empty(ActiveNames(second));
+        Assert.Equal((50, 250), (first.StreamingFrequency, second.StreamingFrequency));
         Assert.False(manager.ChannelSets.Restored.IsShown);
     }
 
