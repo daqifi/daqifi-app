@@ -342,10 +342,12 @@ public sealed class SessionMarksTests : IDisposable
         }
     }
 
+    /// <summary>Ends the recording. After it the database has the session and its markers, which are two writes.</summary>
     private async Task Stop()
     {
         _manager.Active = false;
         Assert.NotNull(await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
+        await SessionMarks.LastSave.WaitAsync(TimeSpan.FromSeconds(60));
     }
 
     /// <summary>What another start of the app reads. The write is in the background.</summary>
