@@ -175,10 +175,14 @@ public sealed class CursorTests
         cursors.Move(isB: true, 900);
         cursors.Measure();
         await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        // Taken out here: the read of the next place can be ready at once.
+        Action[] late = [.. posted];
+        posted.Clear();
         cursors.Move(isB: true, 310);
         cursors.Measure();
         Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
-        while (posted.TryDequeue(out var late)) { late(); }
+        Assert.NotEmpty(late);
+        Array.ForEach(late, show => show());
         Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
         await Finish();
         Assert.Equal("2.636 V", cursors.Rows[0].Mean);
