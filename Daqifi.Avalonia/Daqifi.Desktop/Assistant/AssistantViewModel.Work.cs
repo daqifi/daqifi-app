@@ -102,7 +102,8 @@ public sealed partial class AssistantViewModel
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, $"The action '{work.Status.Action}' of the AI assistant failed.");
+            // An error goes to Sentry, and the name of the action can have the name of a test. The note below has it, for the log.
+            _logger.Error(ex, "An action of the AI assistant failed.");
             (state, message) = (ActionState.Failed, "DAQiFi could not do this because of an error. The log of the app has the details.");
         }
 

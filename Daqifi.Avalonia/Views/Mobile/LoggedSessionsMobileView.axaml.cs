@@ -35,10 +35,17 @@ public partial class LoggedSessionsMobileView : UserControl
 
     public bool IsTypingLimit { get => GetValue(IsTypingLimitProperty); set => SetValue(IsTypingLimitProperty, value); }
 
+    /// <summary>The signal lab has the place of the plot, and it has numbers and buttons of its own around its graph.</summary>
+    public static readonly StyledProperty<bool> IsLabOpenProperty =
+        AvaloniaProperty.Register<LoggedSessionsMobileView, bool>(nameof(IsLabOpen));
+
+    public bool IsLabOpen { get => GetValue(IsLabOpenProperty); set => SetValue(IsLabOpenProperty, value); }
+
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
     {
         base.OnPropertyChanged(change);
         if (change.Property == IsTypingLimitProperty) { Classes.Set("typing", IsTypingLimit); }
+        if (change.Property == IsLabOpenProperty) { LimitLegend(Bounds.Size); }
     }
 
     /// <summary>The part of the viewer's height that the portrait legend can take (#1137).</summary>
@@ -49,6 +56,12 @@ public partial class LoggedSessionsMobileView : UserControl
     /// at the largest supported size (1.3x) stays inside it, so every row has this height.
     /// </summary>
     internal const double LegendRowHeight = 44;
+
+    /// <summary>
+    /// The rows of chips above an open signal lab in portrait; the rest scrolls. With 16 channels, the measurements of
+    /// a capture and a notice, the 5 rows above a plot left 40 px for the graph on a 384 x 800 phone.
+    /// </summary>
+    internal const int LabLegendRows = 2;
 
     /// <summary>
     /// The portrait legend's height limit: the share of the viewer, rounded down to whole chip rows,
@@ -72,9 +85,15 @@ public partial class LoggedSessionsMobileView : UserControl
         // share; chips that need more scroll sideways. An Auto grid column measures its cells with
         // no width limit, so the limit goes on the cell.
         ViewerLegend.MaxWidth = wide ? LandscapeLegendMaxWidth(e.NewSize.Width) : double.PositiveInfinity;
+        LimitLegend(e.NewSize);
+    }
+
+    private void LimitLegend(Size size)
+    {
         // In portrait the chips cannot take the plot's height: 16 long names at a large text size
         // filled the whole view (#1137). The rest of the chips scroll.
-        ViewerLegend.MaxHeight = wide ? double.PositiveInfinity : PortraitLegendMaxHeight(e.NewSize);
+        ViewerLegend.MaxHeight = IsWide(size) ? double.PositiveInfinity
+            : IsLabOpen ? LabLegendRows * LegendRowHeight : PortraitLegendMaxHeight(size);
     }
 
     internal static bool IsWide(Size size) => size.Width > size.Height;
@@ -100,6 +119,7 @@ public partial class LoggedSessionsMobileView : UserControl
     // again (#1129).
     private void OnSessionPlotDoubleTapped(object? sender, TappedEventArgs e)
     {
+        if (SessionPlot.Controller is TouchPlotController { LastTouchMoved: true }) { return; }
         TouchPlotController.ResetZoom(SessionPlot);
         e.Handled = true;
     }

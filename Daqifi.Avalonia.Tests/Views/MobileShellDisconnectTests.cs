@@ -508,12 +508,12 @@ public sealed class MobileShellDisconnectTests : IDisposable
             release.TrySetResult();
             await pending.WaitAsync(ReleaseTimeout);
         }
-        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", _shell.Status, StringComparison.Ordinal);
         Assert.True(_shell.ConnectUsbCommand.CanExecute(null));
         Assert.True(_shell.ManualConnectCommand.CanExecute(null));
         Assert.All(_shell.Devices, item => Assert.True(item.ConnectCommand.CanExecute(null)));
         await second.ExecuteAsync(null);
-        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", _shell.Status, StringComparison.Ordinal);
     }
 
     [Fact]

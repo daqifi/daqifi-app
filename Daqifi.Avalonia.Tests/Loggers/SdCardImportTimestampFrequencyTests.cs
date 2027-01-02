@@ -253,8 +253,7 @@ public sealed class SdCardImportTimestampFrequencyTests : IDisposable
     private List<long> TimesOf(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == sessionId)
+        return context.SamplesOf(sessionId)
             .Select(s => s.TimestampTicks)
             .Distinct()
             .OrderBy(t => t)

@@ -295,18 +295,15 @@ The run creates the release as a **draft**. The Windows job creates it and attac
 (x64 and ARM64, #875), their update packages and their feeds; two separate jobs, **Attach the
 Linux AppImage** and **Attach the macOS apps**, add the Linux and macOS files afterwards and can
 still be running or fail when the Windows files are already there. Notarization can make the
-macOS job the slowest. Wait until the whole Release workflow has succeeded, then check that the
-draft has all twenty files:
+macOS job the slowest. Wait until the whole Release workflow has succeeded. Its last job, **The draft has
+all its files**, checks that the twenty files are there and that each update feed names the package beside it
+([`check_release_files.py`](../.github/scripts/check_release_files.py) has the list). The summary of the run
+shows the files with their digests. To look again just before you publish, on a computer whose `gh` can write
+to the repository:
 
-- `DAQiFi-<version>-win-x64.msi`, `DAQiFi-<version>-win-arm64.msi`,
-  `DAQiFi-<version>-linux-x64.AppImage`, `DAQiFi-<version>-osx-arm64.zip` and
-  `DAQiFi-<version>-osx-x64.zip`
-- `Daqifi.App-<version>-full.nupkg`, `Daqifi.App-<version>-win-arm64-full.nupkg`,
-  `Daqifi.App-<version>-linux-full.nupkg`, `Daqifi.App-<version>-osx-arm64-full.nupkg` and
-  `Daqifi.App-<version>-osx-x64-full.nupkg`
-- `releases.win.json`, `RELEASES`, `releases.win-arm64.json`, `RELEASES-win-arm64`,
-  `releases.linux.json`, `RELEASES-linux`, `releases.osx-arm64.json`, `RELEASES-osx-arm64`,
-  `releases.osx-x64.json` and `RELEASES-osx-x64`
+```
+GH_REPO=daqifi/daqifi-app python3 .github/scripts/check_release_files.py v4.4.0
+```
 
 Do not publish before that: after publication the Linux and macOS attach steps refuse the
 release, and the correction is a new version.
@@ -393,8 +390,8 @@ phone too.
 
 **Publishing makes the release immutable.** After you publish, GitHub refuses to add, replace or
 delete a file, to move or delete the tag, and to make the release a draft again. You can still
-edit the notes and the pre-release flag. So, before you publish, make sure that the draft has all
-the files of every job (Windows, macOS, Linux).
+edit the notes and the pre-release flag. So publish only after the last
+job of the run has passed (step 3).
 
 Publishing a stable release is final for the Windows MSI. About 10 to 17 minutes later, the
 download host copies it to `https://downloads.daqifi.com/windows/<version>/DAQiFi-<version>-win-x64.msi`,

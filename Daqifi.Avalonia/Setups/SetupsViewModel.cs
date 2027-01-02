@@ -6,7 +6,6 @@ using Daqifi.Desktop;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Helpers;
-using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
 using Daqifi.SignalLab;
 using Daqifi.SignalLab.Analysis;
@@ -92,8 +91,6 @@ internal static class Temperature
 /// </param>
 public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, Action, SetupResult> activate) : ObservableObject
 {
-    private const string SampleUnit = "samples a second";
-
     /// <summary>The alarms and the math channels of the app, or null while there are none.</summary>
     public Func<SignalLabViewModel?> Lab { get; set; } = static () => null;
 
@@ -252,7 +249,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         if (!connected.SequenceEqual(Devices.Select(d => d.Value), ReferenceEqualityComparer.Instance))
         {
             Devices.Clear();
-            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, device.DeviceDisplayName)); }
+            foreach (var device in connected) { Devices.Add(new LabChoice<IStreamingDevice>(device, DeviceLabels.For(device))); }
         }
 
         DeviceCount = Devices.Count;
@@ -284,15 +281,16 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
     private void RefreshChanges()
     {
-        var lines = ListChanges();
+        MatchInputs();
+        var lines = Setup is { } setup && Device?.Value is { } device ? new SetupPlan(setup, device, Inputs, Alarms, IsFahrenheit, Lab()).Changes() : [];
         if (lines.SequenceEqual(Changes)) { return; }
         Changes.Clear();
         foreach (var line in lines) { Changes.Add(line); }
     }
 
-    private List<string> ListChanges()
+    /// <summary>Finds the channel of the board for each input, and says why an input cannot be had.</summary>
+    private void MatchInputs()
     {
-        if (Setup is not { } setup) { return []; }
         var device = Device?.Value;
         foreach (var row in Inputs)
         {
@@ -302,31 +300,6 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
         }
 
         foreach (var alarm in Alarms) { alarm.IsShown = device is null ? alarm.Input.IsChosen : alarm.Input.IsUsed; }
-        if (device is null) { return []; }
-
-        List<string> lines = [];
-        var used = Inputs.Where(r => r.IsUsed).ToList();
-        if (used.Count > 0) { lines.Add($"Turns on {Joined(used.Select(r => r.Title.Replace("  ", " ")))}."); }
-        var off = device.DataChannels.ToList().Where(c => c.IsActive && used.All(r => !ReferenceEquals(r.Channel, c))).Select(Labeled).ToList();
-        if (off.Count > 0) { lines.Add($"Turns off {Joined(off)}."); }
-        foreach (var row in used)
-        {
-            var channel = row.Channel!;
-            if (channel.Name != channel.PhysicalName && channel.Name != row.Input.Name) { lines.Add($"Renames {Labeled(channel)} to {row.Input.Name}."); }
-            if (channel.IsScalingActive && channel.ScaleExpression != (ScaleOf(row) ?? string.Empty)) { lines.Add($"Replaces the scaling of {channel.PhysicalName}, which is {channel.ScaleExpression} now."); }
-        }
-
-        var rate = System.Math.Min(setup.Rate, device.MaxStreamingFrequency);
-        lines.Add(rate == device.StreamingFrequency ? $"Keeps {Counted(rate)}." : $"Sets {Counted(rate)}. It is {device.StreamingFrequency.ToString("N0", CultureInfo.CurrentCulture)} now.");
-        if (rate < setup.Rate) { lines.Add($"The setup is made for {Counted(setup.Rate)}, but this board can't go that fast."); }
-        foreach (var profile in LoggingManager.Instance.SubscribedProfiles.Where(p => p.IsProfileActive)) { lines.Add($"Turns off the profile {profile.Name}, which stays in the list."); }
-        foreach (var math in MathFor(used)) { lines.Add($"Adds the math channel {math.Name}."); }
-        var added = Alarms.Count(a => a.IsChosen && a.Input.IsUsed && Lab()?.Alarms.Alarms.Any(known => known.IsOn && IsSame(a, known.Definition)) != true);
-        if (added > 0) { lines.Add(added == 1 ? "Adds 1 alarm." : $"Adds {added} alarms."); }
-        foreach (var alarm in AlarmsToTurnOff(device)) { lines.Add($"Turns off your alarm {alarm.Name} {alarm.LimitInText}, because its input has other values after this."); }
-        foreach (var math in MathToHide(device, used)) { lines.Add($"Hides your math channel {math.Name}, because its inputs have other values after this."); }
-        lines.Add("Switches no output on.");
-        return lines;
     }
 
     private bool CanApply() => Device is not null;
@@ -344,43 +317,28 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
             return;
         }
 
-        var used = Inputs.Where(r => r.IsUsed).ToList();
-        if (used.Count == 0)
+        var plan = new SetupPlan(setup, device, Inputs, Alarms, IsFahrenheit, Lab());
+        if (plan.Used.Count == 0)
         {
             Refuse("Choose an input.");
             return;
         }
 
         // A digital input turns on the digital port of the board, with every output on it.
-        if (used.Any(r => !r.Input.IsAnalog)
+        if (plan.Used.Any(r => !r.Input.IsAnalog)
             && device.DataChannels.ToList().Find(c => c.IsOutput && (c.IsDigitalOn || c.IsLevelUnknown || c.IsPwmEnabled)) is { } output)
         {
-            Refuse($"{Labeled(output)} is an output that is not LOW. Set it LOW on the Channels page first.");
+            Refuse($"{SetupPlan.Labeled(output)} is an output that is not LOW. Set it LOW on the Channels page first.");
             return;
         }
 
-        List<AlarmDefinition> alarms = [];
-        foreach (var row in Alarms.Where(a => a.IsChosen && a.Input.IsUsed))
+        if (plan.TryReadAlarms(out var alarms) is { } unread)
         {
-            if (!LabFormat.TryRead(row.Level, out var level))
-            {
-                Refuse($"Give a number for the alarm {row.Title}.");
-                return;
-            }
-
-            alarms.Add(new AlarmDefinition(KeyOf(row.Input.Channel!), row.Input.Input.Name, row.Alarm.Kind, level, row.Back));
+            Refuse($"Give a number for the alarm {unread.Title}.");
+            return;
         }
 
-        var math = MathFor(used).ToList();
-        var result = activate(ProfileOf(setup, device, used), () =>
-        {
-            // First, so that no alarm sees a value with the new scale and the old limit.
-            if (Lab() is not { } lab) { return; }
-            lab.Alarms.TurnOff(AlarmsToTurnOff(device));
-            lab.Alarms.Add(alarms);
-            lab.Math.Hide(MathToHide(device, used));
-            foreach (var channel in math) { lab.Math.Put(channel.Name, channel.Formula, used[0].Channel!.DeviceSerialNo); }
-        });
+        var result = activate(plan.Profile(), () => plan.ChangeLab(alarms));
         if (!result.IsActive)
         {
             Refuse(result.Message);
@@ -394,80 +352,22 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
 
     private void Refuse(string problem) => Problem = problem;
 
-    private Profile ProfileOf(ApplicationSetup setup, IStreamingDevice device, IEnumerable<SetupInputRow> used) => new()
+    /// <summary>
+    /// A setup turns off the alarms on the inputs that it changes. When the user goes back to an earlier profile, those
+    /// alarms stay off, because the app cannot know whose choice that was. So it says which alarms on the inputs of
+    /// <paramref name="devices"/> are off, or returns an empty text.
+    /// </summary>
+    internal string AlarmsOffNotice(string profile, IEnumerable<IStreamingDevice> devices)
     {
-        Name = FreeName(setup.Name, LoggingManager.Instance.SubscribedProfiles.Select(p => p.Name)),
-        ProfileId = Guid.NewGuid(),
-        CreatedOn = DateTime.Now,
-        Devices =
-        [
-            new ProfileDevice
-            {
-                DeviceName = device.Name,
-                DevicePartName = device.DevicePartNumber,
-                FriendlyName = device.FriendlyName,
-                DeviceSerialNo = device.DeviceSerialNo,
-                MacAddress = device.MacAddress,
-                SamplingFrequency = System.Math.Min(setup.Rate, device.MaxStreamingFrequency),
-                Channels = [.. used.Select(ChannelOf)],
-            },
-        ],
-    };
-
-    private ProfileChannel ChannelOf(SetupInputRow row)
-    {
-        var (input, channel) = (row.Input, row.Channel!);
-        var unit = IsFahrenheit && input.Unit == Temperature.Celsius ? Temperature.Fahrenheit : input.Unit;
-        return new ProfileChannel
+        var inputs = devices.SelectMany(d => d.DataChannels.ToList()).Where(c => c.IsActive && !c.IsOutput).Select(SetupPlan.KeyOf).ToHashSet();
+        var off = (Lab()?.Alarms.Alarms ?? []).Where(a => !a.IsOn && inputs.Contains(a.Definition.Signal)).ToList();
+        return off.Count switch
         {
-            Name = input.Name,
-            Type = channel.TypeString,
-            Index = channel.Index,
-            IsChannelActive = true,
-            SerialNo = channel.DeviceSerialNo,
-            // The colour is not a part of the application, so the one of the user stays.
-            Settings = new ChannelUserSettings(input.Name, ScaleOf(row), input.Scale is not null,
-                ConnectionManager.AllChannelSettingsOf(channel).Color, input.Scale is null || unit.Length == 0 ? null : unit),
+            0 => string.Empty,
+            1 => $"{profile} is on. Your alarm {off[0].Name} {off[0].LimitInText} is off. To use it, turn it on in the list of alarms.",
+            _ => $"{profile} is on. {off.Count} of your alarms on its inputs are off. To use them, turn them on in the list of alarms.",
         };
     }
-
-    private string? ScaleOf(SetupInputRow row) =>
-        IsFahrenheit && row.Input is { Unit: Temperature.Celsius, Scale: { } scale } ? $"({scale}) * 1.8 + 32" : row.Input.Scale;
-
-    private IEnumerable<SetupMath> MathFor(List<SetupInputRow> used) =>
-        Setup!.Math.Where(m => Setup.TryReadFormula(m, out var inputs, out _) && inputs.All(i => used.Any(r => r.Input == i)));
-
-    /// <summary>
-    /// The math channels of this board that are not in the setup. The flow of a water meter would show a wrong value on
-    /// the graph of a freezer.
-    /// </summary>
-    private List<MathChannelViewModel> MathToHide(IStreamingDevice device, List<SetupInputRow> used)
-    {
-        var kept = MathFor(used).ToList();
-        return Lab() is not { } lab ? [] : [.. lab.Math.Channels.Where(m => m.IsVisible
-            && !kept.Exists(k => MathChannelsViewModel.IsPut(m, k.Name, k.Formula, device.DeviceSerialNo))
-            && device.DataChannels.ToList().Exists(c => c.DeviceSerialNo == m.Definition.Device))];
-    }
-
-    /// <summary>
-    /// The alarms on an input of the setup, and on the math channels of this board: their signal has another scale after
-    /// this. One with an output would switch it for no reason.
-    /// </summary>
-    private List<AlarmViewModel> AlarmsToTurnOff(IStreamingDevice device)
-    {
-        if (Lab() is not { } lab) { return []; }
-        var channels = device.DataChannels.ToList();
-        var taken = Inputs.Where(r => r.IsUsed).Select(r => KeyOf(r.Channel!)).ToHashSet();
-        return [.. lab.Alarms.Alarms.Where(a => a.IsOn && !IsInSetup(a.Definition) && (taken.Contains(a.Definition.Signal)
-            || (channels.Any(c => c.DeviceSerialNo == a.Definition.Signal.DeviceSerial) && channels.All(c => c.PhysicalName != a.Definition.Signal.Name))))];
-    }
-
-    /// <summary>The setup adds the same alarm, and this one does nothing more than that.</summary>
-    private bool IsInSetup(AlarmDefinition alarm) => Alarms.Any(r => r.IsChosen && r.Input.IsUsed && IsSame(r, alarm));
-
-    private static bool IsSame(SetupAlarmRow row, AlarmDefinition alarm) => alarm is { Output: null, StartsRecording: false }
-        && KeyOf(row.Input.Channel!) == alarm.Signal && row.Alarm.Kind == alarm.Kind
-        && LabFormat.TryRead(row.Level, out var level) && level == alarm.Level && row.Back == alarm.Hysteresis;
 
     // --- The setups of the user ---
 
@@ -475,7 +375,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
     private void BeginSave()
     {
         Problem = NewSummary = NewNotes = string.Empty;
-        NewName = Device is null ? string.Empty : FreeName("My setup", Entries.Select(e => e.Setup.Name));
+        NewName = Device is null ? string.Empty : SetupPlan.FreeName("My setup", Entries.Select(e => e.Setup.Name));
         IsSaving = true;
         PageChanged?.Invoke();
     }
@@ -581,7 +481,7 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
                 Unit = c.IsAnalog && c.AppliesScaling ? c.ScaledUnit : string.Empty,
             })],
             Alarms = lab is null ? [] : [.. lab.Alarms.Alarms.Where(a => a.IsOn).SelectMany(a => inputs
-                .Where(c => c.IsAnalog && KeyOf(c) == a.Definition.Signal)
+                .Where(c => c.IsAnalog && SetupPlan.KeyOf(c) == a.Definition.Signal)
                 .Select(c => new SetupAlarm { Input = $"AI{c.Index}", Kind = a.Definition.Kind, Level = a.Definition.Level, Back = a.Definition.Hysteresis }))],
         };
         // A formula with a channel that is off, or of another board, has no meaning in this setup.
@@ -596,20 +496,6 @@ public sealed partial class SetupsViewModel(SetupLibrary library, Func<Profile, 
     {
         Entries.Clear();
         foreach (var entry in SetupLibrary.BuiltIn.Concat(library.Own())) { Entries.Add(entry); }
-    }
-
-    private static SignalKey KeyOf(IChannel channel) => new(channel.DeviceSerialNo, channel.PhysicalName);
-
-    private static string Labeled(IChannel channel) => channel.Name == channel.PhysicalName ? channel.Name : $"{channel.PhysicalName} {channel.Name}";
-
-    private static string Counted(int rate) => rate == 1 ? "1 sample a second" : $"{rate.ToString("N0", CultureInfo.CurrentCulture)} {SampleUnit}";
-
-    private static string Joined(IEnumerable<string> names) => string.Join(", ", names);
-
-    private static string FreeName(string name, IEnumerable<string> names)
-    {
-        var taken = names.ToHashSet(StringComparer.CurrentCultureIgnoreCase);
-        return Enumerable.Range(1, int.MaxValue).Select(n => n == 1 ? name : $"{name} ({n})").First(n => !taken.Contains(n));
     }
 }
 

@@ -62,7 +62,9 @@ public sealed class ImportDatabaseFaultTests : IDisposable
     [InlineData(true)]
     public async Task A_session_that_is_gone_is_not_reported_as_stored(bool csv)
     {
-        Execute("CREATE TRIGGER t AFTER INSERT ON Samples BEGIN DELETE FROM Sessions; END;");
+        Execute(
+            $"CREATE TRIGGER t AFTER INSERT ON Samples BEGIN DELETE FROM {SampleChunkStore.ChannelTable}; " +
+            $"DELETE FROM {SampleChunkStore.ChunkTable}; DELETE FROM Sessions; END;");
 
         var result = await Import(csv, readings: 1);
 
@@ -106,7 +108,7 @@ public sealed class ImportDatabaseFaultTests : IDisposable
     [InlineData(SdCardSessionImporter.BatchSize)]
     public async Task A_refused_batch_of_a_csv_keeps_the_batches_before_it(int refusedReading)
     {
-        Execute($"CREATE TRIGGER t BEFORE INSERT ON Samples WHEN NEW.Value = {refusedReading} {Refuse}");
+        RefuseSamples(after: refusedReading);
         var path = Path.Combine(_directory, "export.csv");
         var start = new DateTimeOffset(2026, 12, 22, 10, 15, 0, TimeSpan.Zero);
         File.WriteAllLines(path, ["Time,AI0 (V)", .. Enumerable.Range(0, refusedReading + 5).Select(i => $"{start.AddSeconds(i):O},{i}")]);
@@ -146,7 +148,7 @@ public sealed class ImportDatabaseFaultTests : IDisposable
     [InlineData(false)]
     public async Task A_refused_batch_takes_its_marks_with_it(bool rawCounts)
     {
-        Execute($"CREATE TRIGGER t BEFORE INSERT ON Samples {Refuse}");
+        RefuseSamples();
         Execute($"CREATE TRIGGER u BEFORE DELETE ON Sessions {Refuse}");
 
         await Assert.ThrowsAnyAsync<Exception>(() => ImportLog(
@@ -272,6 +274,12 @@ public sealed class ImportDatabaseFaultTests : IDisposable
         context.Database.ExecuteSqlRaw(sql);
     }
 
+    private void RefuseSamples(int after = 0)
+    {
+        using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
+        context.RefuseSamples(after);
+    }
+
     private List<LoggingSession> Sessions()
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
@@ -287,6 +295,6 @@ public sealed class ImportDatabaseFaultTests : IDisposable
     private int SampleCount()
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return context.Samples.Count();
+        return context.AllSamples().Count;
     }
 }

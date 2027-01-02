@@ -153,7 +153,7 @@ folder in the local application data of the user.
 | File | Owner |
 | --- | --- |
 | `DAQiFiDatabase.db` | `LoggingContext`, `DatabaseMigrator`, `SessionDataRepository` |
-| `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings |
+| `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings, the inputs that were on |
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
 | `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json`, `Assistant.json` | the class with the same purpose |
@@ -260,7 +260,7 @@ missing part is there:
 | Start, stop and record; the logging mode | `LoggingRun`, `LoggingDevices`, `LoggingManager`, `MobileShellViewModel`; what the phone says about a recording: `RecordingResultNotice`; its sample count: `StreamSampleCounter` |
 | The sample rate and the limits of the board | `StreamRate`; `DaqifiSettings` keeps the last rate of each board |
 | Channel settings and scaling | `ChannelsPaneViewModel`, `AbstractChannel`, `ScaleExpressionReader` |
-| The setups for applications, such as the freezer monitor | `SetupLibrary`, `ApplicationSetup` (the file), `SetupsViewModel`, `SetupsView`. Read [the rules](application-setups.md) |
+| The setups for applications, such as the freezer monitor | `SetupLibrary`, `ApplicationSetup` (the file), `SetupsViewModel`, `SetupPlan` (what it changes), `SetupsView`. Read [the rules](application-setups.md) |
 | The sensor setup, which writes the scale expression and the unit | `SensorKind` (the formulas), `SensorSetupViewModel`, `SensorSetupView` |
 | Digital outputs and PWM | `DigitalOutputs`, `DigitalChannel` |
 | Analog outputs (Nyquist 3) | `AnalogOutputViewModel`, `AnalogOutputsView`, `AbstractStreamingDevice.SetAnalogOutput` |

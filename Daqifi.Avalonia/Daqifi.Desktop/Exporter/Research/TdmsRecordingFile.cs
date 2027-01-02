@@ -33,7 +33,7 @@ internal sealed class TdmsRecordingFile : IResearchFile
             var group = TdmsFile.Node.Group(groups.Next(table.Label));
             group.Describe("device", table.Label);
             group.Describe("serial_number", table.Serial);
-            group.Describe("sample_rate_hz", table.RateHz);
+            if (table.RateHz is { } rate) { group.Describe("sample_rate_hz", rate); }
 
             var names = new UniqueNames(static n => n, " ({0})", StringComparer.OrdinalIgnoreCase);
             var time = group.Channel(names.Next(TIME));

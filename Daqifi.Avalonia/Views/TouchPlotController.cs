@@ -34,7 +34,7 @@ public sealed class TouchPlotController : PlotController
     internal static readonly IViewCommand<OxyTouchEventArgs> PanZoomTrackTouch =
         new DelegatePlotCommand<OxyTouchEventArgs>((view, controller, args) =>
             controller.AddTouchManipulator(view,
-                new PanZoomTrackerManipulator(view, controller is TouchPlotController { KeepsDataInView: true }),
+                new PanZoomTrackerManipulator(view, controller as TouchPlotController),
                 args));
 
     /// <summary>Show the nearest recorded sample while the mouse button is down.</summary>
@@ -56,6 +56,14 @@ public sealed class TouchPlotController : PlotController
     /// range there is the view and not the session, and the clamp would hold a drag at the view edge.
     /// </summary>
     public bool KeepsDataInView { get; set; } = true;
+
+    /// <summary>
+    /// True when the finger before the one that is down moved the plot. Two quick flicks start in one place within the
+    /// time of a double tap, and Avalonia raises DoubleTapped for them too.
+    /// </summary>
+    internal bool LastTouchMoved { get; private set; }
+
+    private bool _hasMoved;
 
     /// <summary>
     /// Shows all of the data again (the double tap on the session plot): resets every axis to its full
@@ -191,18 +199,19 @@ public sealed class TouchPlotController : PlotController
     /// </summary>
     private sealed class PanZoomTrackerManipulator : TouchManipulator
     {
-        private readonly bool _keepDataInView;
+        private readonly TouchPlotController? _owner;
         private ScreenPoint _start;
         private bool _moving;
 
-        public PanZoomTrackerManipulator(IPlotView view, bool keepDataInView) : base(view)
+        public PanZoomTrackerManipulator(IPlotView view, TouchPlotController? owner) : base(view)
         {
-            _keepDataInView = keepDataInView;
+            _owner = owner;
         }
 
         public override void Started(OxyTouchEventArgs e)
         {
             _start = e.Position;
+            if (_owner is { } owner) { (owner.LastTouchMoved, owner._hasMoved) = (owner._hasMoved, false); }
             base.Started(e);
             ShowNearestSample(PlotView, LineNear(PlotView, e.Position), e.Position);
         }
@@ -220,13 +229,14 @@ public sealed class TouchPlotController : PlotController
                 }
 
                 _moving = true;
+                if (_owner is { } owner) { owner._hasMoved = true; }
                 // Pan from where the finger went down, so the plot does not stay the slop behind it.
                 if (!pinch) { e.DeltaTranslation = fromStart; }
             }
 
             base.Delta(e);
             PlotView.HideTracker();
-            if (!_keepDataInView) { return; }
+            if (_owner is not { KeepsDataInView: true }) { return; }
 
             KeepDataInView(XAxis);
             KeepDataInView(YAxis);

@@ -274,7 +274,7 @@ jobs:
           for rid in ${WINDOWS_RIDS}; do
             dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
               -c Release -r "${rid}" --self-contained true --no-restore \
-              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true -p:DaqifiPublishedBuild=true \
               -o "${RUNNER_TEMP}/publish/${rid}"
             test -f "${RUNNER_TEMP}/publish/${rid}/Daqifi.Avalonia.Desktop.exe"
           done
@@ -633,7 +633,7 @@ jobs:
           for rid in ${MACOS_RIDS}; do
             dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
               -c Release -r "${rid}" --self-contained true --no-restore \
-              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true -p:DaqifiPublishedBuild=true \
               -p:DaqifiMacBundleOutputDir="${RUNNER_TEMP}/bundle/${rid}" \
               -o "${RUNNER_TEMP}/publish/${rid}"
             macos="${RUNNER_TEMP}/bundle/${rid}/DAQiFi.app/Contents/MacOS"
@@ -889,3 +889,29 @@ jobs:
             exit 1
           fi
           gh release upload "${TAG}" "${RUNNER_TEMP}"/upload/* --clobber
+
+  # The last look at the draft as a whole. Each job above checks only its own files, and after
+  # publication GitHub lets nobody add or replace one.
+  draft-is-complete:
+    name: The draft has all its files
+    needs: [version, macos-release, linux-release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # others do not see a draft
+    env:
+      GH_REPO: ${{ github.repository }}
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.workflow_sha }} # the script of this workflow, also when it builds an older tag again
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      # A fault is an ::error:: line, and GitHub reads those from the log only.
+      - name: Check the files and the update feeds
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/check_release_files.py "${TAG}" | tee "${RUNNER_TEMP}/files.md"
+          cat "${RUNNER_TEMP}/files.md" >> "${GITHUB_STEP_SUMMARY}"

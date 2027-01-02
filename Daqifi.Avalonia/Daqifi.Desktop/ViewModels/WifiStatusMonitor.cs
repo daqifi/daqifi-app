@@ -402,7 +402,7 @@ public sealed class WifiStatusMonitor : ObservableObject, IDisposable
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
+            AppLogger.Instance.Warning(ex, $"Could not remember {device.LogName()} as a recent WiFi device.");
         }
     }
 

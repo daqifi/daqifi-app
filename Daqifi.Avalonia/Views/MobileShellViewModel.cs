@@ -692,8 +692,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private ChannelSetMemory? _channelSets;
 
     /// <summary>
-    /// Where the channel set of each board is kept when it leaves, for its next connect in this run
-    /// (#1200): the desktop's memory (#878), so a new shell after Back finds it too. A test sets its
+    /// Where the channel set of each board is kept when it starts and when it leaves, for its next
+    /// connect (#1200): the desktop's memory (#878), so a new shell after Back finds it too. A test sets its
     /// own.
     /// </summary>
     internal ChannelSetMemory ChannelSets
@@ -1036,6 +1036,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Select none");
     }
 
+    /// <summary>Says that the inputs of an earlier run of the app are on again, as Live Graph on the desktop does.</summary>
+    public RestoredInputsNotice RestoredInputs => ChannelSets.Restored;
+
+    /// <summary>The button of that notice: every input off, also one that is still on its way.</summary>
+    [RelayCommand]
+    private void StartClean()
+    {
+        OnChannelPickedByHand();
+        RestoredInputs.StartClean();
+    }
+
     /// <summary>Empties the picker and detaches each entry from its channel.</summary>
     private void ClearChannelToggles()
     {
@@ -1291,7 +1302,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         Status = $"Connecting to {label}…";
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect");
         await WaitForPendingReleaseAsync(endpoint);
         // The view went away during the wait (#763): open nothing for a shell nobody can see.
         if (_disposed) { return; }
@@ -1335,7 +1346,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            ReportFailure($"Mobile: the connect to {label} threw", ex);
+            ReportFailure($"Mobile: the connect threw", ex);
             Status = MobileFailureText.NoConnection(label, ex);
         }
     }
@@ -1369,7 +1380,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (_disposed)
         {
             AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect completed after the shell closed; releasing {device.Name}");
+                "device", $"Connect completed after the shell closed; releasing {device.LogName()}");
             ReleaseDevice(device);
             return;
         }
@@ -1433,7 +1444,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); }
-        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not list {device.Name} as connected"); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not list {device.LogName()} as connected"); }
         // A WiFi device is remembered so the next Scan also asks its address by unicast (#837).
         ConnectionManager.RememberWifiDevice(device, StreamingFrequencyMemory);
         TakeRequestedRateFromDevice(device);
@@ -1556,6 +1567,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndDeviceLogStopConfirmation();
+        RestoredInputs.Dismiss();
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
         if (_connectDefault.TryQueueStart(preview))
@@ -1878,7 +1890,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Refresh the Sentry device context: the tags were set at connect time, when no
             // channel was enabled yet, so daqifi.active_channels reported 0 on events raised
             // mid-stream (observed on DAQIFI-DESKTOP-21).
-            foreach (var board in boards) { ConnectionManager.TagEventsWith(board.Device); }
+            foreach (var board in boards)
+            {
+                ConnectionManager.TagEventsWith(board.Device);
+                // Here too: the system can end the app, and then no board leaves.
+                RememberChannelSet(board.Device);
+            }
         }
         Status = silent is not null ? (boards.Count > 1 ? $"{silent.Name} did not enter streaming." : "Device did not enter streaming.")
             : IsWaitingForFirstSample ? "Waiting for the first sample…"
@@ -1983,6 +2000,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         _runChannelCount = channelCount;
         IsLoggingToDevice = device.IsLoggingToSdCard;
+        if (IsLoggingToDevice) { RememberChannelSet(device); }
         Status = IsLoggingToDevice
             ? WithLoweredRate(
                 $"Logging {CountOf(channelCount, "channel")} @ {device.RunningStreamingFrequency} Hz to the device's SD card.",
@@ -2190,7 +2208,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {PrivateDetails.InMessage(name)}");
         try
         {
             // Off the UI thread, because a wedged transport must not stall the UI. A start still in
@@ -2204,7 +2222,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Mobile: {device.Name} did not reboot");
+            AppLogger.Instance.Warning(ex, $"Mobile: {device.LogName()} did not reboot");
             return AbstractStreamingDevice.RebootRefused;
         }
 
@@ -2321,7 +2339,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         StopStorageMonitor();
         _recordingStartedDuringStream = false;
         IsRecording = false;
-        _result.Save(Recorder, earlyEnd);
+        _result.Save(Recorder, earlyEnd, string.Join(" ", _missingBoards.Select(board => board.Short)));
     }
 
     /// <inheritdoc cref="RecordingResultNotice.SaveTask"/>
@@ -2841,7 +2859,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (lost != null) { ReleaseDevice(lost); }
 
         AppLogger.Instance.AddBreadcrumb(
-            "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
+            "device", $"Connection lost: {PrivateDetails.InMessage(name)}", BreadcrumbLevel.Error);
         Status = _lostConnectionStatus;
     }
 
@@ -2937,7 +2955,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var device = _connected;
         if (device == null) { return; }
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {PrivateDetails.InMessage(name)}");
 
         // Before the end of a start, nobody knows if the device records. The disconnect would end that recording.
         if (!_deviceLogStart.IsCompleted)
@@ -2948,6 +2966,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             device.MayRetrySdCardLog = true;
         }
 
+        string? faultOfLog = null;
         if (IsLoggingToDevice)
         {
             var answer = await TakeOverQuestionOverlay.ShowChoiceAsync(
@@ -2956,11 +2975,18 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // The cable can come out while the question is open.
             if (answer == ConfirmChoice.Cancel || _disposed || !ReferenceEquals(_connected, device)) { return; }
             device.KeepsSdCardLogOnDisconnect = answer == ConfirmChoice.Affirmative;
+            if (!device.KeepsSdCardLogOnDisconnect)
+            {
+                Status = DaqifiViewModel.StoppingSdCardLogNotice;
+                faultOfLog = await DaqifiViewModel.EndSdCardLogBeforeDisconnectAsync(device);
+                if (_disposed || !ReferenceEquals(_connected, device)) { return; }
+            }
         }
 
         if (HasSeveralBoards && BoardOf(device) is { } board)
         {
             DisconnectOneOfSeveral(board);
+            if (faultOfLog is not null) { Status = $"Disconnected from {name}. {faultOfLog}"; }
             return;
         }
 
@@ -2972,6 +2998,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         ReleaseDevice(device);
 
         Status = keepsLog ? DisconnectDuringCardLogQuestion.KeptStatus(name)
+            : faultOfLog is not null ? $"Disconnected from {name}. {faultOfLog}"
             : Devices.Count > 0
             ? $"Disconnected from {name}. Tap a device to connect again."
             : $"Disconnected from {name}. Tap Scan to find devices.";
@@ -3038,8 +3065,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// Records the set of <paramref name="device"/> as it leaves, so its next connect in this run
-    /// turns the same inputs on (#1200). The set is the channels' own active state, which the picker
+    /// Records the set of <paramref name="device"/> as a run starts and as it leaves, so its next
+    /// connect turns the same inputs on (#1200). The set is the channels' own active state, which the picker
     /// and the Channels tab both change, plus the inputs the connect default asked for that Core has
     /// not turned on yet: a board that drops while Core holds them keeps them.
     /// </summary>
@@ -3061,7 +3088,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.Name}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
         }
     }
 
@@ -3093,7 +3120,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var manager = ConnectionManager.Instance;
         if (manager.ConnectedDevices.Any(listed => ReferenceEquals(listed, device))) { manager.ReleaseChannels(device); }
         try { manager.UnregisterConnectedDevice(device); }
-        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.LogName()} from the connected devices"); }
 
         var key = EndpointKey(device);
         var start = _deviceStart;
@@ -3109,7 +3136,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             }
             catch (Exception ex)
             {
-                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.Name} failed");
+                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.LogName()} failed");
             }
         });
         PendingDeviceReleases.Process.Add(key, close);

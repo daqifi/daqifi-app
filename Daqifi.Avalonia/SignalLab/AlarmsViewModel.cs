@@ -4,6 +4,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Daqifi.Desktop.Channel;
 using Daqifi.SignalLab.Analysis;
 
 namespace Daqifi.SignalLab;
@@ -30,8 +31,17 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     /// <summary>The unit of the signal that was there last. The notice stays after the channel is off.</summary>
     private string _lastUnit = string.Empty;
 
+    /// <summary>The device of the signal that was there last. The notice of a board that is gone must not look like one of another board.</summary>
+    private (string Serial, string Text)? _lastDevice;
+
+    /// <summary>That signal had its device in its name.</summary>
+    private bool _wasDeviceNamed;
+
+    /// <summary>The serial numbers of the devices that are there.</summary>
+    private IReadOnlyCollection<string> _devices = [];
+
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsOn), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    [NotifyPropertyChangedFor(nameof(IsOn), nameof(FullName), nameof(Limit), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private AlarmDefinition _definition = definition;
 
     [ObservableProperty]
@@ -40,7 +50,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     /// <summary>The signal that it looks at, or null while the channel is off.</summary>
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(Name), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
+    [NotifyPropertyChangedFor(nameof(Name), nameof(FullName), nameof(Color), nameof(Limit), nameof(IsWaiting), nameof(Title), nameof(ToolTipText), nameof(Row), nameof(RowName))]
     private LabSignal? _signal;
 
     /// <summary>An error stopped it, so it looks at nothing.</summary>
@@ -84,6 +94,10 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
 
     public string Name => Signal?.Name ?? Definition.Name;
 
+    /// <summary>The name with the device, while more than one is there: "AI0 on Nyquist 1 E898".</summary>
+    public string FullName => Signal?.FullName
+        ?? (_lastDevice is { } last && (_wasDeviceNamed || _devices.Any(d => d != last.Serial)) ? $"{Definition.Name} on {last.Text}" : Definition.Name);
+
     public IBrush Color => Signal?.Color ?? Brushes.Transparent;
 
     /// <summary>The channel is off, so the alarm waits for it.</summary>
@@ -101,7 +115,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public string Row => WhyNot.Length == 0 ? LimitAndActions : $"{LimitAndActions}  ·  {WhyNot}";
 
     /// <summary>The row for a screen reader.</summary>
-    public string RowName => $"Alarm: {Name} {LimitInText}, {(Actions.Length == 0 ? "" : $"{Actions}, ")}{(WhyNot.Length == 0 ? "on" : WhyNot)}";
+    public string RowName => $"Alarm: {FullName} {LimitInText}, {(Actions.Length == 0 ? "" : $"{Actions}, ")}{(WhyNot.Length == 0 ? "on" : WhyNot)}";
 
     public bool IsActive => State.IsActive;
 
@@ -112,7 +126,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
     public bool IsShown => State.Count > _seen;
 
     /// <summary>The line of the notice.</summary>
-    public string Title => $"{Name} {(IsActive ? "is" : "was")} {LimitInText}";
+    public string Title => $"{FullName} {(IsActive ? "is" : "was")} {LimitInText}";
 
     public string Detail
     {
@@ -126,7 +140,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         }
     }
 
-    public string ToolTipText => $"Alarm: {Name} {LimitInText}{(Actions.Length == 0 ? "" : $": {Actions}")}\n"
+    public string ToolTipText => $"Alarm: {FullName} {LimitInText}{(Actions.Length == 0 ? "" : $": {Actions}")}\n"
         + (HasFailed ? "It stopped because of an error. Turn it off and on again." : IsWaiting ? "It waits: the channel is off." : IsOn ? "Click to turn it off" : "It is off. Click to turn it on");
 
     /// <summary>Keeps the name that the channel has now, for the time when the channel is off.</summary>
@@ -136,6 +150,7 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         if (Signal is not { } signal || signal.Name == Definition.Name) { return false; }
         Definition = Definition with { Name = signal.Name };
         OnPropertyChanged(nameof(Name));
+        OnPropertyChanged(nameof(FullName));
         return true;
     }
 
@@ -190,7 +205,20 @@ public sealed partial class AlarmViewModel(AlarmDefinition definition) : Observa
         State = AlarmState.Quiet;
     }
 
-    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue) => _lastUnit = oldValue?.Unit ?? _lastUnit;
+    partial void OnSignalChanging(LabSignal? oldValue, LabSignal? newValue)
+    {
+        if (oldValue is null) { return; }
+        _lastUnit = oldValue.Unit;
+        _wasDeviceNamed = oldValue.NamesDevice;
+        _lastDevice = oldValue.Source is IChannel channel ? (channel.DeviceSerialNo, SignalLabViewModel.LabelOf(channel).Text) : null;
+    }
+
+    /// <summary>Other devices are there now, so the signal can have its device in its name, or no longer.</summary>
+    internal void TakeDevices(IReadOnlyCollection<string> serials)
+    {
+        _devices = serials;
+        foreach (var name in (string[])[nameof(FullName), nameof(Title), nameof(RowName), nameof(ToolTipText)]) { OnPropertyChanged(name); }
+    }
 
     private string Written(double value) => LabFormat.Value(value, Signal?.Unit ?? _lastUnit);
 }
@@ -360,6 +388,11 @@ public sealed partial class AlarmsViewModel(SignalLabEngine engine, ObservableCo
     internal void TakeNames()
     {
         if (Alarms.Count(a => a.TakeName()) > 0) { Changed?.Invoke(); }
+    }
+
+    internal void TakeDevices(IReadOnlyCollection<string> serials)
+    {
+        foreach (var alarm in Alarms) { alarm.TakeDevices(serials); }
     }
 
     /// <summary>The stream stopped: a signal without samples is not past its limit now.</summary>

@@ -33,7 +33,27 @@ public sealed class ChannelRangeReader(IDbContextFactory<LoggingContext> context
     public ChannelSamples? Read(
         LoggingSession session, string deviceSerialNo, string channelName, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
     {
-        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(most);
+        ChannelSamples? samples = null;
+        ReadPages(session, deviceSerialNo, channelName, fromTicks, toTicks, most, most, page => { samples = page; return false; }, cancellationToken);
+        return samples;
+    }
+
+    /// <summary>
+    /// Gives the samples of the range to <paramref name="take"/> in pages, until it gives false. The list of the chunks of the
+    /// recording is read one time and not for each page: in a recording of a day, that list took most of the time. All the
+    /// pages are of one snapshot, so they are complete also when the recording is deleted meanwhile. Not on the UI thread.
+    /// </summary>
+    /// <param name="first">The most samples in the first page.</param>
+    /// <param name="next">The most samples in each other page.</param>
+    /// <param name="take">Gets one page or more. Only a range without samples gives an empty one.</param>
+    /// <returns>False when the recording was deleted. Then there is no page.</returns>
+    /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled.</exception>
+    public bool ReadPages(
+        LoggingSession session, string deviceSerialNo, string channelName, long fromTicks, long toTicks, int first, int next,
+        Func<ChannelSamples, bool> take, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(first);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(next);
         using var context = contexts.CreateDbContext();
         using var stop = new LoggingSessionSampleSource.StopQueryOnCancel(context, cancellationToken);
         try
@@ -42,11 +62,20 @@ public sealed class ChannelRangeReader(IDbContextFactory<LoggingContext> context
             var connection = (SqliteConnection)context.Database.GetDbConnection();
             // A delete removes the recording first and its samples later, and its number is used again.
             using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, session.ID, session.RecordingId);
-            if (snapshot is null) { return null; }
+            if (snapshot is null) { return false; }
             using var chunked = ChunkedSession.TryOpen(connection, session.ID);
-            return chunked is not null
-                ? chunked.ReadChannel(deviceSerialNo, channelName, fromTicks, toTicks, most, cancellationToken)
-                : ReadRows(connection, session.ID, deviceSerialNo, channelName, fromTicks, toTicks, most, cancellationToken);
+            // The next page starts at the time of the last sample, because more samples can have that time. It leaves out the ones that it had.
+            var (size, known) = (first, 0);
+            while (true)
+            {
+                var page = chunked is not null
+                    ? chunked.ReadChannel(deviceSerialNo, channelName, fromTicks, toTicks, size + known, cancellationToken)
+                    : ReadRows(connection, session.ID, deviceSerialNo, channelName, fromTicks, toTicks, size + known, cancellationToken);
+                if (!take(known == 0 ? page : new ChannelSamples(page.Ticks[known..], page.Values[known..], page.IsCut)) || !page.IsCut) { return true; }
+                fromTicks = page.Ticks[^1];
+                known = page.Ticks.Length - Array.IndexOf(page.Ticks, fromTicks);
+                size = next;
+            }
         }
         catch (SqliteException ex) when (cancellationToken.IsCancellationRequested)
         {

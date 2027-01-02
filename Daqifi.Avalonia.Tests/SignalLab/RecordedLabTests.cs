@@ -282,9 +282,9 @@ public sealed class RecordedLabTests : IDisposable
         Assert.True(cut.IsCut);
     }
 
-    /// <summary>A capture at the first sample asks for two samples to know the interval. A gap there must not cost a query for each few values.</summary>
+    /// <summary>A capture at the first sample asks for two samples to know the interval. A gap there must not hide the next one.</summary>
     [Fact]
-    public void Database_ReadsFewSamplesAcrossALongGap_WithFewQueries()
+    public void Database_ReadsFewSamplesAcrossALongGap()
     {
         var path = Path.Combine(_folder, "DAQiFiDatabase.db");
         Seed(path);
@@ -303,7 +303,7 @@ public sealed class RecordedLabTests : IDisposable
         var samples = recording.Read(key, T0, long.MaxValue, 2, CancellationToken.None)!;
         Assert.Equal([0, 30_001], samples.Values);
         Assert.True(samples.IsCut);
-        Assert.Equal(2, contexts.Count);
+        Assert.Equal(1, contexts.Count);
         samples = recording.Read(key, T0, long.MaxValue, int.MaxValue, CancellationToken.None)!;
         Assert.Equal([0, 30_001, 30_002], samples.Values);
         Assert.False(samples.IsCut);
@@ -362,10 +362,13 @@ public sealed class RecordedLabTests : IDisposable
         var path = Path.Combine(_folder, "DAQiFiDatabase.db");
         Seed(path);
         Add(path, 140_001, $"{T0} + i * 10");
-        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), TestDatabase.Contexts(path));
+        var contexts = new CountedContexts(TestDatabase.Contexts(path));
+        var recording = new DatabaseRecording(new LoggingSession(1, "Session").AsStored(path), contexts);
         var taken = new List<RecordedSamples>();
         Assert.True(recording.ReadAll(new SignalKey("SN1", "AI5"), T0, T0 + count * 10L - 1, taken.Add, CancellationToken.None));
         Assert.Equal(blocks, taken.Count);
+        // To open a recording of a day takes longer than to read a block of it.
+        Assert.Equal(1, contexts.Count);
         Assert.Equal(Enumerable.Range(0, count).Select(i => (double)i), taken.SelectMany(b => b.Values));
         Assert.Equal(Enumerable.Range(0, count).Select(i => T0 + i * 10L), taken.SelectMany(b => b.Ticks));
     }
@@ -406,6 +409,29 @@ public sealed class RecordedLabTests : IDisposable
         lab.SetRange(T0, T0 + TimeSpan.TicksPerSecond);
         await lab.Work;
         Assert.Contains("not in the app any more", lab.Spectrum.Message);
+    }
+
+    /// <summary>With too little memory, the same part fails again, and a shorter one works.</summary>
+    [Fact]
+    public async Task Lab_SaysToZoomIn_WhenTheMemoryIsNotEnough()
+    {
+        var recording = new ArrayRecording(new double[10_000]) { Failure = new OutOfMemoryException() };
+        var lab = Lab(recording);
+        lab.IsOpen = true;
+        lab.SetRange(T0, T0 + 10 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Contains("not enough memory", lab.Spectrum.Message);
+        Assert.Contains("zoom in to a shorter time", lab.Spectrum.Message);
+
+        recording.Failure = new IOException("The disk could not be read.");
+        lab.SetRange(T0, T0 + 9 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.Contains("could not be read", lab.Spectrum.Message);
+
+        recording.Failure = null;
+        lab.SetRange(T0, T0 + 8 * TimeSpan.TicksPerSecond);
+        await lab.Work;
+        Assert.True(lab.Spectrum.HasResult);
     }
 
     /// <summary>The value at the end is in no other place. It must come when the user zooms in on the end, as the text says.</summary>

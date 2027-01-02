@@ -24,6 +24,9 @@ namespace Daqifi.Desktop.ViewModels;
 /// </remarks>
 public partial class DaqifiViewModel
 {
+    /// <summary>The notice above this one: the inputs of an earlier run of the app are on again. A start closes both.</summary>
+    public RestoredInputsNotice RestoredInputs => ConnectionManager.Instance.ChannelSets.Restored;
+
     /// <summary>The notice when a recording stopped before its first sample.</summary>
     internal const string NoSamplesRecordedNotice = "No samples arrived, so no session was saved.";
 
@@ -189,7 +192,8 @@ public partial class DaqifiViewModel
         RecordingOutcomeDevice = null;
         IsRecordingOutcomeWarning = warning;
         RecordingOutcome = text;
-        _appLogger.Information($"Recording notice: {text}");
+        Common.Loggers.PrivateDetails.Hide(session?.Name, "<session>");
+        _appLogger.Information($"Recording notice: {Common.Loggers.PrivateDetails.InText(text)}");
     }
 
     /// <summary>The notice's close button; also called when the next run starts.</summary>

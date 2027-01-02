@@ -73,6 +73,13 @@ internal sealed class ShellTestDevice : AbstractStreamingDevice, Daqifi.Desktop.
 
     public void AttachCore(DaqifiStreamingDevice coreDevice) => CoreDevice = coreDevice;
 
+    /// <summary>Takes the frames of the Core device too, as a connect does.</summary>
+    public void ListenTo(DaqifiStreamingDevice coreDevice)
+    {
+        InitializeProtocolHandler();
+        SubscribeCoreDeviceEvents(coreDevice);
+    }
+
     /// <summary>Raises a change of <paramref name="propertyName"/>, as the device does when its state moves.</summary>
     public void RaisePropertyChanged(string propertyName) => OnPropertyChanged(propertyName);
 

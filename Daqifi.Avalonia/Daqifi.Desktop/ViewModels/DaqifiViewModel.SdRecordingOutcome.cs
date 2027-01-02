@@ -20,6 +20,11 @@ public partial class DaqifiViewModel
         "The device did not confirm that the log on the SD card is closed. " +
         "To check it, open Logged Data, DAQiFi SD CARD.";
 
+    /// <summary><see cref="SdCardNotConfirmedNotice"/> after a disconnect.</summary>
+    internal const string SdCardNotConfirmedOnDisconnectNotice =
+        "The device did not confirm that the log on the SD card is closed. " +
+        "To check it, connect the device again, then open Logged Data, DAQiFi SD CARD.";
+
     /// <summary>What the notice says when OPEN is pressed and the device that recorded is gone.</summary>
     internal const string SdCardDeviceGoneNotice =
         "The device that recorded is not connected. Connect it, then open its SD card logs.";
@@ -71,7 +76,7 @@ public partial class DaqifiViewModel
 
             SetRecordingOutcome(
                 !confirmed ? SdCardNotConfirmedNotice
-                : shortLog is { } log ? ShortSdCardLogNotice(log.Log, closed.Devices.Count > 1 ? log.Device.DeviceDisplayName : null)
+                : shortLog is { } log ? ShortSdCardLogNotice(log.Log, closed.Devices.Count > 1 ? DeviceLabels.For(log.Device) : null)
                 : SdCardLogStoppedNotice(closed.Devices.Count, closed.Duration),
                 warning: !confirmed || shortLog is not null,
                 session: null);
@@ -100,9 +105,10 @@ public partial class DaqifiViewModel
     /// does not say whose log it counted. A log with gaps gets its own sentence. See <see cref="SdLogRun"/>.
     /// </summary>
     /// <param name="device">Its name, when more than one device logged.</param>
-    internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null)
+    /// <param name="disconnected">Whether the device must be connected again before its card can be read.</param>
+    internal static string ShortSdCardLogNotice(ShortSdLog log, string? device = null, bool disconnected = false)
     {
-        const string where = "open Logged Data, DAQiFi SD CARD.";
+        var where = disconnected ? "connect the device again, then open Logged Data, DAQiFi SD CARD." : "open Logged Data, DAQiFi SD CARD.";
         if (log.Loss is { } loss)
         {
             const string next = "If this happens again, record with Stream to App.";
@@ -124,6 +130,24 @@ public partial class DaqifiViewModel
               $"free space. To get the log, {where}"
             : $"The log on the SD card{(device is null ? "" : $" of {device}")} can be shorter than the recording: another program used the " +
               $"device during that time, or the device could not write to the card. To check it, {where}";
+    }
+
+    /// <summary>
+    /// Ends the log of <paramref name="device"/> for a disconnect, and asks the device about it while it still can answer.
+    /// Without the question, a disconnect ended a log with gaps and said nothing. Never throws.
+    /// </summary>
+    /// <returns>What is wrong with the log, or null when it is complete.</returns>
+    internal static async Task<string?> EndSdCardLogBeforeDisconnectAsync(AbstractStreamingDevice device)
+    {
+        // A refused stop: the disconnect tries it again, and the device does not confirm it.
+        try { device.StopSdCardLogging(); }
+        catch (Exception) { return SdCardNotConfirmedOnDisconnectNotice; }
+
+        if (!await device.ConfirmSdCardLoggingStoppedAsync(CancellationToken.None)) { return SdCardNotConfirmedOnDisconnectNotice; }
+
+        return await device.FindShortSdLogAsync(CancellationToken.None) is { } log
+            ? ShortSdCardLogNotice(log, disconnected: true)
+            : null;
     }
 
     /// <summary>

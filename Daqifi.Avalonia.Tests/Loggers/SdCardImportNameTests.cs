@@ -62,7 +62,7 @@ public sealed class SdCardImportNameTests : IDisposable
         Assert.Equal(expected, list.OrderBy(c => c.Name, StringComparer.Ordinal));
         Assert.Equal(
             expected.Select(c => c.Name),
-            context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == result.Session.ID)
+            context.SamplesOf(result.Session.ID)
                 .Select(s => s.ChannelName).Distinct().AsEnumerable().Order(StringComparer.Ordinal));
         Assert.Equal(string.Empty, result.OutcomeGuidance);
     }
@@ -146,7 +146,7 @@ public sealed class SdCardImportNameTests : IDisposable
     private Dictionary<string, string> ColoursOf(SdCardImportResult result)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == result.Session.ID)
+        return context.SamplesOf(result.Session.ID)
             .Select(s => new { s.ChannelName, s.Color }).Distinct().ToDictionary(s => s.ChannelName, s => s.Color);
     }
 

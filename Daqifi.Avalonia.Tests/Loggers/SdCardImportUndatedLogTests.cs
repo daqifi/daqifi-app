@@ -124,7 +124,7 @@ public sealed class SdCardImportUndatedLogTests : IDisposable
         _guidance = result.OutcomeGuidance;
 
         using var context = Factory().CreateDbContext();
-        var times = context.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+        var times = context.SamplesOf(result.Session.ID)
             .OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks).ToList();
         return (context.Sessions.Single(s => s.ID == result.Session.ID), [.. times.Select(t => new DateTime(t))]);
     }

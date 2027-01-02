@@ -284,7 +284,7 @@ device RID first (see the stamp trap below):
            Daqifi.Avalonia.iOS/obj/Release/net10.0-ios/ios-arm64
     ~/.dotnet/dotnet restore Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj
     ~/.dotnet/dotnet publish Daqifi.Avalonia.iOS/Daqifi.Avalonia.iOS.csproj \
-      -c Release -r ios-arm64 --no-restore \
+      -c Release -r ios-arm64 --no-restore -p:DaqifiPublishedBuild=true \
       -p:CodesignKey=<SHA-1 of the Apple Distribution certificate> \
       "-p:CodesignProvision=DAQiFi App Store"
 

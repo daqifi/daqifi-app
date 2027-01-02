@@ -96,7 +96,7 @@ public sealed class SdCardImportSampleRateTests : IDisposable
     private Dictionary<(string Serial, string Channel), List<DataPoint>> StoredPoints(int sessionId)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == sessionId)
+        return context.SamplesOf(sessionId)
             .OrderBy(s => s.TimestampTicks).ToList()
             .GroupBy(s => (s.DeviceSerialNo, s.ChannelName))
             .ToDictionary(

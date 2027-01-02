@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Tests.Loggers;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop;
@@ -61,7 +62,7 @@ public sealed class FailedImportInListTests : IDisposable
     {
         foreach (var pane in _open) { pane.Dispose(); }
         if (_device != null) { ConnectionManager.Instance.UnregisterConnectedDevice(_device); }
-        Execute($"DROP TRIGGER IF EXISTS {_trigger}");
+        Execute($"DROP TRIGGER IF EXISTS {_trigger}; DROP TRIGGER IF EXISTS {_trigger}InRows;");
 
         // The app's own database is the store here, so a test takes its sessions out again.
         var repository = new SessionDataRepository(Contexts, new RecordingAppLogger());
@@ -314,7 +315,7 @@ public sealed class FailedImportInListTests : IDisposable
         Assert.True(session.IsIncompleteImport);
         Assert.Equal(duration, session.DurationDisplay);
         using var context = Contexts.CreateDbContext();
-        Assert.Equal(samples, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+        Assert.Equal(samples, context.SamplesOf(session.ID).Count);
         var row = context.Sessions.AsNoTracking().Single(s => s.ID == session.ID);
         Assert.Equal((SessionStatus.ImportFailed, session.RecordingId, samples), (row.Status, row.RecordingId, row.SampleCount));
     }
@@ -339,10 +340,11 @@ public sealed class FailedImportInListTests : IDisposable
         context.Database.ExecuteSqlRaw(sql);
     }
 
-    private void RefuseSamplesAfterTheFirstBatch() => Execute(
-        $"CREATE TRIGGER {_trigger} BEFORE INSERT ON Samples " +
-        $"WHEN (SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = NEW.LoggingSessionID) >= {SdCardSessionImporter.BatchSize} " +
-        "BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+    private void RefuseSamplesAfterTheFirstBatch()
+    {
+        using var context = Contexts.CreateDbContext();
+        context.RefuseSamples(after: SdCardSessionImporter.BatchSize, _trigger);
+    }
 
     private Task<DeviceLogsViewModel> Pane(params (string Name, Func<string> Content)[] files) => Pane(null, files);
 

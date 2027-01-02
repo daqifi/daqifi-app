@@ -599,6 +599,20 @@
                                 <Border Classes="drawerSection">
                                     <local:AssistantSettingsView DataContext="{Binding Assistant}"/>
                                 </Border>
+                                <!-- APP LOG section: messages send the user to the app log, and support asks
+                                     for it. Nothing is sent from here: it saves a file. -->
+                                <Border Classes="drawerSection">
+                                <StackPanel>
+                                <TextBlock Text="APP LOG" Classes="drawerSectionLabel"/>
+                                <TextBlock Text="What the app did, for DAQiFi support. Saving it sends nothing. It can contain the names of your devices, files and networks."
+                                           Classes="appSettingsHelpText"/>
+                                <Button Content="Save app log…"
+                                        Command="{Binding AppSettings.SaveAppLogCommand}"
+                                        Theme="{StaticResource PillButton}"
+                                        Margin="0,10,0,0"
+                                        Cursor="Hand"/>
+                                </StackPanel>
+                                </Border>
 
                                 <!-- ADVANCED section (#1121): debug mode, for support use. It was a
                                      DEBUG toggle in the top bar, beside Settings and Help, which

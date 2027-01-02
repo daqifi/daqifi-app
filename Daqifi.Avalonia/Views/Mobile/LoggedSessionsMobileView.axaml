@@ -21,6 +21,9 @@
        StorageMobileView's ctor, hands this view a new LoggedSessionsMobileViewModel. Neither item
        template declares anything: their scopes are inferred from Sessions and ViewerChannels, and
        the row buttons' $parent[ItemsControl].DataContext reaches back out to the view model. -->
+  <mobile:LoggedSessionsMobileView.IsLabOpen>
+    <Binding Path="Lab.IsOpen" FallbackValue="False" />
+  </mobile:LoggedSessionsMobileView.IsLabOpen>
   <mobile:LoggedSessionsMobileView.IsTypingLimit>
     <MultiBinding Converter="{x:Static BoolConverters.And}">
       <Binding Path="(mobile:KeyboardState.IsOpen)" RelativeSource="{RelativeSource Self}" />

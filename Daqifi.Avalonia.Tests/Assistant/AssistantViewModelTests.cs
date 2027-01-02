@@ -29,7 +29,9 @@ public sealed class AssistantViewModelTests : IDisposable
         try { Directory.Delete(_directory, recursive: true); } catch { /* best-effort cleanup */ }
     }
 
-    private AssistantViewModel Create() => new(_shell, _directory, new RecordingAppLogger()) { UiThread = new TestUiThread { PostTo = run => run() } };
+    private readonly RecordingAppLogger _log = new();
+
+    private AssistantViewModel Create() => new(_shell, _directory, _log) { UiThread = new TestUiThread { PostTo = run => run() } };
 
     private AssistantLink Link() => new(AssistantEndpoint.NameFor(_directory), () => "Claude");
 
@@ -207,10 +209,11 @@ public sealed class AssistantViewModelTests : IDisposable
     [Fact]
     public async Task An_error_of_the_app_is_a_failure_without_its_details()
     {
-        var status = (ActionStatus)await _assistant.RunWorkAsync("Break", _ => throw new InvalidOperationException("secret"), default);
+        var status = (ActionStatus)await _assistant.RunWorkAsync("Run the test Patient Smith", _ => throw new InvalidOperationException("secret"), default);
 
         Assert.Equal(ActionState.Failed, status.State);
         Assert.DoesNotContain("secret", status.Message);
+        Assert.DoesNotContain("Smith", Assert.Single(_log.Errors)); // it goes to Sentry
     }
 
     [Fact]

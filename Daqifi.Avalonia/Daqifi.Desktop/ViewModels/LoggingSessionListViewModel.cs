@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -222,7 +223,7 @@ public class LoggingSessionListViewModel
     public async Task DeleteSessionAsync(LoggingSession? session, bool isConfirmed = false)
     {
         const string failureTitle = "Delete Failed";
-        const string failureMessage = "The logging session could not be deleted. See the application log for details.";
+        const string failureMessage = "The logging session could not be deleted. " + AppLogSaver.Hint;
         const string replacedTitle = "Session Changed";
         const string replacedMessage = "This session was changed or deleted outside this list, so nothing was deleted. "
                                        + "The list now shows what is stored.";
@@ -476,13 +477,20 @@ public class LoggingSessionListViewModel
             }
             catch (Exception ex)
             {
-                _appLogger.Error(ex, "Failed to delete all logging sessions");
+                if (ex is DatabaseReplacementException { IsInUseElsewhere: true })
+                {
+                    _appLogger.Warning(ex, "The logging sessions were not deleted: another window uses the data");
+                }
+                else
+                {
+                    _appLogger.Error(ex, "Failed to delete all logging sessions");
+                }
 
                 // The migrator's own message is already written for a user and says what became of
                 // their data, so it is shown verbatim.
                 dialog = ("Delete Failed", ex is DatabaseReplacementException replacement
                     ? replacement.Message
-                    : "The logging sessions could not be deleted. See the application log for details.");
+                    : "The logging sessions could not be deleted. " + AppLogSaver.Hint);
             }
         }
         catch (Exception ex)

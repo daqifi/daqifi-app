@@ -79,10 +79,12 @@ If you change what the app sends, change that text, this section and the store a
 Your recordings stay on your computer, phone or tablet. There are no accounts, no ads and
 no tracking. The app sends error reports (via Sentry) so defects can be found and fixed.
 Each report carries a random ID for the installation and, if a Nyquist is connected, its
-serial number. The app does not add a name, email address or IP address, but a report
-includes the app's recent diagnostic messages, which can contain rejected readings and the
-names a user gave profiles or export files. Because of the ID, the App Store lists these
-reports as data linked to you. Crash reporting can be compiled out with `-p:SentryDsn=`.
+model and firmware version. The app does not add a name, email address or IP address. A report
+includes the app's recent diagnostic messages, which can contain rejected readings. The app
+takes file names, folders, network addresses, serial numbers and the names of devices out of
+them before it sends them (`PrivateDetails.cs`); the log on your computer keeps them. Because of
+the ID, the App Store lists these reports as data linked to you. Crash reporting can be compiled
+out with `-p:SentryDsn=`.
 The installed Windows, macOS and Linux apps also check GitHub for updates, and the desktop app checks GitHub for Nyquist firmware while a device is
 connected.
 

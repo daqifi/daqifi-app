@@ -8,13 +8,14 @@ namespace Daqifi.Desktop.Exporter;
 
 /// <summary>
 /// What the desktop Export dialog remembers from the last export that worked: the folder it wrote
-/// to, the timestamp format, and whether and by how much it averaged.
+/// to, the type of the file, the timestamp format, and whether and by how much it averaged.
 /// </summary>
 /// <param name="Folder">The folder the export wrote into. Can be gone by the time it is read.</param>
 /// <param name="RelativeTime">True for relative timestamps, false for absolute.</param>
 /// <param name="Average">True for "Average every N samples", false for "All samples".</param>
 /// <param name="AverageWindow">The N of "Average every N samples".</param>
-internal sealed record ExportChoices(string? Folder, bool RelativeTime, bool Average, int AverageWindow);
+/// <param name="FileType">The extension of the file type. Null in a file from an earlier version.</param>
+internal sealed record ExportChoices(string? Folder, bool RelativeTime, bool Average, int AverageWindow, string? FileType = null);
 
 /// <summary>
 /// Keeps <see cref="ExportChoices"/> in a small XML file in the app data folder, so the Export
@@ -47,7 +48,8 @@ internal sealed class ExportChoicesStore(string path)
                 string.IsNullOrWhiteSpace(folder) ? null : folder,
                 (bool?)root.Element(nameof(ExportChoices.RelativeTime)) ?? false,
                 (bool?)root.Element(nameof(ExportChoices.Average)) ?? false,
-                (int?)root.Element(nameof(ExportChoices.AverageWindow)) ?? 0);
+                (int?)root.Element(nameof(ExportChoices.AverageWindow)) ?? 0,
+                (string?)root.Element(nameof(ExportChoices.FileType)));
         }
         catch (Exception)
         {
@@ -66,7 +68,8 @@ internal sealed class ExportChoicesStore(string path)
                 new XElement(nameof(ExportChoices.Folder), choices.Folder ?? string.Empty),
                 new XElement(nameof(ExportChoices.RelativeTime), choices.RelativeTime),
                 new XElement(nameof(ExportChoices.Average), choices.Average),
-                new XElement(nameof(ExportChoices.AverageWindow), choices.AverageWindow));
+                new XElement(nameof(ExportChoices.AverageWindow), choices.AverageWindow),
+                choices.FileType is { } type ? new XElement(nameof(ExportChoices.FileType), type) : null);
             AppDataFile.WriteAtomically(path, root.Save);
         }
         catch (Exception ex)

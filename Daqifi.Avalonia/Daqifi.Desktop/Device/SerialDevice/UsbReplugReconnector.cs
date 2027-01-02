@@ -426,7 +426,7 @@ public sealed class UsbReplugReconnector
             ? $"{(_utcNow() - back).TotalMilliseconds:0} ms since the port was seen back"
             : "the port name never left the list";
         AppLogger.Instance.Information(
-            $"{DeviceLabels.For(device)} connected again on {watch.PortName} after its cable came back " +
+            $"{PrivateDetails.InMessage(DeviceLabels.For(device))} connected again on {watch.PortName} after its cable came back " +
             $"({portBack}; last discovery {identifyMs} ms, connect {connectMs} ms).");
         watch.OnReconnected(device);
     }

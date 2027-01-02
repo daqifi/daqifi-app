@@ -58,7 +58,7 @@ public sealed partial class AlarmSignalsViewModel(IAlarmSignaler? signaler = nul
 
     internal void Raise(AlarmViewModel alarm)
     {
-        if (alarm.IsOn) { Try(s => s.Raise(alarm, $"{alarm.Name} went {alarm.LimitInText}", $"At {alarm.State.RaisedAt:T}")); }
+        if (alarm.IsOn) { Try(s => s.Raise(alarm, $"{alarm.FullName} went {alarm.LimitInText}", $"At {alarm.State.RaisedAt:T}")); }
     }
 
     internal void Close(AlarmViewModel alarm) => Try(s => s.Close(alarm));

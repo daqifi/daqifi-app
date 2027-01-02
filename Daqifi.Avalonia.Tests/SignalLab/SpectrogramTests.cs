@@ -1,4 +1,5 @@
 using Daqifi.SignalLab.Analysis;
+using Daqifi.SignalLab.Views;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.SignalLab;
@@ -220,6 +221,42 @@ public class SpectrogramTests
 
             return lines;
         }
+    }
+
+    /// <summary>In a window of the usual size the picture has 66 rows for the 256 of the cells. A tone is one of these.</summary>
+    [Theory]
+    [InlineData(66, 300)]
+    [InlineData(256, 300)]
+    [InlineData(100, 7)]
+    public void SmallPicture_KeepsEachThinLine_AndAShortSound(int height, int width)
+    {
+        const int columns = 300;
+        var rows = Enumerable.Range(0, height).Select(y => (Spectrogram.Rows * (height - 1 - y) / height, Spectrogram.Rows * (height - y) / height - 1)).ToArray();
+        for (var tone = 0; tone < Spectrogram.Rows; tone++)
+        {
+            var cells = Enumerable.Repeat(-70f, columns * Spectrogram.Rows).ToArray();
+            for (var column = 150; column < columns; column++) { cells[column * Spectrogram.Rows + tone] = -17; }
+            cells[10 * Spectrogram.Rows + tone] = -5;
+            var picture = new float[width * height];
+
+            SpectrogramPlot.Shrink(cells, columns, rows, width, picture);
+
+            var line = Enumerable.Range(0, height).Single(y => picture[y * width + width - 1] == -17);
+            Assert.InRange(tone, rows[line].Item1, rows[line].Item2);
+            Assert.Equal(-5, picture[line * width + 10 * width / columns]);
+        }
+    }
+
+    [Fact]
+    public void SmallPicture_IsEmpty_OnlyWhereEachCellIs()
+    {
+        var cells = Enumerable.Repeat(float.NaN, 4 * Spectrogram.Rows).ToArray();
+        cells[3 * Spectrogram.Rows + 5] = -40;
+        var picture = new float[2];
+
+        SpectrogramPlot.Shrink(cells, 4, [(0, Spectrogram.Rows - 1)], 2, picture);
+
+        Assert.Equal([float.NaN, -40], picture);
     }
 
     [Fact]

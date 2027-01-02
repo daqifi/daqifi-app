@@ -97,10 +97,9 @@ Your recordings stay on your iPhone or iPad. There are no accounts, no
 ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
-connected, its serial number. The app does not add your name, email
-address or IP address. A report also includes the app's recent diagnostic
-messages, which can contain readings it rejected and names you gave
-profiles or export files.
+connected, its model and firmware version. The app does not add your name,
+email address or IP address. A report also includes the app's recent
+diagnostic messages, which can contain readings it rejected.
 
 SUPPORTED DEVICES
 Nyquist 1 (16 analog inputs, 16 digital I/O). Nyquist 2 and 3 share the same
@@ -112,7 +111,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1917 / 4000`
+`1886 / 4000`
 
 ### What changed from the Play copy
 
@@ -134,15 +133,14 @@ includes minimizing app crashes, while Play puts diagnosing crashes under **Anal
 |---|---|
 | Do you or your third-party partners collect data from this app? | Yes |
 | Data types | **Diagnostics → Crash Data**, **Diagnostics → Other Diagnostic Data** (Sentry crash reports and session health; `AutoSessionTracking = true`) and **Identifiers → Device ID** (Sentry's installation ID, see below) |
-| Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID, and a crash report made while streaming also carries the connected Nyquist's serial number (`MobileShellViewModel` → `AppLogger.SetDeviceContext`), which DAQiFi can match to an order. The app adds no name, email or IP address (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`), but names a user typed can appear in log messages (see below). |
+| Linked to the user's identity? | **Yes, for all three.** Apple counts data as linked when it is tied to the user through their device or other details. Every crash report and session update carries the same installation ID. Up to 4.3.0 a crash report made while streaming also carried the connected Nyquist's serial number, which DAQiFi can match to an order; `PrivateDetails` takes it out of newer versions. The app adds no name, email or IP address (`SendDefaultPii = false`; account names are scrubbed from events and breadcrumbs in `AppLogger`). |
 | Used for tracking? | No |
 | Purpose | App Functionality |
 
 A report includes the recent log messages (Sentry breadcrumbs) as well as the error. They can
 contain rejected readings (`AbstractChannel.TryScale` logs the input of each of the first scale
-results it rejects), a profile name (`ProfilesPaneViewModel` adds "Profile activated: <name>"), and
-an export file name (`StorageExportWriter` logs it when an export fails). These are collected
-only as part of a diagnostic report, so they are declared under **Other Diagnostic Data**, and
+results it rejects). Up to 4.3.0 they could also contain the name of a profile or an export file.
+These are collected only as part of a diagnostic report, so they are declared under **Other Diagnostic Data**, and
 the description says that they can occur instead of promising that a report never contains a
 reading.
 
@@ -157,7 +155,8 @@ app's storage. It sends this ID with each session update (the `did` field) and, 
 the same installation, so it is an identifier and must be declared. It is not used for tracking
 and it is not shared. Not sending it was considered and rejected on 2026-11-30: the app would
 have to clear the user ID in `BeforeSend`, turn off `AutoSessionTracking` (which removes the
-crash-free-session numbers) and drop the Nyquist serial number from crash reports. So the data
+crash-free-session numbers) and drop the Nyquist serial number from crash reports (done after
+4.3.0, but the ID stays). So the data
 is declared as linked, and the description and privacy policy describe the ID instead of
 calling the reports anonymous.
 

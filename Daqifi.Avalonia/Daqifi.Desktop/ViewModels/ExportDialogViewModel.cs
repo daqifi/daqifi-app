@@ -269,7 +269,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     /// Opens the dialog ready to export: the choices of the last export that worked, and a
     /// destination in the folder it wrote to. Without this the path box was empty and Export stayed
     /// disabled until the user pressed Browse, on every open, and the timestamp format and the
-    /// averaging went back to their defaults each time.
+    /// averaging went back to their defaults each time. So did the type of the file.
     /// </summary>
     /// <remarks>
     /// The folder is the remembered one if it still exists, else <paramref name="fallbackFolder"/>,
@@ -287,6 +287,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         var choices = store.Load();
         if (choices != null)
         {
+            // A web page is only for one session, and a newer version can know more types.
+            FileType = FileTypes.FirstOrDefault(type => type.Extension == choices.FileType) ?? ExportFileType.Csv;
             ExportRelativeTime = choices.RelativeTime;
             ExportAverageSelected = choices.Average;
             ExportAllSelected = !choices.Average;
@@ -307,7 +309,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         }
 
         var sessionId = _sessionsIds[0];
-        ExportFilePath = FreeCsvPath(folder, SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId)) ?? string.Empty;
+        var name = Path.ChangeExtension(SuggestedFileNames.SessionCsv(_sessionNameLookup(sessionId), sessionId), FileType.Extension);
+        ExportFilePath = FreeCsvPath(folder, name) ?? string.Empty;
     }
 
     /// <summary><paramref name="folder"/> if it is a full path to a folder that exists, else null.</summary>
@@ -399,7 +402,7 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
     private void RememberChoices()
     {
         _choicesStore?.Save(new ExportChoices(
-            _writesIntoFolder ? ExportFilePath : _baseFolder, ExportRelativeTime, ExportAverageSelected, AverageWindow));
+            _writesIntoFolder ? ExportFilePath : _baseFolder, ExportRelativeTime, ExportAverageSelected, AverageWindow, FileType.Extension));
     }
     #endregion
 
@@ -734,7 +737,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         // A file that appeared at the destination after the checks before the first write, which the
         // final move refused to replace. Said plainly, and not an error to report.
         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
-        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message;
+        var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message
+            ?? (ex as FileTooLongForDriveException)?.Message;
         if (formatMessage != null)
         {
             AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {formatMessage}");

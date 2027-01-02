@@ -71,6 +71,7 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
     internal void OpenForComparison(LoggingSession session, PlotModel model, bool isExact)
     {
         (_viewedSession, _viewerIsExact, _viewerMeans) = (session, isExact, null);
+        ForgetViewerDetail();
         _viewerTime = model.Axes.FirstOrDefault(axis => axis.Key == PlotModelFactory.TIME_AXIS_KEY);
         // The event is marked obsolete, but OxyPlot has no other one for a pan or a pinch, as in DatabaseLogger.
 #pragma warning disable CS0618
@@ -86,14 +87,14 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
         if (_viewerTime is { } time) { time.AxisChanged -= OnViewerTimeChanged; }
 #pragma warning restore CS0618
         (_viewedSession, _viewerTime, _viewerMeans) = (null, null, null);
+        ForgetViewerDetail();
     }
 
     private async void OnViewerTimeChanged(object? sender, AxisChangedEventArgs e)
     {
-        if (!Comparison.IsComparing) { return; }
         var move = ++_moves;
         await Task.Delay(MoveEnds);
-        OnUi(() => { if (move == _moves) { Comparison.RefreshChanges(); } });
+        OnUi(() => { if (move == _moves) { OnViewerSettled(); } });
     }
 
     UiThread IComparedPlot.UiThread => UiThread.App;
@@ -108,8 +109,9 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
 
     int IComparedPlot.Parts => VIEWER_PARTS;
 
-    // As the lines of the viewed session: a zoom reads nothing.
     int? IComparedPlot.Buckets => null;
+
+    int IComparedPlot.DetailParts => VIEWER_DETAIL_PARTS;
 
     bool IComparedPlot.IsReadingOpen => IsViewerRefining;
 
@@ -117,7 +119,7 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
 
     Func<CancellationToken, SessionDataRepository.SampleEnvelope?>? IComparedPlot.OpenReader(double from, double to, int parts)
     {
-        // The plot has the parts of the whole session, also after a zoom.
+        // The plot has the parts of the whole session, and after a zoom fewer parts of what shows than this wants.
         if (_viewerIsExact || _viewedSession is not { } session || _viewerOrigin is not { } origin || Repo() is not { } repository
             || ((IComparedPlot)this).OpenTime is not { } all || (to - from) / (all.To - all.From) * VIEWER_PARTS >= parts / 2)
         {
@@ -141,7 +143,8 @@ public partial class LoggedSessionsMobileViewModel : IComparedPlot
     VisibleRangeStats IComparedPlot.StatsOf(LoggedSeriesLegendItem item, double from, double to)
     {
         var stats = VisibleRangeStats.Compute(PointsOf(item), from, to, _viewerIsExact);
-        return stats.Count > 0 && _viewerMeans?.GetValueOrDefault((item.DeviceSerialNo, item.ChannelName)) is { } means
+        var parts = _viewerDetail is { } detail && detail.From <= from && detail.To >= to ? detail.Samples.Means : _viewerMeans;
+        return stats.Count > 0 && parts?.GetValueOrDefault((item.DeviceSerialNo, item.ChannelName)) is { } means
             ? stats with { Mean = PartMean.Over(means, from, to) ?? stats.Mean }
             : stats;
     }

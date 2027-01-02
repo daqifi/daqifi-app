@@ -51,15 +51,15 @@ internal sealed class ConnectDefault(
         ReferenceEquals(_landing?.Device, device) ? Pending : [];
 
     /// <summary>
-    /// Turns on every input in <paramref name="analog"/> (the first ones of the demo board), or the set the board had when it last left
-    /// in this run (#1200), as on the desktop (#878).
+    /// Turns on every input in <paramref name="analog"/> (the first ones of the demo board), or the set the board had when it was last
+    /// used (#1200), as on the desktop (#878).
     /// </summary>
     /// <remarks>
     /// An active profile that applied when the device was listed wins: its channels stay as they
     /// are. A set the device reported as already enabled is not adopted. The connect cleared it
     /// (<see cref="AbstractStreamingDevice.AdoptDeviceChannelSet"/>, #165), because the app owns
     /// the active set, and this default is the app's set. A remembered set comes back as it was,
-    /// also when it is empty; a channel the board no longer has is skipped.
+    /// also when it is empty in this run; a channel the board no longer has is skipped.
     /// </remarks>
     public void Apply(IStreamingDevice device, IReadOnlyList<IChannel> analog, ChannelSetMemory channelSets)
     {
@@ -74,8 +74,9 @@ internal sealed class ConnectDefault(
         if (channelSets.Recall(device.DeviceSerialNo) is { } remembered)
         {
             wanted = device.DataChannels.ToList().Where(c => remembered.Contains((c.Type, c.Index))).ToList();
+            if (channelSets.IsFromEarlierRun(device.DeviceSerialNo)) { channelSets.Restored.Add(device, wanted); }
             AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect default: {wanted.Count} channel(s) of {device.ShortLabel} again, the set it had when it left");
+                "device", $"Connect default: {wanted.Count} channel(s) of {PrivateDetails.InMessage(device.ShortLabel)} again, the set it had when it was last used");
         }
 
         var inactive = wanted.Where(c => !c.IsActive).ToList();

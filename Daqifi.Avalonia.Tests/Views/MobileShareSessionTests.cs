@@ -163,8 +163,26 @@ public sealed class MobileShareSessionTests : IDisposable
         Assert.Equal("Bench", suggested);
         Assert.False(appLogs.IsBusy);
         Assert.True(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Single(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
         Assert.True(MobileBackNavigation.Close(appLogs));
         Assert.False(appLogs.SpreadsheetChoice.IsOpen);
+        Assert.Empty(Directory.GetFileSystemEntries(_sharer.ShareDirectory)); // no other app has it
+    }
+
+    /// <summary>The other app can read the file long after the user came back.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task OpenInSpreadsheet_KeepsAFileThatAnotherAppGot(bool isShared)
+    {
+        var appLogs = await OpenAsync();
+        await appLogs.OpenInSpreadsheetCommand.ExecuteAsync(Seed(1, "Bench", timestamps: 5));
+
+        if (isShared) { await appLogs.SpreadsheetChoice.ShareCommand.ExecuteAsync(null); }
+        else { appLogs.SpreadsheetChoice.OpenCommand.Execute(null); }
+        appLogs.SpreadsheetChoice.Close();
+
+        Assert.Single(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
     }
 
     /// <summary>iOS: the share sheet opens and saves the file itself.</summary>
@@ -260,6 +278,66 @@ public sealed class MobileShareSessionTests : IDisposable
     }
 
     [Theory]
+    [InlineData("csv")]
+    [InlineData("xlsx")]
+    [InlineData("h5")]
+    public async Task Share_WhenTheStorageIsFull_SaysSoAndDoesNotSendTheUserToExport(string extension)
+    {
+        var session = Seed(1, "Session_1", timestamps: 3);
+        var full = new FullStorage();
+        var appLogs = await OpenAsync();
+        appLogs.NewExporter = () => new OptimizedLoggingSessionExporter(full);
+        appLogs.NewWorkbookExporter = () => new WorkbookExporter(full);
+        appLogs.NewResearchExporter = () => new ResearchExporter(full);
+        appLogs.FileTypeResolver = _ => Task.FromResult<ExportFileType?>(ExportFileType.All.Single(type => type.Extension == extension));
+
+        await (extension == "xlsx" ? appLogs.OpenInSpreadsheetCommand : appLogs.ShareSessionCommand).ExecuteAsync(session);
+
+        Assert.Empty(_sharer.Shares);
+        Assert.Empty(Directory.GetFileSystemEntries(_sharer.ShareDirectory));
+        Assert.Equal("There isn't enough free storage for this file, so nothing was shared. Free some storage, and try again.", appLogs.StatusMessage);
+        Assert.False(appLogs.IsBusy);
+    }
+
+    /// <summary>With little storage left, Android empties the app's cache, also while the app writes there.</summary>
+    [Theory]
+    [InlineData("csv")]
+    [InlineData("xlsx")]
+    [InlineData("h5")]
+    public async Task Share_WhenTheSystemTakesTheFolderAway_NamesTheStorage(string extension)
+    {
+        var session = Seed(1, "Session_1", timestamps: 3);
+        var emptied = new EmptiedCache(_contexts, _sharer.ShareDirectory);
+        var appLogs = await OpenAsync();
+        appLogs.NewExporter = () => new OptimizedLoggingSessionExporter(emptied);
+        appLogs.NewWorkbookExporter = () => new WorkbookExporter(emptied);
+        appLogs.NewResearchExporter = () => new ResearchExporter(emptied);
+        appLogs.FileTypeResolver = _ => Task.FromResult<ExportFileType?>(ExportFileType.All.Single(type => type.Extension == extension));
+
+        await (extension == "xlsx" ? appLogs.OpenInSpreadsheetCommand : appLogs.ShareSessionCommand).ExecuteAsync(session);
+
+        Assert.Empty(_sharer.Shares);
+        Assert.StartsWith("There isn't enough free storage for this file", appLogs.StatusMessage);
+    }
+
+    /// <summary>The folder is gone when the exporter begins to read.</summary>
+    private sealed class EmptiedCache(IDbContextFactory<LoggingContext> database, string shareDirectory) : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext()
+        {
+            if (Directory.Exists(shareDirectory)) { Directory.Delete(shareDirectory, recursive: true); }
+            return database.CreateDbContext();
+        }
+    }
+
+    /// <summary>Fails as a write to a full storage does, in the middle of the work of an exporter.</summary>
+    private sealed class FullStorage : IDbContextFactory<LoggingContext>
+    {
+        public LoggingContext CreateDbContext() =>
+            throw new IOException("No space left on device", OperatingSystem.IsWindows() ? unchecked((int)0x80070070) : 28);
+    }
+
+    [Theory]
     [InlineData(false, "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.")]
     [InlineData(true, "Couldn't make the spreadsheet. Try again, or use Export.")]
     public async Task Share_WhenThePlatformGivesNoFolder_SaysSoAndIsNoLongerBusy(bool asWorkbook, string message)
@@ -350,6 +428,22 @@ public sealed class MobileShareSessionTests : IDisposable
 
         Assert.True(sawBusy, "Arrangement: the reload never ran.");
         Assert.DoesNotContain(true, overlay);
+    }
+
+    [Fact]
+    public void A_file_that_waited_for_the_choice_has_its_hour_from_the_hand_over()
+    {
+        var share = Directory.CreateDirectory(Path.Combine(_root, "waited")).FullName;
+        var path = Path.Combine(share, "recording.xlsx");
+        File.WriteAllText(path, "rows");
+        Directory.SetLastWriteTimeUtc(share, DateTime.UtcNow.AddMinutes(-59));
+
+        FileSharer.BeginLifetime(path);
+
+        FileSharer.DeleteExpiredShares(_root, DateTime.UtcNow.AddMinutes(30));
+        Assert.True(File.Exists(path));
+        FileSharer.DeleteExpiredShares(_root, DateTime.UtcNow.AddMinutes(61));
+        Assert.False(File.Exists(path));
     }
 
     [Fact]
