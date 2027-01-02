@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Assistant;
 using System.Reflection;
 using Daqifi.Desktop.UpdateVersion;
 using Velopack;
@@ -76,6 +77,7 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
     /// session it can open, and for an install for all users it runs as administrator. This looks
     /// at the same processes from this one, which usually cannot read another user's paths, so for
     /// that install <see cref="InstallUsage"/> counts an unreadable process with DAQiFi's name as in use.
+    /// The program of an AI assistant does not count: it has no window to close and no work of its own, so the updater ends it.
     /// </summary>
     public bool IsInstallInUseElsewhere()
     {
@@ -83,7 +85,7 @@ internal sealed class VelopackAppUpdateService : IAppUpdateService
 
         var root = InstallRoot() ?? throw new InvalidOperationException("The install folder could not be found.");
         return InstallUsage.IsInUseElsewhere(
-            WindowsProcesses.Snapshot(), Environment.ProcessId, root, AppProcessNames(), ApplyNeedsElevation);
+            WindowsProcesses.Snapshot(), Environment.ProcessId, root, AppProcessNames(), ApplyNeedsElevation, AssistantProcess.Is);
     }
 
     // This exe, and the stub in the install root that the Start Menu shortcut starts. The stub
