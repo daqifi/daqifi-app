@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Daqifi.Avalonia.Tests.Assistant;
 using Daqifi.Avalonia.Tests.Device.Firmware;
 using Daqifi.Avalonia.Tests.Device;
 using Daqifi.Avalonia.Tests.Loggers;
@@ -96,6 +97,35 @@ public sealed class QuitDuringRunTests : IDisposable
         Assert.NotNull(device.CommandsBeforeDisconnect);
         Assert.Contains("StopStreaming", device.CommandsBeforeDisconnect);
         Assert.DoesNotContain(device, ConnectionManager.Instance.ConnectedDevices);
+    }
+
+    /// <summary>INV-AI-4: the output of an assistant gets its level while the device still takes commands.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_quit_ends_what_an_assistant_switched_before_it_stops_the_device(bool canAsk)
+    {
+        using var board = new TalkingBoard { DeviceSerialNo = "SN-AI" };
+        var pin = board.AddDigitalChannel(0, "DIO0");
+        pin.IsOutput = true;
+        var device = AConnectedDevice("Nq1-QUIT");
+        bool? wasOnAtTheStop = null;
+        device.OnCommand = command => { if (command == "StopStreaming") { wasOnAtTheStop ??= pin.IsDigitalOn; } };
+        _viewModel.IsLogging = true;
+        _viewModel.Assistant.IsAllowed = true;
+        try
+        {
+            Assert.True(_viewModel.Assistant.Outputs.Set(pin, isHigh: true, after: false));
+
+            if (canAsk) { Assert.True(await _viewModel.PrepareToQuitAsync(Answer(stopAndQuit: true))); }
+            else { _viewModel.Shutdown(); }
+
+            Assert.False(Assert.NotNull(wasOnAtTheStop));
+        }
+        finally
+        {
+            File.Delete(Path.Combine(Daqifi.Desktop.Common.AppDataPaths.DataDirectory, "Assistant.json"));
+        }
     }
 
     [Fact]

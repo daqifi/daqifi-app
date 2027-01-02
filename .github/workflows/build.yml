@@ -484,7 +484,7 @@ jobs:
         run: |
           set -euo pipefail
           # Longest first, so that no long state is left for the end (times of 2026-12-31).
-          parallel_states=(number-box-kept-value legend-chip-trim recording-plan
+          parallel_states=(assistant number-box-kept-value legend-chip-trim recording-plan
                            session-list-keys export-readonly demo-board session-marks
                            sensor-setup setups mode-change-mid-session session-10h
                            rec-refused simulated-board compare-sessions
@@ -573,6 +573,11 @@ jobs:
           required["session-marks"] = [("MARKS", check) for check in ("live", "logged", "go")]
           required["recording-plan"] = [("PLAN", check) for check in ("set", "alarm", "stop", "phone")]
           required["rec-refused"] = [("REC-REFUSED", "idle"), ("REC-REFUSED", "preview")]
+          required["assistant"] = [("ASSISTANT", check) for check in (
+              "off-at-first", "bar", "test", "read", "input-stays-input", "no", "yes", "too-quick", "replaced-step",
+              "stop-keeps-persons-recording", "stop-in-a-test", "stopped-is-no-pass", "error-in-a-test",
+              "lost-output-board", "lost-board", "board-confirms", "stop-in-a-start", "silent-board", "silent-board-long", "end-in-time",
+              "stays-high", "stream-ended", "one-silent-board-of-two", "silent-output-board", "bar-goes")]
           root = pathlib.Path(sys.argv[1])
           failed = False
           for state, wanted in required.items():

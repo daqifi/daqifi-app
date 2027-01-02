@@ -330,6 +330,11 @@ public sealed class StreamStallWatchTests
         Feed(4 + (14_400 * 30 + 60) * (uint)harness.RateHz, 1);
         Assert.InRange(device.StreamedLevels!.Value.Late.TotalMilliseconds, 0, 50);
 
+        // The next stream: no time of a change from the one before.
+        harness.Device.StopStreaming();
+        harness.Device.InitializeStreaming();
+        Assert.Null(device.StreamedLevelSince(0));
+
         void Feed(uint sample, byte levels) => harness.Core.Feed(new Daqifi.Core.Communication.Messages.DaqifiOutMessage
         {
             MsgTimeStamp = CoreDecodingHarness.FirstCounter + sample * period,

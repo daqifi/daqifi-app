@@ -142,6 +142,12 @@ public sealed class AssistantOutputsTests : IDisposable
         var level = _outputs.HasLevelAsync(_pin, isHigh: true, TimeSpan.FromSeconds(5));
         _pin.IsDigitalOn = false;
         Assert.Null(await EndOf(level));
+
+        // Back to the level of the step: the output had the other one in between.
+        level = _outputs.HasLevelAsync(_pin, isHigh: false, TimeSpan.FromSeconds(5));
+        _pin.IsDigitalOn = true;
+        _pin.IsDigitalOn = false;
+        Assert.Null(await EndOf(level));
     }
 
     [Fact]
