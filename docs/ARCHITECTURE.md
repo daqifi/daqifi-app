@@ -153,7 +153,7 @@ folder in the local application data of the user.
 | File | Owner |
 | --- | --- |
 | `DAQiFiDatabase.db` | `LoggingContext`, `DatabaseMigrator`, `SessionDataRepository` |
-| `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings |
+| `DAQifiConfiguration.xml` | `DaqifiSettings`: rates, recent WiFi boards, channel settings, the inputs that were on |
 | `DAQifiProfilesConfiguration.xml` | `ProfileLibrary`, `ProfileXmlStore` |
 | `SdCardLogChannels.txt` | `SdCardLogChannelStore` |
 | `LiveGraphSettings.txt`, `ExportChoices.xml`, `ManualConnection.xml`, `window-placement.json`, `SignalLab.json`, `LimitTests.json` | the class with the same purpose |
