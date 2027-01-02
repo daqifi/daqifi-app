@@ -42,7 +42,9 @@ public sealed class SentrySessionEndTests : IDisposable
         try { Directory.Delete(_cache, recursive: true); } catch (DirectoryNotFoundException) { }
     }
 
-    private IDisposable StartSentry() => SentrySdk.Init(options =>
+    private IDisposable StartSentry() => SentrySdk.Init(Configure);
+
+    private void Configure(SentryOptions options)
     {
         AppLogger.ConfigureSentryOptions(options, "https://0123456789abcdef0123456789abcdef@o0.ingest.us.sentry.invalid/1", "9.9.9-test");
         options.CacheDirectoryPath = _cache;
@@ -50,7 +52,7 @@ public sealed class SentrySessionEndTests : IDisposable
         options.DisableAppDomainUnhandledExceptionCapture();
         options.DisableUnobservedTaskExceptionCapture();
         options.DisableAppDomainProcessExitFlush();
-    });
+    }
 
     /// <summary>The open session that the next start sends as <c>abnormal</c>.</summary>
     private string[] OpenSessionFiles() =>
@@ -110,6 +112,32 @@ public sealed class SentrySessionEndTests : IDisposable
         Assert.Empty(OpenSessionFiles());
         Assert.Single(SessionsEndedAs("crashed"));
         Assert.Empty(SessionsEndedAs("exited"));
+        Assert.Contains(_worker.Envelopes, e => e.Contains("\"handled\":false", StringComparison.Ordinal)); // or it is in no list of crashes
+    }
+
+    /// <summary>A program without a folder for waiting reports still reports: that start mostly fails a moment later.</summary>
+    [Fact]
+    public void An_unusable_folder_costs_no_report()
+    {
+        File.WriteAllText(_cache, "a file where the folder must be");
+        try
+        {
+            var told = new List<Exception>();
+            using (AppLogger.InitializeSentry(options =>
+            {
+                Configure(options);
+                // The real worker and its folder, which the recording worker replaces. Only the last step is not real.
+                options.BackgroundWorker = null;
+                options.Transport = _worker;
+            }, told.Add))
+            {
+                DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: true));
+            }
+
+            Assert.Single(told);
+            Assert.Contains(_worker.Envelopes, e => e.Contains("boom", StringComparison.Ordinal));
+        }
+        finally { File.Delete(_cache); }
     }
 
     /// <summary>An exception that does not terminate the process is reported, and the session continues.</summary>
@@ -138,7 +166,7 @@ public sealed class SentrySessionEndTests : IDisposable
         Assert.Empty(_worker.Envelopes);
     }
 
-    private sealed class RecordingWorker : IBackgroundWorker
+    private sealed class RecordingWorker : IBackgroundWorker, ITransport
     {
         private readonly List<string> _envelopes = [];
 
@@ -158,5 +186,11 @@ public sealed class SentrySessionEndTests : IDisposable
         }
 
         public Task FlushAsync(TimeSpan timeout) => Task.CompletedTask;
+
+        public Task SendEnvelopeAsync(Envelope envelope, CancellationToken cancellationToken = default)
+        {
+            EnqueueEnvelope(envelope);
+            return Task.CompletedTask;
+        }
     }
 }
