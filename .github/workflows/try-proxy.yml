@@ -1,0 +1,25 @@
+name: Try a proxy with a Windows sign-in
+on:
+  push:
+    branches: [claude/try-windows-proxy]
+permissions:
+  contents: read
+jobs:
+  try:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73
+        with:
+          global-json-file: global.json
+      - shell: pwsh
+        run: |
+          mkdir $env:RUNNER_TEMP/p; cp scratch-proxy/p.cs $env:RUNNER_TEMP/p/; cd $env:RUNNER_TEMP/p
+          dotnet build p.cs -o out
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+          Set-ItemProperty $k ProxyServer '127.0.0.1:18080'; Set-ItemProperty $k ProxyEnable 1
+          ./out/p.exe NTLM; ./out/p.exe Negotiate; ./out/p.exe 'Basic realm="x"'
+          Set-ItemProperty $k ProxyEnable 0
