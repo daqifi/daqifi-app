@@ -20,9 +20,12 @@ def shot(name):
     open('s.png','wb').write(sh('exec-out','screencap','-p',raw=True))
     subprocess.run(['convert','s.png','-resize','420x','-quality','55','s.jpg'])
     print(f'@@{n:02d}-{name} '+base64.b64encode(open('s.jpg','rb').read()).decode(),flush=True)
+KNOWN=set()
 def look(name, pic=True):
-    log('== '+name)
+    log('== '+name); seen=set()
     for t,b,a in nodes():
+        if re.search('^(NOTIFICATIONS|SETTINGS|HELP|Notifications|Settings|Help|Live Graph|Logged Data|Channels|Profiles)$',t) or re.match('AI\\d+$',t) or t.upper() in seen: continue
+        seen.add(t.upper())
         if t: print('   ',a.get('class','').split('.')[-1],'|',t[:170].replace('\n',' / '),'|',b, '' if a.get('enabled')=='true' else '(disabled)','(on)' if a.get('checked')=='true' else '')
     if pic: shot(name)
 def find(rx): return [(t,b) for t,b,a in nodes() if t and re.search(rx,t) and b[3]>b[1]]
