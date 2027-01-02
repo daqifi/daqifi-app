@@ -27,6 +27,25 @@ function Programs {
   Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -like "$install*" } |
     ForEach-Object { "    $($_.ProcessId) $($_.CommandLine)" } | Write-Host
 }
+function Hold-BySecondWindow {
+  param($case)
+  Say "a second window must hold the update, $case"
+  $script:pin = (App).Id
+  $second = Start-Process (Join-Path $install 'current\Daqifi.Avalonia.Desktop.exe') -PassThru
+  Start-Sleep 15
+  if ($second.HasExited) { throw 'the second window did not stay open' }
+  Programs
+  Press 'Restart to update'
+  [void](WaitFor "DAQiFi $To is ready. Restart when other copies" 30 -Text)
+  Shot 'second-window'
+  Start-Sleep 12   # the text can be from the case before; an update would have started by now
+  Say 'the update waits'
+  if ((Title) -notlike "*v$From*") { throw 'the update did not wait for the second window' }
+  [void]$second.CloseMainWindow()
+  if (-not $second.WaitForExit(30000)) { throw 'the second window did not close' }
+  Say 'the second window held the update, and is closed'
+  Start-Sleep 3
+}
 $check = Join-Path $here '..\assistant_check.py'
 
 Say "install $From"
@@ -54,6 +73,10 @@ try {
   WaitTitle $From 90
   Start-Sleep 5
   Press 'Settings'
+  if (-not (Find 'Download update')) { Start-Sleep 20; if (Find 'Check now') { Press 'Check now' } }
+  Press 'Download update' 90
+  [void](WaitFor 'Restart to update' 180)
+  Hold-BySecondWindow 'alone'
   Say 'A8: the assistant connects'
   $helper = Start-Process python -ArgumentList '-u', "`"$check`"", 'update', '--no-value', '--minutes', '8' -PassThru -NoNewWindow `
     -RedirectStandardOutput (Join-Path $Out 'assistant.txt') -RedirectStandardError (Join-Path $Out 'assistant-errors.txt')
@@ -65,23 +88,7 @@ try {
   }
   Programs
   Shot 'connected'
-  if (-not (Find 'Download update')) { Start-Sleep 20; if (Find 'Check now') { Press 'Check now' } }
-  Press 'Download update' 90
-  [void](WaitFor 'Restart to update' 180)
-  Say 'a second window must hold the update'
-  $script:pin = (App).Id
-  $second = Start-Process (Join-Path $install 'current\Daqifi.Avalonia.Desktop.exe') -PassThru
-  Start-Sleep 15
-  if ($second.HasExited) { throw 'the second window did not stay open' }
-  Programs
-  Press 'Restart to update'
-  [void](WaitFor "DAQiFi $To is ready. Restart when other copies" 30 -Text)
-  Shot 'second-window'
-  if ((Title) -notlike "*v$From*") { throw 'the update did not wait for the second window' }
-  [void]$second.CloseMainWindow()
-  if (-not $second.WaitForExit(30000)) { throw 'the second window did not close' }
-  Say 'the second window held the update, and is closed'
-  Start-Sleep 3
+  Hold-BySecondWindow 'with the assistant'
   Press 'Restart to update'
   Start-Sleep 3
   Shot 'restarting'
