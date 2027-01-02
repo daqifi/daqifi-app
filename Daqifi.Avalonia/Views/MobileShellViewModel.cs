@@ -692,8 +692,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     private ChannelSetMemory? _channelSets;
 
     /// <summary>
-    /// Where the channel set of each board is kept when it leaves, for its next connect in this run
-    /// (#1200): the desktop's memory (#878), so a new shell after Back finds it too. A test sets its
+    /// Where the channel set of each board is kept when it starts and when it leaves, for its next
+    /// connect (#1200): the desktop's memory (#878), so a new shell after Back finds it too. A test sets its
     /// own.
     /// </summary>
     internal ChannelSetMemory ChannelSets
@@ -1034,6 +1034,17 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         OnChannelPickedByHand();
         foreach (var c in Channels.Where(c => c.IsSelected).ToList()) { c.IsSelected = false; }
         AppLogger.Instance.AddBreadcrumb("ui", "Tapped Select none");
+    }
+
+    /// <summary>Says that the inputs of an earlier run of the app are on again, as Live Graph on the desktop does.</summary>
+    public RestoredInputsNotice RestoredInputs => ChannelSets.Restored;
+
+    /// <summary>The button of that notice: every input off, also one that is still on its way.</summary>
+    [RelayCommand]
+    private void StartClean()
+    {
+        OnChannelPickedByHand();
+        RestoredInputs.StartClean();
     }
 
     /// <summary>Empties the picker and detaches each entry from its channel.</summary>
@@ -1556,6 +1567,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         EndDeviceLogStopConfirmation();
+        RestoredInputs.Dismiss();
         // A tap right after the connect must not stream a set the connect default has not
         // finished turning on. Start once it lands instead.
         if (_connectDefault.TryQueueStart(preview))
@@ -1878,7 +1890,12 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             // Refresh the Sentry device context: the tags were set at connect time, when no
             // channel was enabled yet, so daqifi.active_channels reported 0 on events raised
             // mid-stream (observed on DAQIFI-DESKTOP-21).
-            foreach (var board in boards) { ConnectionManager.TagEventsWith(board.Device); }
+            foreach (var board in boards)
+            {
+                ConnectionManager.TagEventsWith(board.Device);
+                // Here too: the system can end the app, and then no board leaves.
+                RememberChannelSet(board.Device);
+            }
         }
         Status = silent is not null ? (boards.Count > 1 ? $"{silent.Name} did not enter streaming." : "Device did not enter streaming.")
             : IsWaitingForFirstSample ? "Waiting for the first sample…"
@@ -1983,6 +2000,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
 
         _runChannelCount = channelCount;
         IsLoggingToDevice = device.IsLoggingToSdCard;
+        if (IsLoggingToDevice) { RememberChannelSet(device); }
         Status = IsLoggingToDevice
             ? WithLoweredRate(
                 $"Logging {CountOf(channelCount, "channel")} @ {device.RunningStreamingFrequency} Hz to the device's SD card.",
@@ -3047,8 +3065,8 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
     }
 
     /// <summary>
-    /// Records the set of <paramref name="device"/> as it leaves, so its next connect in this run
-    /// turns the same inputs on (#1200). The set is the channels' own active state, which the picker
+    /// Records the set of <paramref name="device"/> as a run starts and as it leaves, so its next
+    /// connect turns the same inputs on (#1200). The set is the channels' own active state, which the picker
     /// and the Channels tab both change, plus the inputs the connect default asked for that Core has
     /// not turned on yet: a board that drops while Core holds them keeps them.
     /// </summary>
