@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Collections.Specialized;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Logger;
 using Microsoft.EntityFrameworkCore;
@@ -222,7 +223,7 @@ public class LoggingSessionListViewModel
     public async Task DeleteSessionAsync(LoggingSession? session)
     {
         const string failureTitle = "Delete Failed";
-        const string failureMessage = "The logging session could not be deleted. See the application log for details.";
+        const string failureMessage = "The logging session could not be deleted. " + AppLogSaver.Hint;
         const string replacedTitle = "Session Changed";
         const string replacedMessage = "This session was changed or deleted outside this list, so nothing was deleted. "
                                        + "The list now shows what is stored.";
@@ -489,7 +490,7 @@ public class LoggingSessionListViewModel
                 // their data, so it is shown verbatim.
                 dialog = ("Delete Failed", ex is DatabaseReplacementException replacement
                     ? replacement.Message
-                    : "The logging sessions could not be deleted. See the application log for details.");
+                    : "The logging sessions could not be deleted. " + AppLogSaver.Hint);
             }
         }
         catch (Exception ex)

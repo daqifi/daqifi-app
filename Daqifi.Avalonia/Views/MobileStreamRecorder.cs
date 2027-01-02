@@ -1,3 +1,4 @@
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
@@ -200,7 +201,7 @@ internal sealed class LoggingManagerStreamRecorder : IMobileStreamRecorder
         catch (Exception ex)
         {
             AppLogger.Instance.Error(ex, "Mobile: could not start recording the stream");
-            return "Recording could not start. See the app log.";
+            return "Recording could not start. " + AppLogSaver.Hint;
         }
     }
 
