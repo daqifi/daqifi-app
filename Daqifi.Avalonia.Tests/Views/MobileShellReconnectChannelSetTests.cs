@@ -145,6 +145,31 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.Equal(50, settings.RememberedStreamingFrequency(serial));
     }
 
+    /// <summary>A pick counts as the user's, also when it ends at the rate that came back with the inputs.</summary>
+    [Theory]
+    [InlineData(new int[0], 50)]
+    [InlineData(new[] { 250 }, 250)]
+    [InlineData(new[] { 250, 1000 }, 1000)]
+    public void Start_clean_gives_back_the_users_rate_unless_the_user_picked_one_since(int[] picks, int expected)
+    {
+        var settings = TestSettings.Private();
+        var serial = NewDevice(out _).DeviceSerialNo;
+        settings.RememberStreamingFrequency(serial, 50);
+        settings.NoteProfileRate(serial, 1000);
+        settings.RememberChannelSet(serial, [(ChannelType.Analog, 0)]);
+        var restarted = NewShell();
+        restarted.ChannelSets = new ChannelSetMemory(() => settings);
+        restarted.StreamingFrequencyMemory = settings;
+        var again = NewDevice(out _);
+        again.AdoptInto(restarted);
+        Assert.Equal(1000, restarted.SampleRate);
+        foreach (var pick in picks) { restarted.SampleRate = pick; }
+
+        restarted.StartCleanCommand.Execute(null);
+
+        Assert.Equal((expected, expected), (again.StreamingFrequency, restarted.SampleRate));
+    }
+
     /// <summary>START CLEAN also turns off an input that Core has not turned on yet, and a board that leaves then keeps none.</summary>
     [Fact]
     public async Task Start_clean_turns_every_input_off_also_while_they_are_on_their_way()

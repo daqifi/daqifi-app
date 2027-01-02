@@ -80,13 +80,12 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
 
         if (!IsFromEarlierRun(device.DeviceSerialNo)) { return; }
 
-        var given = device.StreamingFrequency;
         Restored.Add(device, channels, startClean: () =>
         {
-            // The user can have picked another rate since.
-            if (given == chosen || device.StreamingFrequency != given) { return; }
+            // A rate that the user picks removes the one of the profile, also when it is the same rate.
+            if (memory?.RememberedProfileRate(device.DeviceSerialNo) is null) { return; }
             device.StreamingFrequency = chosen;
-            memory?.NoteProfileRate(device.DeviceSerialNo, null);
+            memory.NoteProfileRate(device.DeviceSerialNo, null);
         });
     }
 

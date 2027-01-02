@@ -371,13 +371,14 @@ public sealed class ReconnectChannelSetTests : IDisposable
         Assert.Equal("3 inputs from last time are on again, on 2 devices.", manager.ChannelSets.Restored.Text);
 
         Assert.Equal((1000, 1000), (first.StreamingFrequency, second.StreamingFrequency));
-        second.StreamingFrequency = 250; // the user picks another rate
+        // What the rate control does for a pick, here of the rate that came back.
+        settings.RememberStreamingFrequency("SN-CLEAN-2", 1000);
 
         manager.ChannelSets.Restored.StartClean();
 
         Assert.Empty(ActiveNames(first));
         Assert.Empty(ActiveNames(second));
-        Assert.Equal((50, 250), (first.StreamingFrequency, second.StreamingFrequency));
+        Assert.Equal((50, 1000), (first.StreamingFrequency, second.StreamingFrequency));
         Assert.False(manager.ChannelSets.Restored.IsShown);
     }
 
