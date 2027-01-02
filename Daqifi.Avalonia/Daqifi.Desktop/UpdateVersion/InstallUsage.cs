@@ -34,12 +34,17 @@ public static class InstallUsage
     /// user's processes. An install for one user updates as that user and ends only processes whose
     /// paths this one can read, so an unreadable DAQiFi there belongs to some other install.
     /// </param>
+    /// <param name="isAssistant">
+    /// True for the id of a process that only passes the calls of an AI assistant to a window. The updater can end it: it has
+    /// no work of its own, and the user sees no window to close. It is asked only for a process that would count.
+    /// </param>
     public static bool IsInUseElsewhere(
         IEnumerable<RunningProcess> processes,
         int selfId,
         string installRoot,
         IReadOnlyCollection<string> appProcessNames,
-        bool appliesForAllUsers)
+        bool appliesForAllUsers,
+        Func<int, bool>? isAssistant = null)
     {
         var root = WithTrailingSeparator(Path.GetFullPath(installRoot));
 
@@ -49,11 +54,12 @@ public static class InstallUsage
 
             if (process.ImagePath is null)
             {
-                if (appliesForAllUsers && appProcessNames.Contains(process.Name, StringComparer.OrdinalIgnoreCase)) { return true; }
+                if (appliesForAllUsers && appProcessNames.Contains(process.Name, StringComparer.OrdinalIgnoreCase)
+                    && isAssistant?.Invoke(process.Id) != true) { return true; }
                 continue;
             }
 
-            if (IsUnder(process.ImagePath, root)) { return true; }
+            if (IsUnder(process.ImagePath, root) && isAssistant?.Invoke(process.Id) != true) { return true; }
         }
 
         return false;

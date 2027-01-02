@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Assistant;
 using System.Diagnostics;
 using System.IO;
 using Daqifi.Core.Device.Discovery;
@@ -193,7 +194,7 @@ internal static class SerialPortHolderCheck
             var same = Process.GetProcessesByName(own.ProcessName);
             try
             {
-                return same.Any(process => process.Id != own.Id);
+                return same.Any(process => process.Id != own.Id && !AssistantProcess.Is(process.Id));
             }
             finally
             {
