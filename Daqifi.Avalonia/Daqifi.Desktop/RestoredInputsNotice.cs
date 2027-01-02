@@ -21,7 +21,7 @@ public sealed partial class RestoredInputsNotice : ObservableObject
     private sealed record Restored(IStreamingDevice Device, List<IChannel> On, List<INotifyPropertyChanged> Watched)
     {
         /// <summary>The inputs of <see cref="On"/> that Core has turned on. It can hold them back after a connect.</summary>
-        public HashSet<IChannel> Landed { get; } = new(ReferenceEqualityComparer.Instance);
+        public HashSet<IChannel> Landed { get; } = new(On.Where(c => c.IsActive), ReferenceEqualityComparer.Instance);
 
         /// <summary>Whether the new state of <paramref name="channel"/> is another choice than the one that came back.</summary>
         public bool IsChangedBy(IChannel channel)
@@ -37,15 +37,22 @@ public sealed partial class RestoredInputsNotice : ObservableObject
 
     private readonly List<Restored> _restored = [];
 
-    /// <summary>The sentence, or empty when there is nothing to say.</summary>
+    /// <summary>
+    /// The sentence, or empty when there is nothing to say. It says "on again" only when every input is on:
+    /// until then, and after a command that was refused or lost, it gives the number that is on.
+    /// </summary>
     public string Text
     {
         get
         {
             var count = _restored.Sum(r => r.On.Count);
             if (count == 0) { return string.Empty; }
-            var inputs = count == 1 ? "1 input from last time is on again" : $"{count} inputs from last time are on again";
-            return _restored.Count == 1 ? $"{inputs}." : $"{inputs}, on {_restored.Count} devices.";
+            var on = _restored.Sum(r => r.On.Count(c => c.IsActive));
+            var inputs = count == 1 ? "1 input from last time" : $"{count} inputs from last time";
+            var devices = _restored.Count == 1 ? string.Empty : $", on {_restored.Count} devices";
+            return on == count
+                ? $"{inputs} {(count == 1 ? "is" : "are")} on again{devices}."
+                : $"Asked for {inputs}{devices}. {on} {(on == 1 ? "is" : "are")} on.";
         }
     }
 
@@ -94,12 +101,16 @@ public sealed partial class RestoredInputsNotice : ObservableObject
         }
     }
 
-    /// <summary>An input that came back went off, or another one went on: the user has seen the inputs and chose others.</summary>
+    /// <summary>
+    /// An input that came back went off, or another one went on: the user has seen the inputs and chose
+    /// others. An input that the notice waits for went on: the text changes.
+    /// </summary>
     private void OnChannelChanged(object? sender, PropertyChangedEventArgs e)
     {
         if (e.PropertyName != nameof(IChannel.IsActive) || sender is not IChannel channel) { return; }
 
-        if (Drop(r => r.IsChangedBy(channel))) { Announce(); }
+        Drop(r => r.IsChangedBy(channel));
+        Announce();
     }
 
     private bool Drop(Predicate<Restored> which)

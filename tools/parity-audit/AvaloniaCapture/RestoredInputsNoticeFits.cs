@@ -17,8 +17,8 @@ internal static partial class AvaloniaCapture
     //
     // Its text, START CLEAN and the close button must be on the screen, with no one over another, at each
     // window size, and on the phone at the smallest and the largest text. The page of the phone scrolls, so
-    // there only the sides count. The notice is the app's own, for two boards, which is its longest text.
-    // START CLEAN must close it. It saves no screen.
+    // there only the sides count. The notice is the app's own, for two boards whose inputs are not on yet,
+    // which is its longest text. START CLEAN must close it. It saves no screen.
     private static void CheckRestoredInputsNoticeFits(Window window, RestoredInputsNotice notice, Control root,
         (int Width, int Height)[] sizes, double[] scales, Action select)
     {

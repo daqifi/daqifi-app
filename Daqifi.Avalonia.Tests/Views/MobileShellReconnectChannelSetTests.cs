@@ -136,7 +136,7 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         {
             Connect(held);
             Assert.Empty(ActiveChannels(held));
-            Assert.True(_shell.RestoredInputs.IsShown);
+            Assert.Equal("Asked for 2 inputs from last time. 0 are on.", _shell.RestoredInputs.Text);
 
             _shell.StartCleanCommand.Execute(null);
         }
@@ -149,6 +149,54 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         await Eventually.True(() => ActiveChannels(held).Length == 0);
         _shell.DisconnectCommand.Execute(null);
         Assert.Null(settings.RememberedChannelSet(Serial));
+    }
+
+    /// <summary>The notice says that the inputs are on when they are, and not when the app asks for them.</summary>
+    [Fact]
+    public async Task The_notice_says_on_again_when_the_held_inputs_are_on()
+    {
+        RememberTwoInputsOfAnEarlierRun();
+        var held = NewDevice(out var core);
+        var release = await HoldTheDeviceAsync(core);
+        var notice = _shell.RestoredInputs;
+        var texts = new List<string>();
+        notice.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(notice.Text)) { lock (texts) { texts.Add(notice.Text); } } };
+        try
+        {
+            Connect(held);
+            Assert.Equal("Asked for 2 inputs from last time. 0 are on.", notice.Text);
+        }
+        finally
+        {
+            await release();
+        }
+
+        // The view reads the text when it is announced, so the last announcement must have the right one.
+        await Eventually.True(() => { lock (texts) { return texts[^1] == "2 inputs from last time are on again."; } });
+        Assert.Equal(2, ActiveChannels(held).Length);
+    }
+
+    /// <summary>A command that is refused turns nothing on. The notice must not say that it did, and START CLEAN still closes it.</summary>
+    [Fact]
+    public void The_notice_does_not_say_on_again_after_a_command_that_was_refused()
+    {
+        RememberTwoInputsOfAnEarlierRun();
+        var device = NewDevice(out var core);
+        core.StartStreaming(); // a board that streams refuses a change of its inputs
+
+        Connect(device);
+
+        Assert.Empty(ActiveChannels(device));
+        Assert.Equal("Asked for 2 inputs from last time. 0 are on.", _shell.RestoredInputs.Text);
+        _shell.StartCleanCommand.Execute(null);
+        Assert.False(_shell.RestoredInputs.IsShown);
+    }
+
+    private void RememberTwoInputsOfAnEarlierRun()
+    {
+        var settings = TestSettings.Private();
+        settings.RememberChannelSet(Serial, [(ChannelType.Analog, 0), (ChannelType.Digital, 1)]);
+        _shell.ChannelSets = new ChannelSetMemory(() => settings);
     }
 
     /// <summary>A board with no input on starts after a restart as a new one does: every analog input (#838).</summary>
