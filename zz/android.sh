@@ -7,15 +7,13 @@ adb reverse tcp:9000 tcp:9000
 start() { adb shell am start -n $P/$(adb shell cmd package resolve-activity --brief $P | tail -1 | cut -d/ -f2) >/dev/null; sleep ${1:-25}; }
 send() { adb shell am broadcast -n $P/com.daqifi.zz.Errors --es mode $1 >/dev/null; sleep ${2:-8}; }
 mark() { echo "---- $*" | tee -a $O/log.txt; adb shell pidof $P; }
-adb logcat -c
+F() { adb shell dumpsys window | grep -iE "mCurrentFocus|Application Error|keeps stopping" | sort -u | head -4; }
 mark "$N: start"; start 40
-mark "android's own crash (am crash)"; adb shell am crash $P; sleep 8; mark "after am crash"; start
+mark "ui as the first crash"; send ui 10; F; mark "start"; start
+mark "ui as the second crash"; send ui 10; F; mark "later"; F
+adb shell settings put global hide_error_dialogs 1; adb shell am force-stop $P
+mark "start, without dialogs"; start; mark "ui"; send ui 10; F; mark "start"; start
 mark "crash at the start"; send flag 2; adb shell am force-stop $P; start 15; mark "start after it"; start 25
-adb logcat -c
-mark "ui"; send ui 10; adb exec-out screencap -p > $O/ui.png; adb logcat -d -t 400 > $O/ui.txt
-mark "ui, later"; adb shell input tap 540 1200; sleep 12; adb exec-out screencap -p > $O/ui2.png
-I=$(adb shell pidof $P); adb root >/dev/null; sleep 4; adb shell debuggerd -b $I > $O/threads.txt 2>&1; adb logcat -d > $O/all.txt
-mark "next start"; adb shell am start -n $P/$(adb shell cmd package resolve-activity --brief $P | tail -1 | cut -d/ -f2); sleep 15; adb exec-out screencap -p > $O/ui3.png
 mark "end"; kill $S
 echo "===== $N"; cat $O/log.txt
 adb logcat -d | grep -iE "TEST|FATAL EXCEPTION|cleartext|sentry" | cut -c1-200 | head -40
