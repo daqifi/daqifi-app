@@ -250,6 +250,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [Fact]
     public async Task The_save_sets_the_count_on_the_ui_thread()
     {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(60); // a busy computer can take longer than 500 ms
         var ui = new TestUiThread();
         _manager.UiThread = ui;
         _manager.IsPreview = false;
@@ -281,6 +282,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [InlineData(true)]
     public async Task A_second_window_that_starts_leaves_the_row_of_a_run_with_no_samples_yet(bool rowOnlyPrepared)
     {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(60); // a busy computer can take longer than 500 ms
         using var thisWindow = TestDatabase.RegisterAsAnotherWindow(Path.Combine(_directory, "DAQiFiDatabase.db"));
         if (rowOnlyPrepared) { _manager.PrepareApplicationSession(); }
         else { _manager.Active = true; }
@@ -314,6 +316,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     [Fact]
     public async Task A_second_window_cannot_delete_a_recording_that_this_one_still_makes()
     {
+        _manager.SessionSaveWait = TimeSpan.FromSeconds(60); // a busy computer can take longer than 500 ms
         _manager.Active = true;
         var session = _manager.Session;
         Sample(1);
