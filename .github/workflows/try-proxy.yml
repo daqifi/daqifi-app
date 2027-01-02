@@ -7,7 +7,7 @@ permissions:
 jobs:
   try:
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -17,9 +17,10 @@ jobs:
           global-json-file: global.json
       - shell: pwsh
         run: |
+          dotnet build Daqifi.Avalonia.Desktop -c Release -o appout -v q
           mkdir $env:RUNNER_TEMP/p; cp scratch-proxy/p.cs $env:RUNNER_TEMP/p/; cd $env:RUNNER_TEMP/p
           dotnet build p.cs -o out
           $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
           Set-ItemProperty $k ProxyServer '127.0.0.1:18080'; Set-ItemProperty $k ProxyEnable 1
-          ./out/p.exe NTLM; ./out/p.exe Negotiate; ./out/p.exe 'Basic realm="x"'
+          ./out/p.exe $env:GITHUB_WORKSPACE/appout NTLM; ./out/p.exe $env:GITHUB_WORKSPACE/appout Negotiate
           Set-ItemProperty $k ProxyEnable 0
