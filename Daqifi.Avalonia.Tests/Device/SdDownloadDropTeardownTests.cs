@@ -139,8 +139,9 @@ public static class SdDownloadDropTeardownTests
         [Fact]
         public async Task A_cancel_ends_the_download_at_once_while_its_read_is_parked()
         {
-            // An extension that no other test uses: all tests share the temporary folder.
-            const string fileName = "log_20261206_120000.cancelled";
+            // An extension of this run only: all tests share the temporary folder, and other runs too.
+            var extension = ".cancelled" + Guid.NewGuid().ToString("N");
+            var fileName = "log_20261206_120000" + extension;
             var (device, transport) = ConnectedBoard();
             try
             {
@@ -157,7 +158,7 @@ public static class SdDownloadDropTeardownTests
                 // It can have up to 4 GB.
                 Assert.Empty(TempFiles());
 
-                static string[] TempFiles() => Directory.GetFiles(Path.GetTempPath(), SdCardTempFiles.LogPrefix + "*.cancelled");
+                string[] TempFiles() => Directory.GetFiles(Path.GetTempPath(), SdCardTempFiles.LogPrefix + "*" + extension);
             }
             finally
             {
