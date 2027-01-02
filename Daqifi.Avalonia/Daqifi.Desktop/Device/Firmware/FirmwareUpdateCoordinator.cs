@@ -295,7 +295,7 @@ public class FirmwareUpdateCoordinator
 
         // The drawer has no update control for such a board. This covers every other way here, and a
         // chosen file too: the write itself is for the processor of the Nyquist.
-        if (!IsNyquist(serialStreamingDevice))
+        if (!TakesFiles(serialStreamingDevice))
         {
             RefuseNotANyquist(serialStreamingDevice);
             return;
@@ -575,10 +575,17 @@ public class FirmwareUpdateCoordinator
         {
             // Again, and after the last wait: a status of the device can change its type while the
             // question is open or the file downloads.
-            if (!IsNyquist(run.Device))
+            if (!TakesFiles(run.Device))
             {
                 _host.HasErrorOccured = true;
                 RefuseNotANyquist(run.Device);
+                return false;
+            }
+
+            if (run.Firmware.ManualFirmwarePath is { } chosen && !IsFileFor(run.Device, chosen))
+            {
+                _host.HasErrorOccured = true;
+                RefuseFile(run.Device, chosen);
                 return false;
             }
 
@@ -913,6 +920,12 @@ public class FirmwareUpdateCoordinator
                         $"The firmware file {Path.GetFileName(manualFirmwarePath)} does not exist. Select the file again.");
                     return null;
                 }
+
+                if (!IsFileFor(device, manualFirmwarePath))
+                {
+                    RefuseFile(device, manualFirmwarePath);
+                    return null;
+                }
             }
             else
             {
@@ -980,6 +993,47 @@ public class FirmwareUpdateCoordinator
         && device.DeviceType is DeviceType.Nyquist1 or DeviceType.Nyquist2 or DeviceType.Nyquist3;
 
     /// <summary>
+    /// Whether the app can update <paramref name="device"/> from a file: a Nyquist, or a custom board of DAQiFi,
+    /// which describes itself (ADR 0004 of daqifi-core). Which file may go on it is <see cref="IsFileFor"/>.
+    /// </summary>
+    internal static bool TakesFiles(IStreamingDevice device) =>
+        IsNyquist(device) || (device is AbstractStreamingDevice and not DemoDevice
+            && device.DeviceType is DeviceType.Unknown && IsCustomBoard(((AbstractStreamingDevice)device).Metadata));
+
+    private static bool IsCustomBoard(DeviceMetadata metadata) =>
+        metadata.CapabilityDocument is not null && !string.IsNullOrWhiteSpace(metadata.PartNumber);
+
+    /// <summary>
+    /// Whether the firmware in <paramref name="path"/> may go on <paramref name="device"/>. A file that names a board
+    /// goes on that board only. A file that names none is from before boards had that name, so only a Nyquist takes it.
+    /// </summary>
+    private static bool IsFileFor(SerialStreamingDevice device, string path)
+    {
+        var isNyquist = IsNyquist(device);
+        try
+        {
+            var board = FirmwareImage.Read(path).BoardPartNumber;
+            return board is null ? isNyquist : string.Equals(board, device.DevicePartNumber, StringComparison.OrdinalIgnoreCase)
+                || (isNyquist && string.IsNullOrWhiteSpace(device.DevicePartNumber));
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            // Core reads the file again before it writes, and says what is wrong with it.
+            return isNyquist;
+        }
+    }
+
+    private void RefuseFile(SerialStreamingDevice device, string path)
+    {
+        _appLogger.Warning($"No firmware update of {device.LogName()}: the file is not for this board.");
+        _host.ShowFirmwareError(FileOfAnotherBoardMessage(path));
+    }
+
+    /// <summary>Why a chosen file is not written.</summary>
+    internal static string FileOfAnotherBoardMessage(string path) =>
+        $"{Path.GetFileName(path)} is not made for this board, so nothing was written. Choose the file that DAQiFi gave you for it.";
+
+    /// <summary>
     /// Whether the releases of <c>daqifi-nyquist-firmware</c>, the only ones the app looks up, are for
     /// <paramref name="device"/>. Each release holds one image, built for the inputs and outputs of the
     /// Nyquist 1. A Nyquist 2 or 3 has the same processor, so nothing else would stop the write.
@@ -993,7 +1047,7 @@ public class FirmwareUpdateCoordinator
         _host.ShowFirmwareError(NoReleaseMessage);
     }
 
-    /// <summary>Why the app offers a Nyquist 2 or 3 no release, in the drawer and when a write is refused.</summary>
+    /// <summary>Why the app offers a Nyquist 2 or 3, or a custom board, no release, in the drawer and when a write is refused.</summary>
     internal const string NoReleaseMessage =
         "The published firmware is for the Nyquist 1 only. To update this board, choose a firmware file made for it.";
 

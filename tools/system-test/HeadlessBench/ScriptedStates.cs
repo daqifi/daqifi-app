@@ -68,6 +68,8 @@ internal static partial class HeadlessBench
             RunSensorSetupRow),
         new("setups", "SETUPS", "a ready-made setup gives the board its inputs, scales, rate and alarms, on the desktop and on the phone",
             RunSetupsRow),
+        new("custom-board", "CUSTOM", "a board that is not a Nyquist shows its own name, and its pressure input reads psi",
+            RunCustomBoardRow),
         new("demo-board", "DEMO", "TRY THE DEMO shows live signals after one click, on the desktop and on the phone",
             RunDemoBoardRow),
         new("assistant", "ASSISTANT", "an AI assistant reads, records and switches an output, with the yes of the person, and STOP ends it",

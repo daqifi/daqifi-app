@@ -342,6 +342,34 @@ public sealed class StreamStallWatchTests
         });
     }
 
+    /// <summary>A custom board can have 32 digital lines. And the number of the frames starts again after 65,535.</summary>
+    [Fact]
+    public void The_levels_of_32_lines_and_of_many_frames_are_kept()
+    {
+        using var harness = CoreDecodingHarness.Create(digitalPorts: 32);
+        harness.EnableDigital(31);
+        harness.Device.InitializeStreaming();
+        IStreamingDevice device = harness.Device;
+
+        for (var sample = 0u; sample <= ushort.MaxValue; sample++) { Feed(sample, 0, 0, 1, 0); }
+        Assert.True(device.StreamedLevels!.Value.IsHigh(16));
+        Assert.False(device.StreamedLevels!.Value.IsHigh(31));
+        Assert.Equal(1, device.StreamedLevels!.Value.Frames);
+        var before = Assert.NotNull(device.StreamedLevelSince(31));
+
+        Feed(ushort.MaxValue + 1u, 0, 0, 0, 0x80);
+
+        Assert.True(device.StreamedLevels!.Value.IsHigh(31));
+        Assert.False(device.StreamedLevels!.Value.IsHigh(16));
+        Assert.True(device.StreamedLevelSince(31) > before);
+
+        void Feed(uint sample, params byte[] levels) => harness.Core.Feed(new Daqifi.Core.Communication.Messages.DaqifiOutMessage
+        {
+            MsgTimeStamp = CoreDecodingHarness.FirstCounter + sample * harness.TicksPerSample,
+            DigitalData = Google.Protobuf.ByteString.CopyFrom(levels)
+        });
+    }
+
     /// <summary>A real board sends its frames too when only an output is on.</summary>
     [Fact]
     public void A_real_device_with_only_an_output_on_can_be_silent()

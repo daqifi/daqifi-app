@@ -145,6 +145,20 @@ public abstract partial class AbstractChannel : ObservableObject, IChannel
     // Downstream-only (issue #779). Implemented by derived classes to delegate to core.
     public abstract string PhysicalName { get; }
 
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public Models.ChannelUserSettings DefaultSettings
+    {
+        get
+        {
+            var stated = _owner?.DescriptionOf(Type, Index);
+            var name = stated?.Name ?? PhysicalName;
+            return IsAnalog && stated?.Sensor is { } sensor
+                ? new(name, Sensors.SensorKind.Linear(sensor.Slope, sensor.Intercept), true, null, CleanUnit(sensor.Unit))
+                : new(name, null, false, null);
+        }
+    }
+
     public string DeviceName { get; set; }
 
     /// <summary>The device of the channel, or null without one. Downstream-only (issue #662).</summary>

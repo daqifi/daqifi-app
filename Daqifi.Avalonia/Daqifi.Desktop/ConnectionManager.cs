@@ -895,16 +895,19 @@ public partial class ConnectionManager : ObservableObject
     // Downstream-only: no upstream counterpart.
     private void RestoreChannelSettings(IStreamingDevice device, DaqifiSettings? settings)
     {
-        if (settings is null) { return; }
-
         try
         {
             var serial = device.DeviceSerialNo;
-            if (string.IsNullOrWhiteSpace(serial)) { return; }
+            if (settings is null || string.IsNullOrWhiteSpace(serial))
+            {
+                foreach (var channel in device.DataChannels.ToList()) { ApplyBoardSettings(channel); }
+                return;
+            }
 
             var restored = 0;
             foreach (var channel in device.DataChannels.ToList())
             {
+                ApplyBoardSettings(channel);
                 if (settings.RememberedChannelSettings(serial, channel.Type, channel.Index) is { } remembered)
                 {
                     ApplyChannelSettings(channel, remembered);
@@ -930,6 +933,17 @@ public partial class ConnectionManager : ObservableObject
         catch (Exception ex)
         {
             AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.LogName()}.");
+        }
+    }
+
+    /// <summary>Gives an input the name and the built-in sensor that its board states. Most boards state none.</summary>
+    // Downstream-only: no upstream counterpart.
+    private static void ApplyBoardSettings(IChannel channel)
+    {
+        var settings = channel.DefaultSettings;
+        if (settings.Name != channel.PhysicalName || settings.ScaleExpression is not null)
+        {
+            ApplyChannelSettings(channel, settings);
         }
     }
 
@@ -987,13 +1001,12 @@ public partial class ConnectionManager : ObservableObject
 
     /// <summary>
     /// The settings of <paramref name="channel"/> as <see cref="DaqifiSettings"/> remembers them, or
-    /// <c>null</c> when they are all the defaults: the name of the pin, no expression, scaling off
-    /// and the default colour of the input.
+    /// <c>null</c> when they are all the defaults (<see cref="IChannel.DefaultSettings"/>).
     /// </summary>
     internal static ChannelUserSettings? ChannelSettingsOf(IChannel channel)
     {
         var settings = AllChannelSettingsOf(channel);
-        return settings == new ChannelUserSettings(channel.PhysicalName, null, false, null) ? null : settings;
+        return settings == channel.DefaultSettings ? null : settings;
     }
 
     /// <summary>

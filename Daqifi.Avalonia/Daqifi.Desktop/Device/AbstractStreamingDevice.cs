@@ -177,12 +177,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <inheritdoc />
     public long ReceivedStreamFrameCount => Interlocked.Read(ref _receivedStreamFrameCount);
 
-    // The levels of the last frame that had them (16 bits), how late it came in ms (16 bits), and above them the number of
-    // these frames. One number, so that the UI thread never reads half of a change.
+    // The levels of the last frame that had them (32 bits), how late it came in ms (16 bits), and above them the number of
+    // these frames (1 to 65535, then 1 again). One number, so that the UI thread never reads half of a change.
     private long _streamedLevels;
 
     // When each pin changed in the stream, in ticks of the samples. 0 is not in this stream.
-    private readonly long[] _levelSince = new long[16];
+    private readonly long[] _levelSince = new long[32];
 
     /// <inheritdoc />
     // Downstream-only: no upstream counterpart.
@@ -199,7 +199,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     // Downstream-only: no upstream counterpart.
     public virtual BoardLevels? StreamedLevels =>
         Interlocked.Read(ref _streamedLevels) is var levels and not 0
-            ? new BoardLevels((ushort)levels, levels >>> 32, TimeSpan.FromMilliseconds((ushort)(levels >>> 16))) : null;
+            ? new BoardLevels((uint)levels, levels >>> 48, TimeSpan.FromMilliseconds((ushort)(levels >>> 32))) : null;
 
     /// <summary>A good link has shorter pauses than this nearly always. At a slow rate it is some sample periods.</summary>
     private const int SilentAfterMs = 1000;
@@ -288,6 +288,26 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <summary>Gets the device part number. Backed by <see cref="Metadata"/>.</summary>
     public string DevicePartNumber => Metadata.PartNumber;
 
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    // The type from the property: a found device has one before it has metadata.
+    public string ProductName =>
+        Metadata.CapabilityDocument?.Identity?.ProductName ?? DeviceType.GetProductName() ?? DevicePartNumber;
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public CapabilityChannel? DescriptionOf(ChannelType type, int index)
+    {
+        // Each kind has numbers of its own, from 0.
+        var kind = type switch
+        {
+            ChannelType.Digital => CapabilityChannelKind.DigitalIo,
+            ChannelType.AnalogOutput => CapabilityChannelKind.AnalogOutput,
+            _ => CapabilityChannelKind.AnalogInput,
+        };
+        return Metadata.CapabilityDocument?.Channels.FirstOrDefault(c => c.Kind == kind && c.Id == index);
+    }
+
     /// <summary>Gets or sets the device serial number. Backed by <see cref="Metadata"/>.</summary>
     public string DeviceSerialNo
     {
@@ -359,10 +379,10 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         get
         {
             var label = _shortLabel;
-            if (label is null || label.FriendlyName != FriendlyName || label.Type != DeviceType
-                || label.PartNumber != DevicePartNumber || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
+            if (label is null || label.FriendlyName != FriendlyName || label.ProductName != ProductName
+                || label.Serial != DeviceSerialNo || label.Suffix != LabelSuffix)
             {
-                label = new LabelParts(FriendlyName, DeviceType, DevicePartNumber, DeviceSerialNo, LabelSuffix,
+                label = new LabelParts(FriendlyName, ProductName, DeviceSerialNo, LabelSuffix,
                     DeviceLabels.InPieces(this).Text);
 
                 // With none of the parts, the label is the port or the address, which can change.
@@ -377,7 +397,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     }
 
     private sealed record LabelParts(
-        string? FriendlyName, DeviceType Type, string? PartNumber, string? Serial, string Suffix, string Text);
+        string? FriendlyName, string ProductName, string? Serial, string Suffix, string Text);
 
     private LabelParts? _shortLabel;
 
@@ -443,7 +463,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (e.PropertyName is nameof(ShortLabel) && !string.IsNullOrEmpty(DeviceSerialNo)) { PrivateDetails.Hide(ShortLabel, "<device>"); }
 
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
-            or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
+            or nameof(ProductName) or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
             or nameof(LabelSuffix))
         {
             base.OnPropertyChanged(new System.ComponentModel.PropertyChangedEventArgs(nameof(ShortLabel)));
@@ -1768,15 +1788,18 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         _lastOnBoard = onBoard;
 
         if (frame?.DigitalData is not { Length: > 0 } levels) { return; }
-        long high = levels[0] | (levels.Length > 1 ? levels[1] << 8 : 0);
+        uint high = 0;
+        for (var i = 0; i < Math.Min(levels.Length, sizeof(uint)); i++) { high |= (uint)levels[i] << (8 * i); }
         var late = Math.Min(way - shortest, ushort.MaxValue);
-        var changed = Interlocked.Read(ref _streamedLevels) ^ high;
+        var before = Interlocked.Read(ref _streamedLevels);
+        var changed = (uint)before ^ high;
         for (var pin = 0; pin < _levelSince.Length; pin++)
         {
             if ((changed >> pin & 1) != 0 || _levelSince[pin] == 0) { Interlocked.Exchange(ref _levelSince[pin], onBoard.Ticks); }
         }
 
-        Interlocked.Exchange(ref _streamedLevels, ((Interlocked.Read(ref _streamedLevels) >>> 32) + 1) << 32 | late << 16 | high);
+        var frames = (before >>> 48) % ushort.MaxValue + 1;
+        Interlocked.Exchange(ref _streamedLevels, frames << 48 | late << 32 | high);
     }
 
     /// <summary>
@@ -3336,6 +3359,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
         // All other identity properties delegate directly to Metadata — just notify bindings.
         OnPropertyChanged(nameof(DevicePartNumber));
+        OnPropertyChanged(nameof(ProductName));
         OnPropertyChanged(nameof(DeviceSerialNo));
         OnPropertyChanged(nameof(DeviceVersion));
         OnPropertyChanged(nameof(IpAddress));

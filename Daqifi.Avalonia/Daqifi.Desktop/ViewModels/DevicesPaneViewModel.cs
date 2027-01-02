@@ -75,7 +75,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
     public WifiStatusMonitor WifiStatus { get; }
 
     /// <summary>
-    /// True when the app can update the firmware of the selected device: a Nyquist (issue #1634) on USB.
+    /// True when the app can update the firmware of the selected device: a Nyquist (issue #1634) or a custom
+    /// board of DAQiFi, on USB.
     /// </summary>
     public bool SelectedDeviceSupportsFirmwareUpdate =>
         SelectedDevice is { ConnectionType: ConnectionType.Usb } && !IsOtherBoard;
@@ -86,8 +87,8 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         ? FirmwareUpdateCoordinator.NotANyquistMessage
         : "Firmware updates require a USB connection.";
 
-    /// <summary>True when the selected device is not a Nyquist, so no release is for it.</summary>
-    private bool IsOtherBoard => SelectedDevice is { } device && !FirmwareUpdateCoordinator.IsNyquist(device);
+    /// <summary>True when the selected device is no board of DAQiFi, so no firmware is for it.</summary>
+    private bool IsOtherBoard => SelectedDevice is { } device && !FirmwareUpdateCoordinator.TakesFiles(device);
 
     /// <summary>True when the newest release can go on the selected device, so the drawer may offer it.</summary>
     private bool HasReleases => SelectedDevice is null || FirmwareUpdateCoordinator.HasReleases(SelectedDevice);
@@ -667,7 +668,7 @@ public partial class DevicesPaneViewModel : ObservableObject, IDisposable
         {
             RaiseFirmwareAvailabilityChanged();
         }
-        else if (e.PropertyName == nameof(IStreamingDevice.DeviceType))
+        else if (e.PropertyName is nameof(IStreamingDevice.DeviceType) or nameof(IStreamingDevice.ProductName))
         {
             OnPropertyChanged(nameof(SelectedDeviceSupportsFirmwareUpdate));
             OnPropertyChanged(nameof(FirmwareUpdateUnavailableText));
