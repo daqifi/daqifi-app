@@ -1,7 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
-using Daqifi.Desktop.Helpers;
+using System.Text;
 
 namespace Daqifi.Desktop.Assistant;
 
@@ -18,6 +18,11 @@ public static class AssistantProcess
     private const uint QueryLimitedInformation = 0x1000;
     private const int CommandLineInformation = 60;
 
+    // CTL_KERN and KERN_PROCARGS2 of sys/sysctl.h, and the most that macOS lets a program have (ARG_MAX).
+    private const int ControlKernel = 1;
+    private const int KernelProcessArguments = 49;
+    private const int MacArgumentsLimit = 1 << 20;
+
     /// <summary>True only when the system says that this process of DAQiFi was started as the program of an assistant.</summary>
     public static bool Is(int processId)
     {
@@ -25,7 +30,7 @@ public static class AssistantProcess
         {
             var arguments = OperatingSystem.IsWindows() ? OnWindows(processId)
                 : OperatingSystem.IsLinux() ? File.ReadAllText($"/proc/{processId}/cmdline").Split('\0')
-                : OperatingSystem.IsMacOS() ? WithPs(processId)
+                : OperatingSystem.IsMacOS() ? OnMac(processId)
                 : null;
             return arguments?.Contains(AssistantEndpoint.Argument, StringComparer.Ordinal) == true;
         }
@@ -35,17 +40,40 @@ public static class AssistantProcess
         }
     }
 
-    /// <summary>On a Mac, "ps" is the way without native structures. Its answer has the program first, whose path can have spaces.</summary>
-    internal static string[]? WithPs(int processId)
+    /// <summary>"ps" would put all arguments in one line, and one argument with spaces would look like several.</summary>
+    [SupportedOSPlatform("macos")]
+    private static string[]? OnMac(int processId)
     {
-        using var process = Process.GetProcessById(processId);
-        var program = Path.GetFileName(process.MainModule?.FileName) ?? "";
-        using var ps = ExternalLaunch.Start(new ProcessStartInfo("ps", ["-ww", "-o", "args=", "-p", $"{processId}"]) { UseShellExecute = false, RedirectStandardOutput = true });
-        if (ps is null) { return null; }
-        var line = ps.StandardOutput.ReadToEnd().Trim();
-        ps.WaitForExit();
-        var start = program.Length == 0 ? -1 : line.IndexOf(program, StringComparison.Ordinal);
-        return line[(start < 0 ? 0 : start + program.Length)..].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var answer = new byte[MacArgumentsLimit];
+        nint size = answer.Length;
+        return sysctl([ControlKernel, KernelProcessArguments, processId], 3, answer, ref size, IntPtr.Zero, 0) == 0
+            ? ArgumentsInMacAnswer(answer.AsSpan(0, (int)size))
+            : null;
+    }
+
+    /// <summary>
+    /// The arguments without the program. The answer is the number of arguments (4 bytes), the path of the program, zeros, and
+    /// then each argument with a zero at its end, the program first. The environment follows, and is not read.
+    /// </summary>
+    internal static string[]? ArgumentsInMacAnswer(ReadOnlySpan<byte> answer)
+    {
+        if (answer.Length < sizeof(int)) { return null; }
+        var count = BitConverter.ToInt32(answer);
+        var rest = answer[sizeof(int)..];
+        var end = rest.IndexOf((byte)0);
+        if (end < 0) { return null; }
+        rest = rest[end..].TrimStart((byte)0);
+
+        var arguments = new List<string>();
+        for (var i = 0; i < count; i++)
+        {
+            end = rest.IndexOf((byte)0);
+            if (end < 0) { return null; }
+            if (i > 0) { arguments.Add(Encoding.UTF8.GetString(rest[..end])); }
+            rest = rest[(end + 1)..];
+        }
+
+        return [.. arguments];
     }
 
     [SupportedOSPlatform("windows")]
@@ -87,6 +115,9 @@ public static class AssistantProcess
             LocalFree(list);
         }
     }
+
+    [DllImport("libc")]
+    private static extern int sysctl(int[] name, uint nameLength, byte[] answer, ref nint size, IntPtr newValue, nint newSize);
 
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern IntPtr OpenProcess(uint desiredAccess, bool inheritHandle, uint processId);
