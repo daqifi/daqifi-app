@@ -42,6 +42,40 @@ public class ChannelLineSeries : LineSeries
     /// <inheritdoc />
     protected override void RenderLine(IRenderContext rc, IList<ScreenPoint> pointsToRender)
     {
+        // The time to draw dashes grows with the length of the line. Two boards with eight noisy inputs of the same colours
+        // held the window for three seconds at each zoom. Dashes that lie on each other cannot be seen, so such a line is solid.
+        var dashes = Dashes;
+        if (dashes is not null && HidesDashes(pointsToRender)) { Dashes = null; }
+        try { RenderTrace(rc, pointsToRender); }
+        finally { Dashes = dashes; }
+    }
+
+    /// <summary>
+    /// Whether the line goes up and down so often that its dashes cover each other: it is this many times as long as it is wide.
+    /// Only what is between the top and the bottom of the plot counts: with a part of the height in view, a few edges can be very
+    /// long and still far from each other. A short piece keeps its dashes, or one steep edge between two gaps would be solid.
+    /// </summary>
+    private bool HidesDashes(IList<ScreenPoint> points)
+    {
+        const int timesAsLong = 100;
+        const int shortWidth = 20;
+        var longest = timesAsLong * Math.Max(shortWidth, points[^1].X - points[0].X);
+        var length = 0.0;
+        var plot = PlotModel.PlotArea;
+        for (var i = 1; i < points.Count && length <= longest; i++)
+        {
+            var (from, to) = (points[i - 1], points[i]);
+            var height = Math.Abs(to.Y - from.Y);
+            var inView = Math.Abs(Math.Clamp(to.Y, plot.Top, plot.Bottom) - Math.Clamp(from.Y, plot.Top, plot.Bottom));
+            if (inView > 0) { length += from.DistanceTo(to) * inView / height; }
+            else if (height == 0 && from.Y >= plot.Top && from.Y <= plot.Bottom) { length += Math.Abs(to.X - from.X); }
+        }
+
+        return length > longest;
+    }
+
+    private void RenderTrace(IRenderContext rc, IList<ScreenPoint> pointsToRender)
+    {
         if (!IsDigital)
         {
             base.RenderLine(rc, pointsToRender);

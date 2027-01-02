@@ -271,6 +271,10 @@ public sealed partial class SignalLabViewModel : ObservableObject, IDisposable
         Math.SetChannels(_channels);
     }
 
+    /// <summary>The device with this serial number left the stream. The other ones go on.</summary>
+    public void RemoveChannelsOf(string deviceSerial) =>
+        SetChannels(_channels.Where(c => c.DeviceSerialNo != deviceSerial).ToList());
+
     private void SyncSignals()
     {
         // What the box and this method select now is not the choice of the user.

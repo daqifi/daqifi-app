@@ -815,7 +815,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             StatusMessage = string.Empty;
             ViewerNotice = string.Empty;
-            var (path, average) = await PrepareShareAsync(sharer, session, type, cancellationToken);
+            var (path, average, isStorageFull) = await PrepareShareAsync(sharer, session, type, cancellationToken);
 
             if (cancellationToken.IsCancellationRequested)
             {
@@ -830,7 +830,10 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             CanCancelBusy = false;
             if (path is null)
             {
-                ReportShareFailure(asWorkbook
+                // Not "use Export": that needs the same space twice.
+                ReportShareFailure(isStorageFull
+                    ? "There isn't enough free storage for this file, so nothing was shared. Free some storage, and try again."
+                    : asWorkbook
                     ? "Couldn't make the spreadsheet. Try again, or use Export."
                     : "Couldn't prepare the session to share. Nothing was shared. Try again, or use Export.");
                 return;
@@ -849,7 +852,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     /// Writes the file to share. The path is null when there is no file: after a failure, which is logged, and
     /// after a cancel. Each row of the file is the average of <c>Average</c> samples.
     /// </summary>
-    private async Task<(string? Path, int Average)> PrepareShareAsync(
+    private async Task<(string? Path, int Average, bool IsStorageFull)> PrepareShareAsync(
         IFileSharer sharer, LoggingSession session, ExportFileType type, CancellationToken cancellationToken)
     {
         var asWorkbook = type == ExportFileType.Workbook;
@@ -861,27 +864,28 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             if (asWorkbook)
             {
                 var workbookExporter = NewWorkbookExporter();
-                return await Task.Run(() => WriteWorkbookToShareAsync(workbookExporter, directory, session, progress, _appLogger, cancellationToken));
+                var (path, average) = await Task.Run(() => WriteWorkbookToShareAsync(workbookExporter, directory, session, progress, _appLogger, cancellationToken));
+                return (path, average, false);
             }
 
             if (type.Create is { } create)
             {
                 var research = NewResearchExporter();
                 return (await Task.Run(() => WriteShareFile(type, directory, session, _appLogger,
-                    path => WriteResearchFile(research, create, session, path, progress, cancellationToken))), 1);
+                    path => WriteResearchFile(research, create, session, path, progress, cancellationToken))), 1, false);
             }
 
             var exporter = NewExporter();
-            return (await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken)), 1);
+            return (await Task.Run(() => WriteShareFile(exporter, directory, session, progress, _appLogger, cancellationToken)), 1, false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            return (null, 1);
+            return (null, 1, false);
         }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not write the session to share");
-            return (null, 1);
+            return (null, 1, DestinationFailureClassifier.IsDiskFull(ex));
         }
     }
 
@@ -994,7 +998,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
     internal static string? WriteShareFile(OptimizedLoggingSessionExporter exporter, string shareRoot,
         LoggingSession session, IProgress<int> progress, IAppLogger logger, CancellationToken cancellationToken) =>
         WriteShareFile(ExportFileType.Csv, shareRoot, session, logger,
-            path => ExportOne(exporter, session, path, sessionIndex: 0, totalSessions: 1, progress, cancellationToken));
+            path => exporter.ExportLoggingSession(
+                session, path, exportRelativeTime: false, progress, cancellationToken, sessionIndex: 0, totalSessions: 1));
 
     /// <summary>As the other one, for any type of file. <paramref name="write"/> gets the path, and says whether it wrote.</summary>
     private static string? WriteShareFile(ExportFileType type, string shareRoot, LoggingSession session, IAppLogger logger, Func<string, bool> write)
@@ -1183,9 +1188,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
                     if (every is not null)
                     {
-                        every.Draw();
-                        _viewerMeans = every.Means;
-                        Comparison.RefreshChanges();
+                        ShowEverySample(every);
                         return;
                     }
 
@@ -1221,7 +1224,7 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
             // harmless no-op), never a disposed one. _viewCts holds the newest source until replaced,
             // and GC reclaims superseded ones. Only the UI-bound spinner needs the UI thread + the
             // current-load guard (a superseded load must not clear a newer load's "Loading…").
-            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = false; } });
+            OnUi(() => { if (token == _viewToken) { IsViewerLoading = false; IsViewerRefining = _viewerDetailCts is not null; } });
         }
     }
 
@@ -1418,7 +1421,17 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         foreach (var series in traces.Series)
         {
             var key = ((string, string))series.Tag;
-            series.ItemsSource = gaps.Apply(key, points[key]);
+            var line = points[key];
+            if (sampledFrom is not null)
+            {
+                // A day at 1 kHz comes with 80,000 samples for each channel. The plot needed seconds to draw them, and the app
+                // stood still. ReadEverySample gives it the same number of parts.
+                line = [];
+                MinMaxVisible.Reduce(
+                    line, points[key], series is ChannelLineSeries { IsDigital: true }, double.NegativeInfinity, double.PositiveInfinity, VIEWER_PARTS);
+            }
+
+            series.ItemsSource = gaps.Apply(key, line);
             model.Series.Add(series);
         }
 

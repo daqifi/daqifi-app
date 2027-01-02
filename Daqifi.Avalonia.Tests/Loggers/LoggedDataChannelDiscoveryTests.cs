@@ -283,7 +283,7 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
     /// <see cref="SessionDataRepository.INITIAL_LOAD_POINTS"/>, so it stops the read when it has found
     /// each channel that the session lists (#1136). With no list, with an empty one, or when a device
     /// starts late, it reads on. The plot must stay the same: the channels, in the order the full batch
-    /// gives them, and for each of them the points of the full-range load, each one a stored row. Two
+    /// gives them, and for each of them points of the full-range load, each one a stored row. Two
     /// late devices have the same inputs, so only the place of their first rows gives their order. The
     /// names and serials differ only in their last characters, because the loader compares their bytes.
     /// </summary>
@@ -345,8 +345,13 @@ public sealed class LoggedDataChannelDiscoveryTests : IDisposable
             var key = ((string Serial, string Name))line.Tag;
             // Without the gap markers.
             var points = ((IEnumerable<DataPoint>)line.ItemsSource).Where(p => p.IsDefined()).ToList();
-            Assert.Equal(fullRange[key], points);
-            Assert.True(points.Count > SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2, $"{key}: {points.Count} points");
+            // The lowest and the highest point of each part of the load, in its order.
+            var loaded = fullRange[key];
+            Assert.Equal(loaded.Intersect(points), points);
+            Assert.Equal((loaded[0], loaded[^1]), (points[0], points[^1]));
+            Assert.Equal((loaded.Min(p => p.Y), loaded.Max(p => p.Y)), (points.Min(p => p.Y), points.Max(p => p.Y)));
+            // A digital line, as here, can need a third point where its value changes back.
+            Assert.InRange(points.Count, SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2, SessionDataRepository.SAMPLED_POINTS_PER_CHANNEL / 2 * 3);
             Assert.Empty(points.Except(stored[key]));
         }
     }
