@@ -28,10 +28,13 @@ internal interface IComparedPlot
     int Parts { get; }
 
     /// <summary>
-    /// The parts of the visible range that the plot draws, and then a zoom reads the samples of a long recording. Null for
-    /// a plot that always has the whole line, and never more of a long recording than <see cref="Parts"/>.
+    /// The parts of the visible range that the plot draws. Null for a plot that always has the whole line, so that a pan shows
+    /// it at once.
     /// </summary>
     int? Buckets { get; }
+
+    /// <summary>The parts of the visible range that a zoom into a long recording reads.</summary>
+    int DetailParts { get; }
 
     /// <summary>
     /// True while the plot shows only a part of the samples and the app reads the others. A pulse can be missing then, so
@@ -412,7 +415,7 @@ public sealed partial class RecordingComparison : ObservableObject
     /// <summary>For a zoom into a long recording: reads every sample of what shows, and draws it when it is there.</summary>
     private async void ReadDetail(double visibleFrom, double visibleTo)
     {
-        if (_plot is not { Buckets: { } buckets, Repository: { } repository } || _compared is not { IsExact: false } compared || _comparedLines.Count == 0) { return; }
+        if (_plot is not { DetailParts: var parts, Repository: { } repository } || _compared is not { IsExact: false } compared || _comparedLines.Count == 0) { return; }
         var from = visibleFrom - _comparisonShift;
         var to = visibleTo - _comparisonShift;
         if (_comparedDetail is { } old && old.From == from && old.To == to) { return; }
@@ -421,22 +424,26 @@ public sealed partial class RecordingComparison : ObservableObject
         IsReadingComparison = false;
         // As NeedsMoreDetail does it for the open recording.
         var visibleParts = (to - from) / (compared.End - compared.Start) * _plot.Parts;
-        if (!(visibleParts < buckets / 2) || to < compared.Start || from > compared.End) { return; }
+        if (!(visibleParts < parts / 2) || to < compared.Start || from > compared.End) { return; }
 
         var cts = _comparedDetailCts = new CancellationTokenSource();
         IsReadingComparison = true;
         var (detail, _) = await ReadCompared(cts, token =>
-            compared.ReadDetail(repository, from, to, buckets, token));
+            compared.ReadDetail(repository, from, to, parts, token));
         _plot.UiThread.Invoke(() =>
         {
             if (_comparedDetailCts != cts) { return; }
 
             _comparedDetailCts = null;
+            if (detail is not null)
+            {
+                _comparedDetail = detail;
+                PlaceLines(from + _comparisonShift, to + _comparisonShift);
+                if (_plot.Buckets is null) { RefreshChanges(); }
+                _plot.Model?.InvalidatePlot(true);
+            }
+            // Last: who waits for the read wants to see its samples.
             IsReadingComparison = false;
-            if (detail is null) { return; }
-            _comparedDetail = detail;
-            PlaceLines(from + _comparisonShift, to + _comparisonShift);
-            _plot.Model?.InvalidatePlot(true);
         });
     }
 

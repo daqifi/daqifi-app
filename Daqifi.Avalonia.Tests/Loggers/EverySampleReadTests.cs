@@ -1,4 +1,5 @@
 using System.Reflection;
+using Daqifi.Avalonia.Tests.Views;
 using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Models;
@@ -69,23 +70,13 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
             var path = Path.Combine(directory, "test.db");
             File.Copy(session.Database, path);
             Insert(path, 2, 1000, Enumerable.Range(0, 5000).Select(i => (Analog, Start + i * 10_000L, i == 3000 ? 6.0 : 1.01 + i % 9 * 0.01)));
-            var repository = new SessionDataRepository(TestDatabase.Contexts(path), new RecordingAppLogger());
-            var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
-            typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
-            var opened = Stored(path);
-            var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
-            foreach (var channel in built.channels) { viewer.ViewerChannels.Add(channel); }
-            viewer.SessionPlotModel = built.model;
-            typeof(LoggedSessionsMobileViewModel).GetField("_viewerOrigin", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, built.firstTime);
-            viewer.OpenForComparison(opened, built.model, isExact: false);
+            var (viewer, readEverySample) = OpenPhoneViewer(path);
             viewer.IsViewerRefining = true;
             await viewer.CompareWithCommand.ExecuteAsync(new LoggingSession(2, "Session 2").AsStored(path));
-            built.model.Axes.First(axis => axis.Key == PlotModelFactory.TIME_AXIS_KEY).Zoom(5000, 10_000);
-            ((IPlotModel)built.model).Update(true);
+            ZoomPhone(viewer, 5000, 10_000);
             Assert.False(viewer.Comparison.LineUpCommand.CanExecute(null));
 
-            LoggedSessionsMobileViewModel.ReadEverySample(repository, opened, built.sampledFrom!.Value, built.model,
-                built.model.Series.OfType<ChannelLineSeries>().Where(line => line.Under is null), CancellationToken.None)!.Draw();
+            readEverySample().Draw();
             viewer.IsViewerRefining = false;
 
             Assert.True(viewer.Comparison.LineUpCommand.CanExecute(null));
@@ -96,6 +87,168 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         {
             try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
         }
+    }
+
+    /// <summary>
+    /// The phone drew the line between the lowest and the highest sample of each part of 200 ms at any zoom. A zoom to 50 ms
+    /// showed one straight line, where the recording goes up and down all the time.
+    /// </summary>
+    [Fact]
+    public async Task A_zoom_on_the_phone_shows_every_sample_of_the_range_and_keeps_the_rest_for_a_pan()
+    {
+        var (viewer, readEverySample) = OpenPhoneViewer(session.Database);
+        var line = viewer.ViewerChannels.First(channel => channel.ChannelName == "AI0").ActualSeries;
+        // The user can zoom before the read of every sample ends.
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.OnViewerSettled();
+        await viewer.ViewerDetailRead;
+        viewer.ShowEverySample(readEverySample());
+        await viewer.ViewerDetailRead;
+
+        AssertHasEverySample(100_000, 100_050);
+        Assert.False(viewer.IsViewerRefining);
+        var all = Drawn(line);
+        Assert.Equal((0, LongSession.Samples - 1), (all[0].X, all[^1].X));
+        Assert.Equal(all.Select(point => point.X).Order(), all.Select(point => point.X));
+        AssertPulses(LongSession.Pulses, all, shown: true);
+        var item = viewer.ViewerChannels.First(channel => channel.ActualSeries == line);
+        var stats = ((IComparedPlot)viewer).StatsOf(item, 100_000, 100_050);
+        Assert.Equal(Enumerable.Range(100_000, 51).Average(LongSession.AnalogValue), stats.Mean, 9);
+
+        ZoomPhone(viewer, 200_000, 200_100);
+        viewer.OnViewerSettled();
+        await viewer.ViewerDetailRead;
+        AssertHasEverySample(200_000, 200_100);
+        Assert.True(Within(100_000, 100_050).Count < 5);
+
+        ZoomPhone(viewer, 0, 300_000);
+        viewer.OnViewerSettled();
+        await viewer.ViewerDetailRead;
+        Assert.True(Within(200_000, 200_100).Count < 5);
+
+        // A closed viewer forgets a read that still runs.
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.OnViewerSettled();
+        var running = viewer.ViewerDetailRead;
+        viewer.CloseViewerCommand.Execute(null);
+        await running;
+        Assert.False(viewer.IsViewerRefining);
+
+        List<DataPoint> Within(double from, double to) => Drawn(line).FindAll(point => point.X >= from && point.X <= to);
+
+        void AssertHasEverySample(int from, int to)
+        {
+            var visible = Within(from, to);
+            Assert.Equal(Enumerable.Range(from, to - from + 1).Select(i => new DataPoint(i, LongSession.AnalogValue(i))), visible);
+        }
+    }
+
+    /// <summary>The user zooms elsewhere and comes back before the read of the other range ends.</summary>
+    [Fact]
+    public async Task A_late_read_on_the_phone_does_not_replace_the_range_that_shows_again()
+    {
+        using var contexts = new HeldContexts(session.Database);
+        contexts.LetGo();
+        var (viewer, readEverySample) = OpenPhoneViewer(session.Database, contexts);
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.ShowEverySample(readEverySample());
+        await viewer.ViewerDetailRead;
+
+        contexts.Hold();
+        ZoomPhone(viewer, 200_000, 200_050);
+        viewer.OnViewerSettled();
+        var late = viewer.ViewerDetailRead;
+        Assert.True(viewer.IsViewerRefining);
+        ZoomPhone(viewer, 100_000, 100_050);
+        viewer.OnViewerSettled();
+        Assert.False(viewer.IsViewerRefining);
+        contexts.LetGo();
+        await late;
+
+        var line = viewer.ViewerChannels.First(channel => channel.ChannelName == "AI0").ActualSeries;
+        Assert.Equal(51, Drawn(line).Count(point => point.X is >= 100_000 and <= 100_050));
+        Assert.False(viewer.IsViewerRefining);
+    }
+
+    [Fact]
+    public async Task A_zoom_on_the_phone_shows_every_sample_of_the_compared_session_too()
+    {
+        var directory = Directory.CreateTempSubdirectory("daqifi-every-sample-").FullName;
+        try
+        {
+            var path = Path.Combine(directory, "test.db");
+            File.Copy(session.Database, path);
+            Insert(path, 2, 1000, Enumerable.Range(0, LongSession.Samples).Select(i => (Analog, Start + i * 10_000L, 2 + i % 7 * 0.01)));
+            // The two recordings are read at the same time, and one thread draws both, as in the app.
+            using var ui = new SerialTestUi();
+            await await ui.Get(() => CompareAndZoom(path));
+        }
+        finally
+        {
+            try { Directory.Delete(directory, recursive: true); } catch { /* best-effort cleanup */ }
+        }
+
+        async Task CompareAndZoom(string path)
+        {
+            await Task.Yield(); // the limit of the test thread is for the start only
+            var (viewer, readEverySample) = OpenPhoneViewer(path);
+            await viewer.CompareWithCommand.ExecuteAsync(new LoggingSession(2, "Session 2").AsStored(path));
+            viewer.ShowEverySample(readEverySample());
+            var compared = viewer.SessionPlotModel!.Series.OfType<ChannelLineSeries>().Single(line => line.Under is not null && ((ValueTuple<string, string>)line.Under.Tag) == Analog);
+            await Eventually.True(() => !viewer.Comparison.IsReadingComparison, "the compared session was not read");
+            Assert.True(Within().Count < 5);
+
+            ZoomPhone(viewer, 100_000, 100_050);
+            viewer.OnViewerSettled();
+            await viewer.ViewerDetailRead;
+            await Eventually.True(() => !viewer.Comparison.IsReadingComparison, "the samples of the zoom were not read");
+
+            Assert.Equal(Enumerable.Range(100_000, 51).Select(i => new DataPoint(i, 2 + i % 7 * 0.01)), Within());
+            var change = viewer.ViewerChannels.First(channel => channel.ChannelName == "AI0").Change;
+            Assert.Equal(Enumerable.Range(100_000, 51).Average(i => 2 + i % 7 * 0.01), change!.Compared.Mean, 9);
+            Assert.Equal(Enumerable.Range(100_000, 51).Average(LongSession.AnalogValue), change.Open.Mean, 9);
+
+            List<DataPoint> Within() => Drawn(compared).FindAll(point => point.X is >= 100_000 and <= 100_050);
+        }
+    }
+
+    /// <summary>The line of a compared recording goes the same way, and keeps the breaks at the gaps.</summary>
+    [Fact]
+    public void A_part_with_every_sample_goes_into_a_line_with_its_gaps()
+    {
+        DataPoint P(double x) => new(x, x);
+        List<DataPoint> line = [P(0), P(10), DataPoint.Undefined, P(50), P(60), DataPoint.Undefined, P(90), P(100)];
+        ComparedRecording.Detail Every(params double[] times) => new(0, 0, new(new() { [Analog] = [.. times.Select(P)] }, new(), []));
+
+        Assert.Equal([P(0), P(10), DataPoint.Undefined, P(51), P(52), P(60), DataPoint.Undefined, P(90), P(100)], Fix(Every(51, 52).Into(line, Analog)));
+        Assert.Equal([P(0), P(10), DataPoint.Undefined, P(50), P(55), P(60), DataPoint.Undefined, P(90), P(100)], Every(50, 55, 60).Into(line, Analog));
+        Assert.Equal([P(0), P(1), P(2), P(10), DataPoint.Undefined, P(50), P(60), DataPoint.Undefined, P(90), P(100)], Every(0, 1, 2).Into(line, Analog));
+        Assert.Equal([.. line[..7], P(95), P(100)], Every(95, 100).Into(line, Analog));
+        Assert.Same(line, Every().Into(line, Analog));
+
+        static List<DataPoint> Fix(List<DataPoint> points) => points.FindAll(point => point.X != 50);
+    }
+
+    private static (LoggedSessionsMobileViewModel Viewer, Func<LoggedSessionsMobileViewModel.EverySample> ReadEverySample) OpenPhoneViewer(
+        string path, IDbContextFactory<LoggingContext>? contexts = null)
+    {
+        var repository = new SessionDataRepository(contexts ?? TestDatabase.Contexts(path), new RecordingAppLogger());
+        var viewer = new LoggedSessionsMobileViewModel(static () => [], static action => { action(); return Task.CompletedTask; });
+        typeof(LoggedSessionsMobileViewModel).GetField("_repository", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, repository);
+        var opened = Stored(path);
+        var built = viewer.BuildSessionPlot(repository, opened, CancellationToken.None)!.Value;
+        foreach (var channel in built.channels) { viewer.ViewerChannels.Add(channel); }
+        viewer.SessionPlotModel = built.model;
+        typeof(LoggedSessionsMobileViewModel).GetField("_viewerOrigin", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(viewer, built.firstTime);
+        viewer.OpenForComparison(opened, built.model, isExact: false);
+        return (viewer, () => LoggedSessionsMobileViewModel.ReadEverySample(repository, opened, built.sampledFrom!.Value, built.model,
+            built.model.Series.OfType<ChannelLineSeries>().Where(line => line.Under is null), CancellationToken.None)!);
+    }
+
+    private static void ZoomPhone(LoggedSessionsMobileViewModel viewer, double from, double to)
+    {
+        viewer.SessionPlotModel!.Axes.First(axis => axis.Key == PlotModelFactory.TIME_AXIS_KEY).Zoom(from, to);
+        ((IPlotModel)viewer.SessionPlotModel).Update(true);
     }
 
     [Fact]
@@ -257,12 +410,14 @@ public sealed class EverySampleReadTests(EverySampleReadTests.LongSession sessio
         var (model, draw) = OpenOnPhone(session.Database);
         AssertPulses(LongSession.Pulses, Points(model, Analog), shown: false);
         var before = Points(model, Analog).Count;
+        // A few thousand, or the first picture of a long session of 16 inputs holds the app for seconds.
+        Assert.InRange(before, 1000, 3100);
         draw!();
 
         AssertPulses(LongSession.Pulses, Points(model, Analog), shown: true);
         AssertPulses(LongSession.Pulses, Points(model, Digital), shown: true);
         // The phone draws about as many points as before, so a pan stays as fast.
-        Assert.InRange(Points(model, Analog).Count, 1, before);
+        Assert.InRange(Points(model, Analog).Count, 1, 3100);
     }
 
     [Fact]

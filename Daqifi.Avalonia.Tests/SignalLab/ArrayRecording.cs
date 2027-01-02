@@ -20,10 +20,14 @@ internal sealed class ArrayRecording(double[] values, long[]? times = null) : IR
     /// <summary>The recording was deleted.</summary>
     public bool IsGone { get; set; }
 
+    /// <summary>What each read fails with.</summary>
+    public Exception? Failure { get; set; }
+
     public RecordedSamples? Read(SignalKey signal, long fromTicks, long toTicks, int most, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         Interlocked.Increment(ref _reads);
+        if (Failure is not null) { throw Failure; }
         if (IsGone) { return null; }
         var at = Enumerable.Range(0, values.Length).Where(n => _ticks[n] >= fromTicks && _ticks[n] <= toTicks).ToArray();
         var isCut = at.Length > most;

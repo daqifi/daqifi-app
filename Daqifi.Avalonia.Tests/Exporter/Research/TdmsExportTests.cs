@@ -45,7 +45,7 @@ public sealed class TdmsExportTests : IDisposable
         Assert.Equal(2_500.0, file["/"]["samples"]);
         Assert.Contains("average of 4 samples", (string)file["/"]["note"]);
         Assert.Equal(ResearchRecordings.SERIAL, file["/'Kiln rig'"]["serial_number"]);
-        Assert.Equal(1_000, file["/'Kiln rig'"]["sample_rate_hz"]);
+        Assert.Equal(250.0, file["/'Kiln rig'"]["sample_rate_hz"]);
         var tank = file["/'Kiln rig'/'Tank / inlet'"];
         Assert.Equal(("°C", "AI5", "analog"), (tank["unit_string"], tank["input"], tank["kind"]));
         Assert.False(file["/'Kiln rig'/'DIO3'"].ContainsKey("unit_string"));

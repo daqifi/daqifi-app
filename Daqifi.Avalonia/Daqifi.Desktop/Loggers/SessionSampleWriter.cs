@@ -1,5 +1,6 @@
 using Daqifi.Desktop.Channel;
 using Daqifi.Desktop.Common.Loggers;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
@@ -489,9 +490,11 @@ public sealed class SessionSampleWriter : IDisposable
                 if (consecutiveFailures == 1)
                 {
                     firstFailed = attempt;
-                    _appLogger.Error(ex,
-                        "Failed in Consumer Thread; retaining the batch for retry. Further " +
-                        "consecutive failures of this batch are suppressed until it succeeds.");
+                    const string message = "Failed in Consumer Thread; retaining the batch for retry. Further " +
+                        "consecutive failures of this batch are suppressed until it succeeds.";
+                    // A full disk is no fault of the app, and the user is told (SavingFault): no Sentry event.
+                    if (ex is SqliteException { SqliteErrorCode: SQLitePCL.raw.SQLITE_FULL }) { _appLogger.Warning(ex, message); }
+                    else { _appLogger.Error(ex, message); }
                 }
 
                 if (Environment.TickCount64 - firstFailed.Tick >= _tellFaultAfter.TotalMilliseconds)

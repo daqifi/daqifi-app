@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -50,11 +51,56 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     private IRecording? _recording;
     private (long From, long To) _part;
     private CancellationTokenSource? _work;
-    private (Part Part, RecordedPart Samples)? _last;
-    private (Part Part, SpectrumSettings Settings, FrequencyRange Range, RecordedSpectrum Spectrum)? _lastSpectrum;
+    private LastResults _last = new();
 
     /// <summary>One signal in one part of a recording.</summary>
-    private sealed record Part(IRecording Recording, SignalKey Signal, long From, long To);
+    private sealed record Part(IRecording Recording, SignalKey Signal, long From, long To)
+    {
+        /// <summary>Null when the recording is not there any more.</summary>
+        public RecordedPart? Read(CancellationToken cancellationToken) => RecordedPart.Read(Recording, Signal, From, To, MostSamples, cancellationToken);
+    }
+
+    /// <summary>The last result of each tool in the recording that shows. What a result depends on is its key.</summary>
+    private sealed class LastResults
+    {
+        public Last<Part, RecordedPart> Samples { get; } = new();
+
+        public Last<(Part, SpectrumSettings), (RecordedSpectrum Spectrum, FrequencyRange Range)> Spectrum { get; } = new();
+
+        /// <summary>No bands or no peaks: no frame fits between the gaps.</summary>
+        public Last<(Part, BandChoice), (SampleParts Samples, RecordedBands? Bands)> Bands { get; } = new();
+
+        public Last<(Part, SpectrumSettings), (SampleParts Samples, PeakTracks? Peaks)> Peaks { get; } = new();
+
+        public Last<(Part, SpectrumSettings, ComparedPart, long Origin), (PeakTracks? Peaks, string Note)> Earlier { get; } = new();
+
+        /// <summary>What the last search for triggers read, so that a drag of the level reads the samples one time and not two times.</summary>
+        public Last<Part, RecordedStatistics> Statistics { get; } = new();
+
+        public Last<(Part, LimitSettings), RecordedLimits> Limits { get; } = new();
+
+        public Last<(IRecording, LimitSet), RecordedTest> Test { get; } = new();
+    }
+
+    /// <summary>One result and its key, so that the same question again needs no work.</summary>
+    private sealed class Last<TKey, TResult> where TKey : notnull
+    {
+        private (TKey Key, TResult Result)? _kept;
+
+        public bool TryGet(TKey key, [MaybeNullWhen(false)] out TResult result)
+        {
+            var isSame = _kept is { } kept && EqualityComparer<TKey>.Default.Equals(kept.Key, key);
+            result = isSame ? _kept!.Value.Result : default;
+            return isSame;
+        }
+
+        public void Keep(TKey key, TResult result) => _kept = (key, result);
+
+        public void ForgetIf(Predicate<TResult> isTooMuch)
+        {
+            if (_kept is { } kept && isTooMuch(kept.Result)) { _kept = null; }
+        }
+    }
 
     /// <param name="post">Runs an action on the UI thread, for tests. The default is the dispatcher.</param>
     /// <param name="library">Where the captures are kept that the user keeps.</param>
@@ -196,14 +242,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         KeepNow();
         _wanted = SelectedSignal?.Identity ?? _wanted;
         _recording = recording;
-        _last = null;
-        _lastSpectrum = null;
-        _lastBands = null;
-        _lastPeaks = null;
-        _lastEarlier = null;
-        _lastStatistics = null;
-        _foundLimits = null;
-        _foundTest = null;
+        _last = new LastResults();
         Test.ShowNothing(string.Empty);
         ForgetTriggers();
         _part = default;
@@ -218,7 +257,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
     public static IEnumerable<LabSignal> SignalsOf(IEnumerable<LoggedSeriesLegendItem> channels) => channels
         .Where(item => item.ActualSeries.YAxisKey == PlotModelFactory.ANALOG_AXIS_KEY)
         .Select(item => new LabSignal(
-            new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty));
+            new SignalKey(item.DeviceSerialNo, item.ChannelName), CursorSource.BrushOf(item.SeriesColor), item.Unit ?? string.Empty)
+        {
+            Device = item.NamesDevice ? item.DeviceParts : default
+        });
 
     /// <summary>The part of the recording to look at, on the time axis of its plot: milliseconds after <paramref name="first"/>.</summary>
     public void SetRange(DateTime first, double from, double to)
@@ -264,7 +306,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             Unmark();
             KeepNow();
             // The user often comes back to the lab, but not so often that this much memory can wait for that.
-            if (_last is { Samples.Parts.Count: > MostSamples / 4 }) { _last = null; }
+            _last.Samples.ForgetIf(static samples => samples.Parts.Count > MostSamples / 4);
         }
 
         Compute();
@@ -291,7 +333,6 @@ public sealed partial class RecordedLabViewModel : ObservableObject
         Capture.Show(value);
         Limits.Show(value);
         Test.Show(value);
-        _foundLimits = null;
         ForgetTriggers();
         Range = RangeHint = Warning = string.Empty;
         Compute();
@@ -324,34 +365,27 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
         Keep(recording, signal);
         var part = new Part(recording, signal.Identity, _part.From, _part.To);
-        if (Tool == RecordedTool.Capture)
+        switch (Tool)
         {
-            FindTriggers(part);
-            return;
+            case RecordedTool.Capture: FindTriggers(part); break;
+            case RecordedTool.Limits: FindLimits(part); break;
+            case RecordedTool.Spectrum: FindSpectrum(part); break;
+            case RecordedTool.Bands: FindBands(part); break;
+            case RecordedTool.Peaks: FindPeaks(part); break;
+            default: FindHistogram(part); break;
         }
-
-        if (Tool == RecordedTool.Limits)
-        {
-            FindLimits(part);
-            return;
-        }
-
-        if (Tool == RecordedTool.Spectrum) { FindSpectrum(part); }
-        else if (Tool == RecordedTool.Bands) { FindBands(part); }
-        else if (Tool == RecordedTool.Peaks) { FindPeaks(part); }
-        else { FindHistogram(part); }
     }
 
     private void FindSpectrum(Part part)
     {
         var (settings, range, isOverTime) = (Spectrum.Settings, Spectrum.Range, Spectrum.IsOverTime);
-        var read = _last is { } last && last.Part == part ? last.Samples : null;
+        _last.Samples.TryGet(part, out var read);
         // To change between decibels and volts computes nothing. Only the picture over time depends on the range.
-        var known = _lastSpectrum is { } found && found.Part == part && found.Settings == settings
+        var known = _last.Spectrum.TryGet((part, settings), out var found)
             && (!isOverTime || (found.Spectrum.OverTime is not null && found.Range == range)) ? found.Spectrum : null;
         Run(isFast: read is not null, token =>
         {
-            if ((read ?? RecordedPart.Read(part.Recording, part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
+            if ((read ?? part.Read(token)) is not { } samples) { return ShowGone; }
             // When a second look needs a second read, this one makes both pictures.
             var columns = isOverTime || samples.Samples is null ? ColumnsOverTime : 0;
             var isGone = false;
@@ -359,9 +393,9 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             if (isGone) { return ShowGone; }
             return () =>
             {
-                _last = (part, samples);
+                _last.Samples.Keep(part, samples);
                 // A known one keeps the range that its picture was made with, which can be another one than the curve shows now.
-                if (known is null) { _lastSpectrum = spectrum is null ? null : (part, settings, range, spectrum); }
+                if (known is null && spectrum is not null) { _last.Spectrum.Keep((part, settings), (spectrum, range)); }
                 ShowSpectrum(samples.Parts, spectrum);
             };
         });
@@ -369,7 +403,7 @@ public sealed partial class RecordedLabViewModel : ObservableObject
 
     private void FindHistogram(Part part)
     {
-        var known = _last is { } last && last.Part == part ? last.Samples.Samples : null;
+        var known = _last.Samples.TryGet(part, out var read) ? read.Samples : null;
         Run(isFast: known is not null, token =>
         {
             if ((known ?? part.Recording.Read(part.Signal, part.From, part.To, MostSamples, token)) is not { } samples) { return ShowGone; }
@@ -401,7 +435,10 @@ public sealed partial class RecordedLabViewModel : ObservableObject
             catch (Exception ex)
             {
                 AppLogger.Instance.Error(ex, "The signal lab could not read a recording");
-                show = () => ShowNothing("The samples could not be read. Close the panel and open it again.");
+                // Some tools have up to 4 million samples in memory. To open the panel again with as many would fail again.
+                show = () => ShowNothing(ex is OutOfMemoryException
+                    ? "There is not enough memory for so much of the recording. Close the panel, zoom in to a shorter time, and open it again."
+                    : "The samples could not be read. Close the panel and open it again.");
             }
 
             _post(() =>

@@ -132,6 +132,7 @@ public static class SimulatedBoard
                 case "DIO:PORT:ENABLE" when parts.Length == 2: _hasDigital = parts[1] == "1"; break;
                 case "DIO:PORT:DIRECTION" when TryPin(parts, out var pin, out var isOutput): Write(0, pin, isOutput); break;
                 case "DIO:PORT:STATE" when TryPin(parts, out var pin, out var isHigh): Write(1, pin, isHigh); break;
+                case "DIO:PORT:STATE?": Send(Encoding.ASCII.GetBytes($"{Levels(0)}\r\n")); break;
                 case "PWM:CHANNEL:ENABLE?" when behaviour().IsDemo: Send("0\r\n"u8.ToArray()); break;
                 case "CONFIGURE:CAPABILITIES:APIVERSION?" when behaviour().IsDemo: Send("2\r\n"u8.ToArray()); break;
                 case "CONFIGURE:CAPABILITIES:JSON?" when behaviour().IsDemo: Send(Encoding.ASCII.GetBytes(Capabilities() + "\r\n")); break;
@@ -159,6 +160,12 @@ public static class SimulatedBoard
 
         private ByteString Lines(double seconds)
         {
+            var lines = Levels(seconds);
+            return ByteString.CopyFrom((byte)lines, (byte)(lines >> 8));
+        }
+
+        private uint Levels(double seconds)
+        {
             var (driven, levels) = (Volatile.Read(ref _written[0]), Volatile.Read(ref _written[1]));
             var lines = levels & driven;
             for (var pin = 0; pin < Channels; pin++)
@@ -166,7 +173,7 @@ public static class SimulatedBoard
                 if ((driven >> pin & 1) == 0 && DemoSignals.IsHigh(pin, seconds)) { lines |= 1u << pin; }
             }
 
-            return ByteString.CopyFrom((byte)lines, (byte)(lines >> 8));
+            return lines;
         }
 
         private void Start(int rate)

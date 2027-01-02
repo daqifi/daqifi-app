@@ -223,6 +223,7 @@ internal sealed class LoggingDevices(
     {
         var start = LoggingFleet.Start(devices, SelectedDeviceMode, logger);
         LoggingManager.Instance.RecordStreamingRates(devices);
+        foreach (var device in start.Succeeded) { ConnectionManager.Instance.RememberRunningChannelSet(device); }
         return start;
     }
 
@@ -259,7 +260,7 @@ internal sealed class LoggingDevices(
             {
                 slot.Show(Notifications.ForDevice(
                     device.DeviceSerialNo,
-                    $"{device.ShortLabel}: {StreamRate.DescribeLowered(device.StreamingFrequency, device.RunningStreamingFrequency)}"));
+                    $"{PrivateDetails.InMessage(device.ShortLabel)}: {StreamRate.DescribeLowered(device.StreamingFrequency, device.RunningStreamingFrequency)}"));
             }
         }
     }

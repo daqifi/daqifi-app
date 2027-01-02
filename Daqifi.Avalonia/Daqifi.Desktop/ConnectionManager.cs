@@ -66,12 +66,12 @@ public partial class ConnectionManager : ObservableObject
     private readonly Action<IChannel>? _subscribeChannel;
 
     /// <summary>
-    /// The inputs the app had selected on each board when it last left this run, by serial number
-    /// (#878). <see cref="Connect"/> turns them on again when the same board connects again, after
+    /// The inputs the app had selected on each board when it was last used, by serial number
+    /// (#878), also in an earlier run of the app. <see cref="Connect"/> turns them on again when the same board connects again, after
     /// the #165 clear, and an active profile is applied again after that (#829), so the profile
     /// wins. The phone shell keeps its set here too (#1200).
     /// </summary>
-    internal ChannelSetMemory ChannelSets { get; } = new();
+    internal ChannelSetMemory ChannelSets { get; }
 
     /// <summary>
     /// The device objects whose set <see cref="RememberChannelSet"/> has recorded since they last
@@ -252,11 +252,11 @@ public partial class ConnectionManager : ObservableObject
 
             device.AddChannels(channels);
             AppLogger.Instance.Information(
-                $"Turned on {channels.Count} selected channel(s) of {device.DeviceDisplayName} again after the firmware update.");
+                $"Turned on {channels.Count} selected channel(s) of {device.LogName()} again after the firmware update.");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.DeviceDisplayName} after the firmware update.");
+            AppLogger.Instance.Warning(ex, $"Could not turn on the selected channels of {device.LogName()} after the firmware update.");
         }
     }
 
@@ -289,6 +289,7 @@ public partial class ConnectionManager : ObservableObject
     private ConnectionManager()
     {
         ConnectedDevices = new List<IStreamingDevice>();
+        ChannelSets = new ChannelSetMemory(_settings);
 
         // Upstream constructed a WMI device watcher here to notice a USB unplug, and this port
         // later chose a watcher per platform (#90). Both are gone (#441): Core's serial transport
@@ -319,6 +320,7 @@ public partial class ConnectionManager : ObservableObject
         _subscribedChannels = subscribedChannels;
         _unsubscribeChannel = unsubscribeChannel;
         _settings = () => settings;
+        ChannelSets = new ChannelSetMemory(_settings);
         _subscribeChannel = subscribeChannel ?? (_ => { });
     }
 
@@ -432,6 +434,7 @@ public partial class ConnectionManager : ObservableObject
     /// </summary>
     private async Task<DAQiFiConnectionStatus> RunConnectAttempt(IStreamingDevice device)
     {
+        IDisposable? startsHeld = null;
         try
         {
             // Never let a user-initiated USB connect (or a discovery-driven one) open the COM port
@@ -444,7 +447,7 @@ public partial class ConnectionManager : ObservableObject
             if (IsFirmwareUpdateInProgress && device.ConnectionType == ConnectionType.Usb)
             {
                 AppLogger.Instance.Warning(
-                    $"Refusing to connect USB device {device.Name} while a firmware update is in progress " +
+                    $"Refusing to connect USB device {device.LogName()} while a firmware update is in progress " +
                     "(the device reconnects itself after the flash).");
                 return DAQiFiConnectionStatus.Error;
             }
@@ -453,6 +456,7 @@ public partial class ConnectionManager : ObservableObject
             ConnectionStatus = DAQiFiConnectionStatus.Connecting;
 
             // Check for duplicate device before connecting
+            IStreamingDevice? replaced = null;
             var duplicate = CheckForDuplicateDevice(device);
             if (duplicate != null)
             {
@@ -476,12 +480,30 @@ public partial class ConnectionManager : ObservableObject
                         if (IsDeviceBeingUpdated(duplicate.ExistingDevice))
                         {
                             AppLogger.Instance.Warning(
-                                $"Keeping {duplicate.ExistingDevice.Name}: a firmware update is in progress on it.");
+                                $"Keeping {duplicate.ExistingDevice.LogName()}: a firmware update is in progress on it.");
                             return DAQiFiConnectionStatus.AlreadyConnected;
                         }
 
-                        // Disconnect the existing device and continue with connection
-                        Disconnect(duplicate.ExistingDevice);
+                        // A switch would end the stream or the recording. The question does not offer it then, but a
+                        // stream can start while the question is open. From here on none can start: the new connection
+                        // stops any stream of the board while it initializes.
+                        if (duplicate.ExistingDevice is AbstractStreamingDevice existing)
+                        {
+                            startsHeld = existing.TryHoldStarts();
+                            if (startsHeld is null) { return DAQiFiConnectionStatus.AlreadyConnected; }
+                        }
+
+                        // A board takes USB and WiFi at the same time, so the old connection goes only when the new
+                        // one is there (INV-CON-4). A link of the same kind takes one connection.
+                        if (duplicate.ExistingDevice.ConnectionType != device.ConnectionType)
+                        {
+                            replaced = duplicate.ExistingDevice;
+                        }
+                        else
+                        {
+                            Disconnect(duplicate.ExistingDevice);
+                        }
+
                         break;
                 }
             }
@@ -495,10 +517,30 @@ public partial class ConnectionManager : ObservableObject
                     : DAQiFiConnectionStatus.Error;
             }
 
+            // The old connection goes only when the new one holds and reports its loss (INV-CON-4). Another board
+            // replaces nothing.
+            if (replaced is not null && ConnectedTwinOf(device) == replaced)
+            {
+                SubscribeDeviceEvents(device);
+                if (!device.IsConnected)
+                {
+                    AppLogger.Instance.Warning(
+                        $"The new connection to {device.LogName()} was lost at once; keeping the one it was to replace.");
+                    UnsubscribeDeviceEvents(device);
+                    device.Disconnect();
+                    return DAQiFiConnectionStatus.Error;
+                }
+
+                // A firmware update that began meanwhile keeps the old one, as a run does, and the check below then
+                // ends the new one.
+                if (!IsInUse(replaced)) { Disconnect(replaced); }
+            }
+
             // Check again after connection (in case serial number wasn't available before connect)
             if (CheckForDuplicateDevice(device) != null)
             {
                 // Disconnect the device we just connected since it's a duplicate
+                UnsubscribeDeviceEvents(device);
                 device.Disconnect();
                 return DAQiFiConnectionStatus.AlreadyConnected;
             }
@@ -514,7 +556,7 @@ public partial class ConnectionManager : ObservableObject
             if (!device.IsConnected)
             {
                 AppLogger.Instance.Warning(
-                    $"Device {device.DeviceDisplayName} connected but its transport was already gone " +
+                    $"Device {device.LogName()} connected but its transport was already gone " +
                     "before it could be accepted; reporting the connect as failed.");
                 device.Disconnect();
                 return DAQiFiConnectionStatus.Error;
@@ -576,7 +618,7 @@ public partial class ConnectionManager : ObservableObject
             if (!ConnectedDevices.Contains(device))
             {
                 AppLogger.Instance.Warning(
-                    $"Device {device.DeviceDisplayName} dropped before its connect completed; " +
+                    $"Device {device.LogName()} dropped before its connect completed; " +
                     "reporting the connect as failed rather than connected.");
                 return DAQiFiConnectionStatus.Error;
             }
@@ -593,6 +635,10 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Error(ex, "Failed to Connect in Connection");
             return DAQiFiConnectionStatus.Error;
+        }
+        finally
+        {
+            startsHeld?.Dispose();
         }
     }
 
@@ -623,6 +669,8 @@ public partial class ConnectionManager : ObservableObject
     {
         try
         {
+            // A new connect starts at the user's rate. A profile that applies after this notes its own again.
+            settings?.NoteProfileRate(device.DeviceSerialNo, null);
             if (settings?.RememberedStreamingFrequency(device.DeviceSerialNo) is not { } remembered)
             {
                 return;
@@ -631,11 +679,11 @@ public partial class ConnectionManager : ObservableObject
             var rate = Math.Clamp(remembered, 1, device.MaxStreamingFrequency);
             device.StreamingFrequency = rate;
             AppLogger.Instance.Information(
-                $"Device {device.DeviceDisplayName} starts at {rate} Hz, the rate last chosen (remembered {remembered} Hz).");
+                $"Device {device.LogName()} starts at {rate} Hz, the rate last chosen (remembered {remembered} Hz).");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not apply the remembered rate to {device.LogName()}.");
         }
     }
 
@@ -667,7 +715,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not remember {device.DeviceDisplayName} as a recent WiFi device.");
+            AppLogger.Instance.Warning(ex, $"Could not remember {device.LogName()} as a recent WiFi device.");
         }
     }
 
@@ -699,21 +747,21 @@ public partial class ConnectionManager : ObservableObject
             ConnectedDevices.Remove(device);
             OnPropertyChanged("ConnectedDevices");
 
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}");
 
             TagEventsWithRemainingDevice();
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.Name} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
+            AppLogger.Instance.AddBreadcrumb("device", $"Device disconnect failed: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {connectionType}", Common.Loggers.BreadcrumbLevel.Error);
             AppLogger.Instance.Error(ex, "Failed in Disconnect");
         }
     }
 
     /// <summary>
     /// Records which inputs of <paramref name="device"/> the app has selected as it leaves, so a
-    /// connect of the same board later in this run can turn them on again (#878). An empty set is
-    /// recorded too: a board the user cleared comes back cleared. Once per departure: the first
+    /// later connect of the same board can turn them on again (#878). An empty set is
+    /// recorded too: a board the user cleared comes back cleared in this run. Once per departure: the first
     /// call after a connect records, and later calls for the same device object do nothing.
     /// </summary>
     /// <remarks>
@@ -755,13 +803,33 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
         }
     }
 
     /// <summary>
-    /// Turns on again the inputs that were active when this board last left this run (#878), the
-    /// way the Channels pane turns one on: on the device and in the logger. A board this run has
+    /// Records the inputs of a device whose recording has just started, so that they are kept also
+    /// when the app ends without a disconnect. Its departure still records the last set
+    /// (<see cref="RememberChannelSet"/>). Best effort: a failure is logged.
+    /// </summary>
+    internal void RememberRunningChannelSet(IStreamingDevice device)
+    {
+        if (_subscribedChannels == null && App.ServiceProvider is null) { return; }
+
+        try
+        {
+            var running = ChannelsToRelease(device);
+            if (running.Count > 0) { ChannelSets.Remember(device.DeviceSerialNo, running.Select(c => (c.Type, c.Index))); }
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
+        }
+    }
+
+    /// <summary>
+    /// Turns on again the inputs that were active when this board was last used (#878), the
+    /// way the Channels pane turns one on: on the device and in the logger. A board the app has
     /// not seen keeps the empty set the connect left it with (#165).
     /// </summary>
     /// <remarks>
@@ -788,6 +856,7 @@ public partial class ConnectionManager : ObservableObject
                 .ToList();
             if (channels.Count == 0) { return; }
 
+            ChannelSets.BringBack(device, channels);
             device.AddChannels(channels);
             foreach (var channel in channels)
             {
@@ -795,12 +864,12 @@ public partial class ConnectionManager : ObservableObject
             }
 
             AppLogger.Instance.Information(
-                $"Turned on {channels.Count} channel(s) of {device.DeviceDisplayName} again, the set that was " +
-                "active when it last disconnected in this session (issue #878).");
+                $"Turned on {channels.Count} channel(s) of {device.LogName()} again, the set that was " +
+                "active when it was last used (issue #878).");
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not turn on the remembered channels of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not turn on the remembered channels of {device.LogName()}.");
         }
     }
 
@@ -854,13 +923,13 @@ public partial class ConnectionManager : ObservableObject
             if (restored > 0)
             {
                 AppLogger.Instance.Information(
-                    $"Gave {restored} channel(s) of {device.DeviceDisplayName} the name, scaling and colour " +
+                    $"Gave {restored} channel(s) of {device.LogName()} the name, scaling and colour " +
                     "last set on this device (issue #999).");
             }
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.DeviceDisplayName}.");
+            AppLogger.Instance.Warning(ex, $"Could not restore the channel settings of {device.LogName()}.");
         }
     }
 
@@ -893,6 +962,9 @@ public partial class ConnectionManager : ObservableObject
             ? new ImmutableSolidColorBrush(color)
             : ChannelColorManager.Instance.ColorFor(channel.Type, channel.Index);
     }
+
+    /// <summary>A profile gave <paramref name="device"/> the rate <paramref name="hz"/>; see <see cref="DaqifiSettings.NoteProfileRate"/>.</summary>
+    internal void NoteProfileRate(IStreamingDevice device, int hz) => _settings()?.NoteProfileRate(device.DeviceSerialNo, hz);
 
     /// <summary>
     /// Gives channels of connected devices the settings that a profile holds for them (issue #999).
@@ -961,7 +1033,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the settings of channel {channel.Name}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the settings of channel {PrivateDetails.InMessage(channel.Name)}.");
         }
     }
 
@@ -1038,7 +1110,7 @@ public partial class ConnectionManager : ObservableObject
     {
         TagEventsWith(device);
         AppLogger.Instance.AddBreadcrumb(
-            "device", $"Device connected: {device.Name} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
+            "device", $"Device connected: {device.LogName()} (S/N: {device.DeviceSerialNo}) via {LinkName(device)}");
     }
 
     private static string LinkName(IStreamingDevice device) =>
@@ -1056,7 +1128,7 @@ public partial class ConnectionManager : ObservableObject
 
         EnrichTelemetry(() =>
         {
-            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.Name}");
+            AppLogger.Instance.AddBreadcrumb("device", $"Device unregistered: {device.LogName()}");
 
             TagEventsWithRemainingDevice();
         });
@@ -1082,7 +1154,7 @@ public partial class ConnectionManager : ObservableObject
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Device {device.Name} did not reboot.");
+            AppLogger.Instance.Warning(ex, $"Device {device.LogName()} did not reboot.");
             return false;
         }
 
@@ -1110,7 +1182,7 @@ public partial class ConnectionManager : ObservableObject
         }
 
         AppLogger.Instance.Warning(
-            $"Refusing to {action} device {device.Name} while a firmware update is in progress on it.");
+            $"Refusing to {action} device {device.LogName()} while a firmware update is in progress on it.");
         return true;
     }
 
@@ -1264,7 +1336,7 @@ public partial class ConnectionManager : ObservableObject
             return;
         }
 
-        AppLogger.Instance.Warning(reason);
+        AppLogger.Instance.Warning(PrivateDetails.InText(reason));
         TearDownDroppedDevice(device, reason);
     }
 
@@ -1357,7 +1429,7 @@ public partial class ConnectionManager : ObservableObject
         {
             AppLogger.Instance.Warning(
                 ex,
-                $"Could not determine which channels belong to {device.DeviceDisplayName} while " +
+                $"Could not determine which channels belong to {device.LogName()} while " +
                 "tearing it down; disconnecting it anyway.");
             return [];
         }
@@ -1476,7 +1548,7 @@ public partial class ConnectionManager : ObservableObject
     /// Names the device a background failure came from, the way the user sees it in the UI.
     /// </summary>
     private static string DescribeDevice(object? sender) =>
-        sender is IStreamingDevice device ? device.DeviceDisplayName : "(unknown)";
+        sender is IStreamingDevice device ? device.LogName() : "(unknown)";
 
     /// <summary>
     /// Reduces a SCPI command to its verb — everything before the first space — for logging.
@@ -1550,12 +1622,11 @@ public partial class ConnectionManager : ObservableObject
         if (candidateIdentity.IsEmpty)
         {
             AppLogger.Instance.Information(
-                $"Device {newDevice.Name} has no serial number or MAC address - cannot check for duplicates");
+                $"Device {newDevice.LogName()} has no serial number or MAC address - cannot check for duplicates");
             return null;
         }
 
-        var existingDevice = ConnectedDevices.FirstOrDefault(d =>
-            DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(candidateIdentity));
+        var existingDevice = ConnectedTwinOf(newDevice);
 
         if (existingDevice == null)
         {
@@ -1572,6 +1643,19 @@ public partial class ConnectionManager : ObservableObject
         return new DuplicateDeviceCheckResult(
             existingDevice, existingDeviceInterface, newDevice, newDeviceInterface);
     }
+
+    /// <summary>The connected device that is the same board as <paramref name="device"/>, over this or another link.</summary>
+    internal IStreamingDevice? ConnectedTwinOf(IStreamingDevice device)
+    {
+        var identity = DeviceIdentity.Create(device.DeviceSerialNo, device.MacAddress);
+        return identity.IsEmpty
+            ? null
+            : ConnectedDevices.FirstOrDefault(d => DeviceIdentity.Create(d.DeviceSerialNo, d.MacAddress).Matches(identity));
+    }
+
+    /// <summary>Whether the board streams to this app, or records to its SD card for it.</summary>
+    internal static bool IsInUse(IStreamingDevice device) =>
+        device is AbstractStreamingDevice { IsStreaming: true } or AbstractStreamingDevice { IsLoggingToSdCard: true };
 }
 
 /// <summary>

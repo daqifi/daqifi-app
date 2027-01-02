@@ -442,6 +442,66 @@ public class WifiSilentReconnectOutputTests : WifiSilentReconnectTestBase
         }
     }
 
+    /// <summary>After a run an alarm asks for the level that it gave last. A board that refuses the question is there all the same.</summary>
+    [Theory]
+    [InlineData("24\r\n", true)]
+    [InlineData("16\r\n", false)]
+    [InlineData("**ERROR: -113,\"Undefined header\"\r\n", true)]
+    [InlineData("**ERROR: -200,\"Execution error\"\r\n", null)]
+    [InlineData("garbage\r\n", null)]
+    [InlineData("", null)]
+    public async Task A_question_for_one_level_gives_it_or_says_that_no_answer_came(string answer, bool? isHigh)
+    {
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == "DIO:PORt:STATe?" ? System.Text.Encoding.ASCII.GetBytes(answer) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 3);
+            pin.Drive(true);
+
+            Assert.Equal(isHigh, await device.AskForLevelAsync(pin));
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
+    /// <summary>A board that gives a level one time knows the question. Its refusals say nothing about the level then.</summary>
+    [Theory]
+    [InlineData("16\r\n", "**ERROR: -113,\"Undefined header\"\r\n")]
+    [InlineData("**ERROR: -113,\"Undefined header\"\r\n", "16\r\n")]
+    public async Task A_refusal_beside_a_level_confirms_nothing(string first, string second)
+    {
+        var questions = 0;
+        var status = BoardStatus();
+        status.DigitalPortDir = Outputs(3);
+        var board = ScriptedReplyTransport.Board(status);
+        var transport = new ScriptedReplyTransport(command =>
+            command == "DIO:PORt:STATe?" ? System.Text.Encoding.ASCII.GetBytes(questions++ % 2 == 0 ? first : second) : board.ReplyFor(command));
+        var device = new ScriptedWifiDevice(transport);
+        try
+        {
+            Assert.True(device.Connect(), device.LastConnectError?.ToString());
+            var pin = Pin(device, 3);
+            pin.Drive(true);
+            questions = 0;
+
+            Assert.Null(await device.AskForLevelAsync(pin));
+
+            Assert.True(questions > 1);
+        }
+        finally
+        {
+            device.Disconnect();
+        }
+    }
+
     /// <summary>
     /// A board that gives no level still connects, and the pin must not show the one from before, or LOW. A choice of
     /// LOW goes out then, although the app had LOW all the time.

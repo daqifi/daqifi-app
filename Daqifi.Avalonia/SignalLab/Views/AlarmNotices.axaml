@@ -43,7 +43,7 @@
                                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold"
                                            AutomationProperties.LiveSetting="Assertive"
                                            FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}"
-                                           TextTrimming="CharacterEllipsis"/>
+                                           TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"/>
                                 <TextBlock Text="{Binding Detail}" FontSize="{DynamicResource FontSizeFootnote}"
                                            Foreground="{DynamicResource TextSecondary}" TextTrimming="CharacterEllipsis"/>
                             </StackPanel>

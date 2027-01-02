@@ -10,6 +10,9 @@ name: Re-run starved macOS jobs
 # window it would have re-run 25 runs, 15 of them ones a person did re-run to green, and
 # none of the 33 with a real failure. See the script's docstring for every rule.
 #
+# The nightly run and a run started by hand count too. The first nightly, on 2027-01-01,
+# failed only because its Mac job never got a runner.
+#
 # Kill switch: set the repository variable CI_RERUN_STARVED to 'off'.
 #
 # Why workflow_run, and why that is safe here: this workflow runs from the DEFAULT branch
@@ -28,7 +31,7 @@ jobs:
   rerun:
     name: Re-run if a macOS job never got a runner
     if: >-
-      ${{ github.event.workflow_run.event == 'pull_request'
+      ${{ contains(fromJSON('["pull_request", "schedule", "workflow_dispatch"]'), github.event.workflow_run.event)
           && github.event.workflow_run.conclusion == 'failure'
           && vars.CI_RERUN_STARVED != 'off' }}
     runs-on: ubuntu-latest

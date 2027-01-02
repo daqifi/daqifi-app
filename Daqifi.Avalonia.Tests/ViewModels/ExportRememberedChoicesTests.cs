@@ -188,6 +188,57 @@ public sealed class ExportRememberedChoicesTests : IDisposable
         Assert.Equal("5", second.AverageQuantityText);
     }
 
+    /// <summary>Somebody who works in MATLAB gets a MATLAB file again, under a free name of that type.</summary>
+    [Fact]
+    public async Task The_type_of_the_file_is_remembered_for_one_and_for_several_sessions()
+    {
+        var session = SeedSession("Pump test", samples: 10);
+        var first = OpenSingle(session);
+        File.WriteAllText(Path.Combine(_documents, "Pump test.csv"), "a CSV file does not take the name of a MATLAB file");
+        File.WriteAllText(Path.Combine(_documents, "Pump test (2).csv"), "nor the next one");
+        first.FileType = ExportFileType.Matlab;
+        await first.ExportLoggingSessionsCommand.ExecuteAsync(null);
+        Assert.True(first.ExportSucceeded, first.ExportResultMessage);
+        Assert.True(File.Exists(Path.Combine(_documents, "Pump test.mat")));
+
+        var second = OpenSingle(session);
+        var several = OpenAll(session, SeedSession("Two"));
+
+        Assert.Same(ExportFileType.Matlab, second.FileType);
+        Assert.Equal(Path.Combine(_documents, "Pump test (2).mat"), second.ExportFilePath);
+        Assert.Same(ExportFileType.Matlab, several.FileType);
+        Assert.Equal(_documents, several.ExportFilePath);
+    }
+
+    /// <summary>A web page is only for one session, a newer version can know more types, and an older one saved none.</summary>
+    [Theory]
+    [InlineData("html")]
+    [InlineData("future")]
+    [InlineData(null)]
+    public void A_type_that_this_export_does_not_offer_opens_as_CSV(string? type)
+    {
+        NewStore().Save(new ExportChoices(_documents, RelativeTime: true, Average: false, AverageWindow: 2, type));
+
+        var viewModel = OpenAll(SeedSession("One"), SeedSession("Two"));
+
+        Assert.Same(ExportFileType.Csv, viewModel.FileType);
+        Assert.True(viewModel.ExportRelativeTime);
+    }
+
+    /// <summary>The remembered type does not change what "Open in spreadsheet" makes.</summary>
+    [Fact]
+    public void Open_in_spreadsheet_makes_a_workbook_whatever_type_is_remembered()
+    {
+        NewStore().Save(new ExportChoices(_documents, RelativeTime: false, Average: false, AverageWindow: 2, "mat"));
+
+        var viewModel = OpenSingle(SeedSession("Pump test"));
+        viewModel.PrepareToOpen();
+
+        Assert.Same(ExportFileType.Workbook, viewModel.FileType);
+        Assert.Equal(Path.Combine(_documents, "Pump test.xlsx"), viewModel.ExportFilePath);
+        Assert.Equal("mat", NewStore().Load()?.FileType);
+    }
+
     /// <summary>
     /// And the other direction, so restoring cannot be "always relative, always averaged": a
     /// remembered absolute, all-samples export reopens that way over a dialog set the other way.

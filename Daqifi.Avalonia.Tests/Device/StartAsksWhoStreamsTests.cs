@@ -155,6 +155,23 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.DoesNotContain(commands, IsStartOrStop);
     }
 
+    /// <summary>One lost answer needs no new connection, so the message says to start again first.</summary>
+    [Fact]
+    public void After_one_lost_answer_the_next_start_works()
+    {
+        var bench = NewBench(ConnectionType.Wifi);
+        bench.Board.IsMute = true;
+        var refusal = Assert.Throws<CaptureStartBlockedException>(bench.Device.InitializeStreaming);
+        Assert.Contains("did not start it. Start again. If that fails too", refusal.Message, StringComparison.Ordinal);
+
+        bench.Board.IsMute = false;
+        bench.Device.InitializeStreaming();
+
+        Assert.True(bench.Device.IsStreaming);
+        Assert.Single(bench.EachStart(1));
+        Assert.True(bench.Board.Streams);
+    }
+
     /// <summary>When the board answers again, the next start says what the board said.</summary>
     [Fact]
     public void A_board_that_does_not_answer_is_not_started()
@@ -349,6 +366,108 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         Assert.DoesNotContain(bench.CommandsUntilNow(), IsStartOrStop);
     }
 
+    /// <summary>The board puts the refusal into its error queue and sends nothing, so a recording ran that never got a sample.</summary>
+    [Fact]
+    public void REC_goes_off_and_leaves_no_recording_when_the_board_does_not_take_the_start()
+    {
+        using var waits = new FirstFrameWait(100);
+        var bench = NewBench(ConnectionType.Usb);
+        bench.Board.RefusesStart = true;
+        using var shell = new DaqifiViewModel(new NullDialogService());
+        shell.ConnectedDevices.Add(bench.Device);
+        var recordings = SavedRecordings();
+
+        shell.IsRecording = true;
+
+        Assert.False(shell.IsRecording);
+        Assert.False(shell.IsLogging);
+        Assert.False(bench.Device.IsStreaming);
+        Assert.Equal(recordings, SavedRecordings());
+        Assert.Contains(shell.NotificationList,
+            notice => notice.Message.Contains(AbstractStreamingDevice.StartNotTaken, StringComparison.Ordinal));
+        Assert.False(bench.Board.HasError, "the refusal is still in the error queue");
+    }
+
+    [Fact]
+    public void Start_on_the_phone_says_that_the_board_did_not_take_it()
+    {
+        using var waits = new FirstFrameWait(100);
+        var bench = NewBench(ConnectionType.Wifi);
+        bench.Board.RefusesStart = true;
+        using var shell = new MobileShellViewModel
+        {
+            StreamingFrequencyMemory = TestSettings.Private(),
+            ChannelSets = new(),
+            PostToUiThread = action => action(),
+        };
+        bench.Device.AdoptInto(shell);
+
+        shell.StreamToggleCommand.Execute(null);
+
+        Assert.False(shell.IsStreaming);
+        Assert.Equal("Could not start the stream. " + AbstractStreamingDevice.StartNotTaken, shell.Status);
+    }
+
+    /// <summary>A question takes the frames that come at the same time, so a start that works asks nothing.</summary>
+    [Fact]
+    public async Task The_first_frame_ends_the_start_without_a_question()
+    {
+        using var waits = new FirstFrameWait(60_000);
+        var bench = NewBench(ConnectionType.Usb);
+        bench.ListensToFrames();
+        var frame = Task.Run(() =>
+        {
+            // Core writes on its own thread, later than the device says that it streams.
+            bench.EachStart(1);
+            bench.Board.SendsFrames();
+        });
+
+        bench.Device.InitializeStreaming();
+
+        await frame;
+        Assert.True(bench.Device.IsStreaming);
+        Assert.StartsWith("SYSTem:StartStreamData", bench.CommandsUntilNow()[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>A board with no input on has nothing to send, so the missing frame means nothing.</summary>
+    [Fact]
+    public void A_board_with_no_input_on_is_not_asked()
+    {
+        using var waits = new FirstFrameWait(1);
+        var bench = NewBench(ConnectionType.Usb);
+        foreach (var channel in bench.Device.DataChannels.Where(channel => channel.IsActive).ToList()) { bench.Device.RemoveChannel(channel); }
+
+        bench.Device.InitializeStreaming();
+
+        Assert.True(bench.Device.IsStreaming);
+        Assert.StartsWith("SYSTem:StartStreamData", bench.CommandsUntilNow()[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>A start with no clear "no" goes on, and the warning about a silent device speaks for it.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void A_start_goes_on_when_the_board_streams_but_no_frame_comes(bool isMute)
+    {
+        using var waits = new FirstFrameWait(100);
+        var bench = NewBench(ConnectionType.Usb);
+        bench.Board.IsMuteAfterStart = isMute;
+
+        bench.Device.InitializeStreaming();
+
+        Assert.True(bench.Device.IsStreaming);
+        Assert.Equal(StreamQuery, bench.CommandsSoFar[^1]);
+    }
+
+    private sealed class FirstFrameWait : IDisposable
+    {
+        private readonly TimeSpan? _before = AbstractStreamingDevice.FirstFrameLimit;
+
+        public FirstFrameWait(int milliseconds) => AbstractStreamingDevice.FirstFrameLimit = TimeSpan.FromMilliseconds(milliseconds);
+
+        public void Dispose() => AbstractStreamingDevice.FirstFrameLimit = _before;
+    }
+
     private static int SavedRecordings()
     {
         using var context = Daqifi.Desktop.App.ServiceProvider!
@@ -408,6 +527,9 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
 
         public void WaitFor(string command) =>
             Assert.True(Eventually(() => Board.Transport.Commands.Skip(_seen).Contains(command)), $"{command} was not sent");
+
+        /// <summary>The other tests need no frame, so the device takes none by itself.</summary>
+        public void ListensToFrames() => Device.ListenTo(_core);
 
         public IReadOnlyList<StartedStream> EachStart(int starts)
         {
@@ -473,6 +595,22 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
         /// <summary>Each start that the board obeyed.</summary>
         public IReadOnlyList<StartedStream> EachStart { get { lock (_gate) { return [.. _eachStart]; } } }
 
+        /// <summary>It gives each start an error and does not stream.</summary>
+        public bool RefusesStart { get; set; }
+
+        public bool IsMuteAfterStart { get; set; }
+
+        /// <summary>Two, because Core holds the first one until the second one is there.</summary>
+        public void SendsFrames()
+        {
+            foreach (var counter in new uint[] { 50_000, 100_000 })
+            {
+                Transport.Answer(Delimited(new DaqifiOutMessage { MsgTimeStamp = counter, AnalogInData = { 100 } }));
+            }
+        }
+
+        public bool HasError { get; private set; }
+
         public bool IsMute { set { lock (_gate) { _isMute = value; } } }
 
         /// <summary>A stream that this app can read: to its own link, in protobuf, with no digital values.</summary>
@@ -508,11 +646,16 @@ public sealed class StartAsksWhoStreamsTests : IDisposable
                         answer = _standbyAnswers > 0 ? "0" : "1";
                         if (_standbyAnswers > 0 && --_standbyAnswers == 0) { _onAwake?.Invoke(); }
                         break;
-                    case "SYSTem:ERRor?": answer = "0,\"No error\""; break;
+                    case "SYSTem:ERRor?":
+                        answer = HasError ? "-200,\"Execution error\"" : "0,\"No error\"";
+                        HasError = false;
+                        break;
                     case "SYSTem:ERRor:COUNt?" or "SYSTem:STORage:SD:ENAble?": answer = "0"; break;
                     case "SYSTem:SYSInfoPB?": return _isMute ? null : Delimited(Status);
                     case "SYSTem:StopStreamData": _streams = false; break;
+                    case "SYSTem:StartStreamData" when RefusesStart: HasError = true; break;
                     case "SYSTem:StartStreamData":
+                        _isMute |= IsMuteAfterStart;
                         _streams = true;
                         _streamsTo = _selected == 0 ? _ownInterface : _selected;
                         _eachStart.Add(new StartedStream(_channels, _streamsTo, _format, _digitalPort));

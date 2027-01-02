@@ -41,6 +41,7 @@ internal static class Program
         }
 
         LeaveInstallFolder();
+        Daqifi.Desktop.App.ReportCrashes();
 
         if (OperatingSystem.IsMacOS()) { MacDisplay.WaitUntilOn(); }
 

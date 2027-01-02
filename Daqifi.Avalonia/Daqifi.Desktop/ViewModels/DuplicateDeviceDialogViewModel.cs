@@ -25,6 +25,9 @@ public partial class DuplicateDeviceDialogViewModel : ObservableObject
     private string _switchToNewText;
     #endregion
 
+    /// <summary>False while the board streams or records: a switch would end that.</summary>
+    public bool CanSwitch { get; }
+
     #region Constructor
     public DuplicateDeviceDialogViewModel(IStreamingDevice existingDevice, string existingInterface, string newInterface)
     {
@@ -32,8 +35,12 @@ public partial class DuplicateDeviceDialogViewModel : ObservableObject
         ExistingInterface = existingInterface;
         NewInterface = newInterface;
         
+        CanSwitch = !ConnectionManager.IsInUse(existingDevice);
+
         Message = $"{DeviceLabels.For(existingDevice)} is already connected via {ExistingInterface}.\n\n" +
-                 "Would you like to:";
+                 (CanSwitch
+                     ? "Would you like to:"
+                     : "It is streaming or recording now. To switch, press STOP first, and then connect again.");
         KeepExistingText = $"Keep {ExistingInterface} connection (recommended)";
         SwitchToNewText = $"Switch to {NewInterface} connection";
     }

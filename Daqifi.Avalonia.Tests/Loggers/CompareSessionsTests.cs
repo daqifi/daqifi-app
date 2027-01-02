@@ -365,6 +365,8 @@ public sealed class CompareSessionsTests : IDisposable
         Assert.Equal("20", _logger.Comparison.ComparisonShiftText);
         Assert.Contains("Zoom out", _logger.Comparison.ComparisonNote, StringComparison.Ordinal);
         Show(pulseAt - 1000, pulseAt + 1000);
+        // If the timer of the plot drew the small range before, the line has only that until its next tick.
+        await Eventually.True(() => Points(Item("AI0").ActualSeries) is var points && points[0].X <= pulseAt - 1000 && points[^1].X >= pulseAt + 1000);
         var lineUp = _logger.Comparison.LineUpCommand.ExecuteAsync(null);
         _logger.Comparison.OnViewSettled(pulseAt - 1000, pulseAt + 1000); // the zoom settles a moment later
         await lineUp;

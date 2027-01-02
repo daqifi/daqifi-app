@@ -25,7 +25,8 @@ public interface IAppLogger
 
     /// <summary>
     /// Sets DAQiFi-specific device context tags on the Sentry scope so errors can be
-    /// filtered and grouped by hardware environment.
+    /// filtered and grouped by hardware environment. The serial number is not sent: it is given so that it can
+    /// be taken out of every message.
     /// </summary>
     void SetDeviceContext(string model, string serialNumber, string firmwareVersion, string connectionType, int activeChannels);
 

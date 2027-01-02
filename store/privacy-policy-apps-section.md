@@ -17,6 +17,27 @@ the same change where possible:
 Play and Apple compare the listing, their questionnaire and the policy. If they do not agree, a
 review can stop the release. Issue #487 tracked the policy URL.
 
+## What to change with the next edit of the page (2027-01-02)
+
+After 4.3.0 the app sends less than the published text says: no serial number, no address of a device, and no
+name of a profile, device or file (`Daqifi.Desktop.Common/Loggers/PrivateDetails.cs`). The published text stays true
+for older versions. Change these lines together with the store answers, when a stable version after 4.3.0 is out:
+
+| The published text | The new text |
+|---|---|
+| "These can include readings that the application rejected and names you entered, such as the names of profiles or export files;" | "These can include readings that the application rejected;" |
+| "if a DAQiFi device is connected, that device's model, serial number and firmware version;" | "if a DAQiFi device is connected, that device's model and firmware version, how it is connected and how many channels are on;" |
+| "the address on your local network of a DAQiFi device that the application recently connected to ..." (the whole point) | Remove it. |
+| "Names that you give profiles or export files can appear in a report's recent diagnostic messages, so do not put personal information in them ..." (the sentence) | "The applications remove file and folder names, network addresses, serial numbers and the names of devices from a report before they send it. Versions up to 4.3.0 did not." |
+| "Because a report contains the installation identifier, and can contain your DAQiFi device's serial number, reports from one installation can be associated with each other, and a serial number could be matched to a purchase record." | "Because a report contains the installation identifier, reports from one installation can be associated with each other." |
+| "Apart from the DAQiFi device's local address in a crash report, no information about your network ..." | "No information about your network ..." |
+
+One sentence is wrong for published versions too, so it does not need to wait:
+
+| The published text | The new text |
+|---|---|
+| "**Update checks (Windows and Linux).** When the desktop application is installed with its installer (Windows) or as an AppImage (Linux), it checks ..." and "The macOS, Android and iOS applications do not check for application updates." | "**Update checks (Windows, macOS and Linux).** ... installed with its installer (Windows), from our download or Homebrew (macOS) or as an AppImage (Linux), it checks ..." and "The Android and iOS applications do not check for application updates." The macOS app checks too (`VelopackAppUpdateService`). |
+
 ## Why the section was rewritten
 
 On 2026-11-30 the section was "DAQiFi Mobile Applications". It did not agree with the app:

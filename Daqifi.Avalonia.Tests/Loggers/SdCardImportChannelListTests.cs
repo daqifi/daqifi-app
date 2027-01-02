@@ -66,7 +66,7 @@ public sealed class SdCardImportChannelListTests : IDisposable
             Assert.False(c.Scaled);
         });
 
-        var stored = context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID)
+        var stored = context.SamplesOf(session.ID)
             .Select(s => s.ChannelName).Distinct().AsEnumerable().Order(StringComparer.Ordinal);
         Assert.Equal(stored, row.ReadChannels().Select(c => c.Name).Order(StringComparer.Ordinal));
     }
@@ -76,12 +76,13 @@ public sealed class SdCardImportChannelListTests : IDisposable
     /// of every row after it. The test counts SQLite VM instructions, so it does not depend on the
     /// speed of the machine: the same session opens once with the list the import wrote, and once
     /// with the list removed, as an import before #1158 had it. Without the list the open must cost
-    /// at least half of one pass over the session more.
+    /// at least half of one pass over the session more. A recording in rows, as imports before 4.2.0 made
+    /// them: a compact one has its channels in a table of its own.
     /// </summary>
     [Fact]
     public async Task An_imported_session_larger_than_the_batch_opens_without_a_read_of_every_row()
     {
-        var session = await Import(Entries, digital: _ => 0u);
+        var session = await Import(Entries, digital: _ => 0u, inChunks: false);
         Assert.True(session.SampleCount > SessionDataRepository.INITIAL_LOAD_POINTS, $"premise: {session.SampleCount} rows");
 
         var withList = Open(session);
@@ -123,8 +124,7 @@ public sealed class SdCardImportChannelListTests : IDisposable
             else if (i == 1 && completedPasses > 0)
             {
                 using var refuse = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-                refuse.Database.ExecuteSqlRaw(
-                    "CREATE TRIGGER refuse_all BEFORE INSERT ON Samples BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;");
+                refuse.RefuseSamples();
                 throw new IOException("The link failed."); // the second entry of the digital pass
             }
         });
@@ -135,16 +135,16 @@ public sealed class SdCardImportChannelListTests : IDisposable
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
         var session = context.Sessions.AsNoTracking().Single();
         Assert.Equal(SessionStatus.ImportFailed, session.Status);
-        var stored = context.Samples.AsNoTracking().Where(s => s.LoggingSessionID == session.ID)
+        var stored = context.SamplesOf(session.ID)
             .Select(s => s.ChannelName).Distinct().AsEnumerable().Order(StringComparer.Ordinal).ToList();
         Assert.Equal(["AI0", "AI1", "AI2", "AI3"], stored); // premise: DI2 was never committed
         var row = Assert.Single(context.SessionDeviceMetadata.AsNoTracking().Where(m => m.LoggingSessionID == session.ID));
         Assert.Equal(stored, row.ReadChannels().Select(c => c.Name).Order(StringComparer.Ordinal));
     }
 
-    private async Task<LoggingSession> Import(int entries, Func<int, uint> digital)
+    private async Task<LoggingSession> Import(int entries, Func<int, uint> digital, bool inChunks = true)
     {
-        var result = await Importer().ImportSessionAsync(
+        var result = await Importer(inChunks).ImportSessionAsync(
             new SdCardLogSession(FileName, Start, Config(), Log(entries, digital)), null, CancellationToken.None);
 
         Assert.True(result.SessionPersisted, result.OutcomeGuidance);
@@ -152,9 +152,9 @@ public sealed class SdCardImportChannelListTests : IDisposable
         return context.Sessions.AsNoTracking().Single(s => s.ID == result.Session.ID);
     }
 
-    private SdCardSessionImporter Importer() => new(
+    private SdCardSessionImporter Importer(bool inChunks = true) => new(
         TestDatabase.Contexts(DatabasePath), SdCardSessionImporter.DOWNLOAD_STALL_TIMEOUT, new RecordingAppLogger(),
-        new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)));
+        new SdCardLogChannelStore(Path.Combine(_directory, SdCardLogChannelStore.FILE_NAME)), newRecordingsInChunks: () => inChunks);
 
     private static SdCardDeviceConfiguration Config() => new()
     {

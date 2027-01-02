@@ -7,8 +7,6 @@ namespace Daqifi.SignalLab;
 /// <summary>The triggers in the part of the recording, and the step from one to the next.</summary>
 public sealed partial class RecordedLabViewModel
 {
-    /// <summary>What the last search read, so that a drag of the level reads the samples one time and not two times.</summary>
-    private (Part Part, RecordedStatistics Samples)? _lastStatistics;
     private (Part Part, CaptureSettings Settings, RecordedTriggers Triggers)? _found;
     private int _triggerIndex;
 
@@ -33,7 +31,7 @@ public sealed partial class RecordedLabViewModel
     {
         var settings = Capture.Settings;
         var known = _found is { } found && found.Part == part && found.Settings == settings ? found.Triggers : null;
-        var statistics = _lastStatistics is { } last && last.Part == part ? last.Samples : (RecordedStatistics?)null;
+        var statistics = _last.Statistics.TryGet(part, out var last) ? last : (RecordedStatistics?)null;
         // The user drags the level or zooms in: the picture stays at the place that it showed.
         var shown = _shownTicks;
         var others = OtherSignals();
@@ -46,7 +44,7 @@ public sealed partial class RecordedLabViewModel
                 return () =>
                 {
                     ForgetTriggers();
-                    _lastStatistics = (part, triggers.Samples);
+                    _last.Statistics.Keep(part, triggers.Samples);
                     ShowTriggerRange(triggers);
                     Capture.ShowRecorded(null, triggers.Samples.Count == 0
                         ? "This part of the recording has no samples."
@@ -58,7 +56,7 @@ public sealed partial class RecordedLabViewModel
             if (triggers.Take(triggers.Places[index], others, token) is not { } capture) { return ShowGone; }
             return () =>
             {
-                _lastStatistics = (part, triggers.Samples);
+                _last.Statistics.Keep(part, triggers.Samples);
                 _found = (part, settings, triggers);
                 _triggerIndex = index;
                 ShowTriggerRange(triggers);
@@ -96,7 +94,7 @@ public sealed partial class RecordedLabViewModel
     {
         Range = triggers.Samples.Count == 0 ? string.Empty : RangeOf(triggers.Samples.Count, triggers.Samples.FirstTicks, triggers.Samples.LastTicks);
         Warning = triggers.IsCut
-            ? $"These are only the first {triggers.Places.Count.ToString("N0", CultureInfo.CurrentCulture)} triggers. Zoom in on the rest to see them."
+            ? $"Only the first {triggers.Places.Count.ToString("N0", CultureInfo.CurrentCulture)} triggers. Zoom in on the rest."
             : string.Empty;
     }
 

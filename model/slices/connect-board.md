@@ -56,6 +56,7 @@ Check a change against each entry.
 | The app started a log on the card, and the cable came out | The cable comes back | Do not end the log. Say that the board still records, and let the person connect. |
 | A board is connected by USB and records | The person types its WiFi address | Say that the board is connected already. The recording goes on. |
 | Board A is connected | The person chooses to connect A by WiFi in its place, and that fails | A stays connected by USB. |
+| Board A streams or records | The person connects A another way | The run goes on. Say that it is connected already, and to press STOP before a change. |
 | The person chose board A in the list, and board B is on that USB port now | The person connects | Send B only questions. Say that a different board is on the port. |
 | Another program has the USB port open | The person connects | Name that program, if the system tells. Send nothing. |
 | The person presses DISCONNECT | The link closes | Show no loss. |
@@ -68,8 +69,8 @@ Check a change against each entry.
 | A new board starts with no channel on the computer, and with all analog inputs on the phone | Yes, the code says why (`ConnectDefault`). |
 | After a silence of a stream, the phone gives up earlier than the computer | Yes, the code says why. |
 | The computer connects a USB board again when its cable comes back. The phone does not | Not known: the documents state it and give no reason. |
-| When the board refuses the WiFi connection, the computer says that another app can hold it, and the phone says to check the network. A board that accepts and closes at once gets the same words on both | An accident. It breaks INV-CON-5. |
-| To change to a new connection, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
+| When nothing answers at the WiFi address, both say to check the network, and the list on the computer also says that another app can hold the board. A board that refuses the connection, or accepts and closes at once, gets the same words on both | An accident. It breaks INV-CON-5. |
+| To change a WiFi connection to another address of the same board, the computer closes the old one first, and the phone closes it last | An accident. The computer breaks INV-CON-4. |
 
 ## Open Questions
 

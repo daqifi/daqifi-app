@@ -1,7 +1,10 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
 using DesktopApp = Daqifi.Desktop.App;
+using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device.WiFiDevice;
 using Sentry;
 using Sentry.Extensibility;
 using Sentry.Protocol.Envelopes;
@@ -42,7 +45,9 @@ public sealed class SentrySessionEndTests : IDisposable
         try { Directory.Delete(_cache, recursive: true); } catch (DirectoryNotFoundException) { }
     }
 
-    private IDisposable StartSentry() => SentrySdk.Init(options =>
+    private IDisposable StartSentry() => SentrySdk.Init(Configure);
+
+    private void Configure(SentryOptions options)
     {
         AppLogger.ConfigureSentryOptions(options, "https://0123456789abcdef0123456789abcdef@o0.ingest.us.sentry.invalid/1", "9.9.9-test");
         options.CacheDirectoryPath = _cache;
@@ -50,7 +55,7 @@ public sealed class SentrySessionEndTests : IDisposable
         options.DisableAppDomainUnhandledExceptionCapture();
         options.DisableUnobservedTaskExceptionCapture();
         options.DisableAppDomainProcessExitFlush();
-    });
+    }
 
     /// <summary>The open session that the next start sends as <c>abnormal</c>.</summary>
     private string[] OpenSessionFiles() =>
@@ -110,6 +115,81 @@ public sealed class SentrySessionEndTests : IDisposable
         Assert.Empty(OpenSessionFiles());
         Assert.Single(SessionsEndedAs("crashed"));
         Assert.Empty(SessionsEndedAs("exited"));
+        Assert.Contains(_worker.Envelopes, e => e.Contains("\"handled\":false", StringComparison.Ordinal)); // or it is in no list of crashes
+    }
+
+    /// <summary>The mark "unhandled" is written into the exception, which can refuse it. The report must go all the same.</summary>
+    [Fact]
+    public void An_exception_that_takes_no_mark_is_reported_and_ends_the_session()
+    {
+        using (StartSentry())
+        {
+            DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new ReadOnlyException(), isTerminating: true));
+        }
+
+        Assert.Contains(_worker.Envelopes, e => e.Contains("takes no mark", StringComparison.Ordinal));
+        Assert.Single(SessionsEndedAs("crashed"));
+        Assert.Empty(OpenSessionFiles());
+    }
+
+    private sealed class ReadOnlyException() : Exception("takes no mark")
+    {
+        public override System.Collections.IDictionary Data { get; } =
+            new System.Collections.ObjectModel.ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
+    }
+
+    /// <summary>
+    /// The messages that the app itself writes while a board comes and goes. Core's network search puts the friendly
+    /// name into <c>Name</c> too, and a name can have one character.
+    /// </summary>
+    [Fact]
+    public void The_name_of_a_board_that_comes_and_goes_is_in_no_report()
+    {
+        var board = new DaqifiStreamingDevice(new DeviceInfo
+        {
+            Name = "Ω", FriendlyName = "Ω", SerialNumber = "7E2815916200E8A1", IpAddress = System.Net.IPAddress.Parse("192.0.2.31"), Port = 9760,
+            Type = Daqifi.Core.Device.DeviceType.Nyquist1, ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Wifi,
+        });
+        using (StartSentry())
+        {
+            DesktopApp.InitializeMobile();
+            ConnectionManager.Instance.RegisterConnectedDevice(board);
+            ConnectionManager.Instance.UnregisterConnectedDevice(board);
+            ConnectionManager.Instance.Disconnect(board);
+            DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: false));
+        }
+
+        var report = Assert.Single(_worker.Envelopes, e => e.Contains("boom", StringComparison.Ordinal));
+        Assert.Contains("Device connected: \\u003Cdevice\\u003E", report, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Device unregistered: \\u003Cdevice\\u003E", report, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Ω", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("u03a9", report, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("7E2815916200E8A1", report, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A program without a folder for waiting reports still reports: that start mostly fails a moment later.</summary>
+    [Fact]
+    public void An_unusable_folder_costs_no_report()
+    {
+        File.WriteAllText(_cache, "a file where the folder must be");
+        try
+        {
+            var told = new List<Exception>();
+            using (AppLogger.InitializeSentry(options =>
+            {
+                Configure(options);
+                // The real worker and its folder, which the recording worker replaces. Only the last step is not real.
+                options.BackgroundWorker = null;
+                options.Transport = _worker;
+            }, told.Add))
+            {
+                DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: true));
+            }
+
+            Assert.Single(told);
+            Assert.Contains(_worker.Envelopes, e => e.Contains("boom", StringComparison.Ordinal));
+        }
+        finally { File.Delete(_cache); }
     }
 
     /// <summary>An exception that does not terminate the process is reported, and the session continues.</summary>
@@ -138,7 +218,7 @@ public sealed class SentrySessionEndTests : IDisposable
         Assert.Empty(_worker.Envelopes);
     }
 
-    private sealed class RecordingWorker : IBackgroundWorker
+    private sealed class RecordingWorker : IBackgroundWorker, ITransport
     {
         private readonly List<string> _envelopes = [];
 
@@ -158,5 +238,11 @@ public sealed class SentrySessionEndTests : IDisposable
         }
 
         public Task FlushAsync(TimeSpan timeout) => Task.CompletedTask;
+
+        public Task SendEnvelopeAsync(Envelope envelope, CancellationToken cancellationToken = default)
+        {
+            EnqueueEnvelope(envelope);
+            return Task.CompletedTask;
+        }
     }
 }

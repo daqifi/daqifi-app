@@ -156,8 +156,7 @@ public sealed class CsvExportImportTests : IDisposable
         var result = await Importer().ImportFromFileAsync(path);
 
         using var context = Contexts().CreateDbContext();
-        var samples = context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == result.Session.ID).OrderBy(s => s.TimestampTicks).ToList();
+        var samples = context.SamplesOf(result.Session.ID).OrderBy(s => s.TimestampTicks).ToList();
         Assert.Equal(sessionSeconds.Split(',').Select(s => $"09:30:{s}.0000000 = {int.Parse(s, CultureInfo.InvariantCulture)}"),
             samples.Select(s => string.Create(CultureInfo.InvariantCulture, $"{new DateTime(s.TimestampTicks):HH:mm:ss.fffffff} = {s.Value}")));
         Assert.Contains("earlier time than the row before", result.OutcomeGuidance);
@@ -240,7 +239,7 @@ public sealed class CsvExportImportTests : IDisposable
 
         Assert.True(result.SessionPersisted);
         using var context = Contexts().CreateDbContext();
-        var ticks = context.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+        var ticks = context.SamplesOf(result.Session.ID)
             .OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks).ToList();
         Assert.Equal(DateTime.Parse(firstClock, CultureInfo.InvariantCulture).Ticks, ticks[0]);
         Assert.Equal(TimeSpan.TicksPerSecond, ticks[1] - ticks[0]);
@@ -347,7 +346,7 @@ public sealed class CsvExportImportTests : IDisposable
     private List<long> StoredTicks(int sessionId)
     {
         using var context = Contexts().CreateDbContext();
-        return [.. context.Samples.Where(s => s.LoggingSessionID == sessionId).OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks)];
+        return [.. context.SamplesOf(sessionId).OrderBy(s => s.TimestampTicks).Select(s => s.TimestampTicks)];
     }
 
     /// <summary>
@@ -467,7 +466,7 @@ public sealed class CsvExportImportTests : IDisposable
         var result = await Importer().ImportFromFileAsync(Export(SourceId, "dots.csv", Time.Absolute, 1));
 
         using var stored = Contexts().CreateDbContext();
-        var imported = stored.Samples.Where(s => s.LoggingSessionID == result.Session.ID)
+        var imported = stored.SamplesOf(result.Session.ID)
             .Select(s => new { s.DeviceName, s.DeviceSerialNo, s.ChannelName }).Distinct().ToList();
         Assert.Equal(names.Order(StringComparer.Ordinal), imported.Select(s => s.ChannelName).Order(StringComparer.Ordinal));
         Assert.Single(imported.Select(s => (s.DeviceName, s.DeviceSerialNo)).Distinct());
@@ -698,8 +697,7 @@ public sealed class CsvExportImportTests : IDisposable
     private Dictionary<string, List<double>> Readings(int sessionId)
     {
         using var context = Contexts().CreateDbContext();
-        var samples = context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == sessionId)
+        var samples = context.SamplesOf(sessionId)
             .OrderBy(s => s.TimestampTicks).ThenBy(s => s.ID)
             .ToList();
         var bySerial = samples.Select(s => s.DeviceSerialNo).Distinct().Order(StringComparer.Ordinal).ToList();

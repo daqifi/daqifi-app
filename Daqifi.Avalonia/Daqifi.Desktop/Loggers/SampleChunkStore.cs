@@ -57,7 +57,7 @@ internal static class SampleChunkStore
     // Stream: the number of the device in the recording. A chunk has the rows of one device, whose
     // times have one step, and not a mix of two clocks.
     // AUTOINCREMENT: the ID gives the order of rows with one time, so a deleted one must not come again.
-    private static readonly string Schema =
+    internal static readonly string Schema =
         $"""
         CREATE TABLE IF NOT EXISTS {ChannelTable} (
             ID INTEGER NOT NULL PRIMARY KEY AUTOINCREMENT, LoggingSessionID INTEGER NOT NULL, Stream INTEGER NOT NULL,

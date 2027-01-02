@@ -40,9 +40,9 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     protected AbstractStreamingDevice()
     {
         _parkedCommands = new ParkedCommandFollower(
-            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => DeviceDisplayName);
+            () => CoreDevice, notify => UiThread.RunOrPost(notify), AppLogger, () => this.LogName());
         _digitalOutputs = new DigitalOutputs(
-            () => CoreDevice, ExecuteDeviceCommand, _parkedCommands, AppLogger, () => DeviceDisplayName,
+            () => CoreDevice, ExecuteDeviceCommand, _parkedCommands, AppLogger, () => this.LogName(),
             () => OnPropertyChanged(nameof(PwmFrequencyHz)));
         Rate = new StreamRate(() => Capabilities, AppLogger, () => DisplayIdentifier, RaiseRateChanged);
     }
@@ -412,6 +412,12 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     protected override void OnPropertyChanged(System.ComponentModel.PropertyChangedEventArgs e)
     {
         base.OnPropertyChanged(e);
+        // Before the first message about this device can go into an error report.
+        if (e.PropertyName is nameof(DeviceSerialNo)) { PrivateDetails.Hide(DeviceSerialNo, "<serial>"); }
+        if (e.PropertyName is nameof(FriendlyName)) { PrivateDetails.Hide(FriendlyName, "<device>"); }
+        // The name or the model, with the end of the serial number.
+        if (e.PropertyName is nameof(ShortLabel) && !string.IsNullOrEmpty(DeviceSerialNo)) { PrivateDetails.Hide(ShortLabel, "<device>"); }
+
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
             or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)
             or nameof(LabelSuffix))
@@ -493,7 +499,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
         catch (Exception ex)
         {
-            AppLogger.Warning(ex, $"Could not read the WiFi state of device {DeviceDisplayName}.");
+            AppLogger.Warning(ex, $"Could not read the WiFi state of device {this.LogName()}.");
             WifiLinkState = null;
         }
     }
@@ -992,7 +998,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// another question would show each output as LOW. So two answers in a row must agree. Only the outputs count: an
     /// input can change in between.
     /// </remarks>
-    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs)
+    /// <param name="answered">Gets the error of each question, or null for one that the board answered with levels.</param>
+    private HashSet<int>? AskForHighPins(CoreStreamingDevice coreDevice, List<DigitalChannel> outputs, Action<Exception?>? answered = null)
     {
         HashSet<int>? last = null;
         var failures = 0;
@@ -1001,6 +1008,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             try
             {
                 var high = coreDevice.GetHighDigitalChannelsAsync().GetAwaiter().GetResult();
+                answered?.Invoke(null);
                 var now = outputs.Select(pin => pin.Index).Where(high.Contains).ToHashSet();
                 if (last is not null && last.SetEquals(now)) { return now; }
                 last = now;
@@ -1009,6 +1017,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
             {
                 last = null;
                 failures++;
+                answered?.Invoke(ex);
                 AppLogger.Warning(ex, $"Could not read the levels of the outputs of {DisplayIdentifier}.");
             }
         }
@@ -1016,6 +1025,35 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         AppLogger.Warning($"The levels of the outputs of {DisplayIdentifier} are unknown: no two answers in a row agreed.");
         return null;
     }
+
+    /// <inheritdoc />
+    // Downstream-only: no upstream counterpart.
+    public virtual Task<bool?> AskForLevelAsync(DigitalChannel pin) => Task.Run<bool?>(() =>
+    {
+        if (CoreDevice is not { IsConnected: true } coreDevice) { return null; }
+        try
+        {
+            var answers = new List<Exception?>();
+            var high = AskForHighPins(coreDevice, [pin], answers.Add);
+            // One answer with levels shows that the board knows the question.
+            var isRefused = answers.Count > 0 && answers.TrueForAll(a => a is not null && IsUnknownCommand(a));
+            // A board that does not know the question is there, and it took the commands before the question in their order.
+            return high?.Contains(pin.Index) ?? (isRefused ? pin.IsDigitalOn : null);
+        }
+        catch (Exception ex)
+        {
+            AppLogger.Warning($"Device {DisplayIdentifier} could not say the level of {PrivateDetails.InMessage(pin.Name)}: {ex.Message}");
+            return null;
+        }
+    });
+
+    /// <summary>The board said that it does not know the command, and nothing else. Any other text proves nothing.</summary>
+    private static bool IsUnknownCommand(Exception ex) =>
+        ex is Daqifi.Core.Device.DeviceCommandFailedException { RawDeviceResponse: var lines }
+        && string.Join('\n', lines).Trim() is var text && UnknownCommand().IsMatch(text);
+
+    [System.Text.RegularExpressions.GeneratedRegex("""^(\*\*ERROR: *)?-113 *, *"[^"\n]*"$""", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+    private static partial System.Text.RegularExpressions.Regex UnknownCommand();
 
     private const int MostLevelQuestions = 4;
 
@@ -2367,6 +2405,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <param name="progress">Optional progress reporter for transfer updates.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <exception cref="InvalidOperationException">Thrown when streaming or SD logging is active.</exception>
+    /// <exception cref="NoSpaceForSdCardLogException">The log is larger than the free space.</exception>
     public async Task<SdCardDownloadResult> DownloadSdCardFileAsync(
         string fileName,
         IProgress<SdCardTransferProgress>? progress = null,
@@ -2375,13 +2414,36 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
-        var download = await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
-        if (IsSdCardListPartial)
-        {
-            SdCardPartialListing.EnsureComplete(_sdCardFiles, fileName, download);
-        }
+        SdCardTempFiles.EnsureSpaceFor(_sdCardFiles.FirstOrDefault(file =>
+            string.Equals(file.RelativePath, fileName, StringComparison.OrdinalIgnoreCase))?.SizeInBytes);
 
-        return download;
+        var path = SdCardTempFiles.NewLogPath(fileName);
+        try
+        {
+            SdCardDownloadResult download;
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                download = await coreDevice.DownloadSdCardFileAsync(fileName, file, progress, ct) with { FilePath = path };
+            }
+
+            if (IsSdCardListPartial)
+            {
+                SdCardPartialListing.EnsureComplete(_sdCardFiles, fileName, download);
+            }
+
+            return download;
+        }
+        catch
+        {
+            // The caller gets no result, so nothing else deletes the file.
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Warning($"Could not delete the temporary file '{path}': {ex.Message}");
+            }
+
+            throw;
+        }
     }
 
     /// <summary>
@@ -2472,6 +2534,31 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         }
     });
 
+    private bool _startsHeld;
+
+    /// <summary>
+    /// Refuses each new stream and each new recording until the result is disposed. Null when one runs or starts
+    /// now, or when the starts are held already.
+    /// </summary>
+    internal IDisposable? TryHoldStarts()
+    {
+        lock (_sdAndStreamGate)
+        {
+            if (IsStreaming || IsLoggingToSdCard || _startingCapture != null || _startsHeld) { return null; }
+
+            _startsHeld = true;
+            return new HeldStarts(this);
+        }
+    }
+
+    private sealed class HeldStarts(AbstractStreamingDevice device) : IDisposable
+    {
+        public void Dispose()
+        {
+            lock (device._sdAndStreamGate) { device._startsHeld = false; }
+        }
+    }
+
     private void StartCapture(DeviceMode target, Action start)
     {
         // A user can leave Device Logs and click Start before a listing has finished.
@@ -2480,6 +2567,11 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         lock (_sdAndStreamGate)
         {
             if (target == DeviceMode.StreamToApp && IsStreaming) return;
+            if (_startsHeld)
+            {
+                throw new CaptureStartBlockedException("The connection of the device is being changed. Try again in a moment.");
+            }
+
             if (_startingCapture != null)
             {
                 throw new CaptureStartBlockedException("The device is already starting a recording or stream. Try again.");
@@ -2560,9 +2652,21 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         Interlocked.Exchange(ref _streamStoppedAt, 0);
         Interlocked.Exchange(ref _silentAfterMs, Math.Max(SilentAfterMs, SilentAfterSamplePeriods * 1000 / Math.Max(1, StreamingFrequency)));
         Interlocked.Exchange(ref _streamStartedAt, StreamTicks());
+        var framesBefore = ReceivedStreamFrameCount;
         coreStreamingDevice.StartStreaming();
         RefuseStartInReconnect();
+        // Before the wait for the first frame, which is not recorded without it.
         IsStreaming = coreStreamingDevice.IsStreaming;
+        try
+        {
+            MakeSureStreamStarted(coreStreamingDevice, framesBefore);
+        }
+        catch (CaptureStartBlockedException)
+        {
+            IsStreaming = false;
+            Interlocked.Exchange(ref _streamStartedAt, 0);
+            throw;
+        }
         OnPropertyChanged(nameof(RunningStreamingFrequency));
         AppLogger.AddBreadcrumb("streaming", $"Streaming started at {RunningStreamingFrequency} Hz");
 
@@ -2713,8 +2817,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channel = DataChannels.FirstOrDefault(c => Equals(c, channelToAdd));
         if (channel == null)
         {
-            AppLogger.Error($"There was a problem adding channel: {channelToAdd.Name}.  " +
-                            $"Trying to add a channel that does not belong to the device: {Name}");
+            AppLogger.Error($"There was a problem adding channel: {PrivateDetails.InMessage(channelToAdd.Name)}.  " +
+                            $"Trying to add a channel that does not belong to the device: {this.LogName()}");
             return;
         }
 
@@ -2726,7 +2830,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         var channel = DataChannels.FirstOrDefault(c => Equals(c, channelToRemove));
         if (channel == null)
         {
-            AppLogger.Error($"There was a problem removing channel: {channelToRemove.Name}");
+            AppLogger.Error($"There was a problem removing channel: {PrivateDetails.InMessage(channelToRemove.Name)}");
             return;
         }
 
@@ -2777,7 +2881,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is { IsStreaming: true })
         {
             AppLogger.Warning(
-                $"Ignored a channel change on device {DeviceDisplayName}: it is streaming, and the device " +
+                $"Ignored a channel change on device {this.LogName()}: it is streaming, and the device " +
                 "refuses a channel change until the stream stops.");
             return;
         }
@@ -2884,7 +2988,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         if (CoreDevice is { IsStreaming: true })
         {
             AppLogger.Warning(
-                $"Ignored disabling every channel on device {DeviceDisplayName}: it is streaming, and the " +
+                $"Ignored disabling every channel on device {this.LogName()}: it is streaming, and the " +
                 "device refuses a channel change until the stream stops.");
             return;
         }
@@ -2979,7 +3083,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// device's display name.
     /// </summary>
     private bool ExecuteDeviceCommand(string operation, Action<CoreStreamingDevice> command) =>
-        ExecuteDeviceCommand(operation, $"device {DeviceDisplayName}", command);
+        ExecuteDeviceCommand(operation, $"device {this.LogName()}", command);
 
     /// <summary>
     /// Handles the <see cref="DaqifiDevice.ChannelsPopulated"/> event from Core.
@@ -3437,7 +3541,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>What the user reads when the device refused to restart, or was busy.</summary>
     internal const string RebootRefused =
-        "The device did not reboot. Try again. If that does not help, switch the device off and on.";
+        "The device did not reboot. Try again. If that does not help, restart it by hand. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the

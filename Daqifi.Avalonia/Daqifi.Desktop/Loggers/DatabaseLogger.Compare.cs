@@ -23,6 +23,8 @@ public partial class DatabaseLogger : IComparedPlot
 
     int? IComparedPlot.Buckets => MAIN_PLOT_BUCKET_COUNT;
 
+    int IComparedPlot.DetailParts => MAIN_PLOT_BUCKET_COUNT;
+
     bool IComparedPlot.IsReadingOpen => IsRefiningData;
 
     // A zoom into a long recording already reads every sample.

@@ -68,7 +68,7 @@ public sealed class ParquetExportTests : IDisposable
         Assert.Equal(3, channels.GetArrayLength());
         Assert.Equal(["Tank / inlet", "Tank / inlet", "°C", "AI5", "analog", "Kiln rig", ResearchRecordings.SERIAL],
             new[] { "column", "name", "unit", "input", "kind", "device", "serial_number" }.Select(p => channels[1].GetProperty(p).GetString()));
-        Assert.Equal(1_000, channels[1].GetProperty("sample_rate_hz").GetDouble());
+        Assert.Equal(250, channels[1].GetProperty("sample_rate_hz").GetDouble());
         Assert.False(channels[2].TryGetProperty("unit", out _));
     }
 

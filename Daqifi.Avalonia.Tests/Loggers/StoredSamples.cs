@@ -19,6 +19,27 @@ internal static class StoredSamples
             .ThenBy(sample => sample.ChannelName, StringComparer.Ordinal)
             .ToList();
 
+    /// <summary>
+    /// Makes the database refuse the samples of a recording that has <paramref name="after"/> or more, in either format.
+    /// </summary>
+    internal static void RefuseSamples(this LoggingContext context, int after = 0, string trigger = "RefuseSamples")
+    {
+        context.Database.OpenConnection();
+        using var command = context.Database.GetDbConnection().CreateCommand();
+        command.CommandText =
+            $"""
+            {SampleChunkStore.Schema}
+            CREATE TRIGGER {trigger} BEFORE INSERT ON {SampleChunkStore.ChunkTable}
+                WHEN (SELECT COALESCE(SUM(Rows), 0) FROM {SampleChunkStore.ChunkTable} WHERE LoggingSessionID = NEW.LoggingSessionID) >= {after}
+                BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;
+            CREATE TRIGGER {trigger}InRows BEFORE INSERT ON Samples
+                WHEN NEW.ChannelName <> '{SampleChunkStore.MarkerChannel}'
+                    AND (SELECT COUNT(*) FROM Samples WHERE LoggingSessionID = NEW.LoggingSessionID) >= {after}
+                BEGIN SELECT RAISE(ABORT, 'refused by the test'); END;
+            """;
+        command.ExecuteNonQuery();
+    }
+
     /// <summary>Whether each recording with samples has the compact format (<c>true</c>) or rows (<c>false</c>).</summary>
     internal static bool[] AreCompact(this LoggingContext context)
     {
@@ -31,7 +52,8 @@ internal static class StoredSamples
     private static List<int> SessionsWithSamples(this LoggingContext context) =>
         context.Samples.Select(sample => sample.LoggingSessionID).Distinct().OrderBy(id => id).ToList();
 
-    private static List<DataSample> SamplesOf(this LoggingContext context, int sessionId)
+    /// <summary>The samples of one recording, by time as in <c>Samples</c>, or none when it has none.</summary>
+    internal static List<DataSample> SamplesOf(this LoggingContext context, int sessionId)
     {
         var connection = context.Database.GetDbConnection();
         if (connection.State != ConnectionState.Open) { context.Database.OpenConnection(); }

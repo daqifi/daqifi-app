@@ -620,7 +620,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
         Assert.Equal("456", refusal.RecorderSerial);
         using var context = Factory().CreateDbContext();
         Assert.Empty(context.Sessions.AsNoTracking().ToList());
-        Assert.Empty(context.Samples.AsNoTracking().ToList());
+        Assert.Empty(context.AllSamples());
 
         // What the user is told: an expected condition, per file, with the one remedy.
         var failure = SdCardFailureClassifier.Classify(refusal);
@@ -1289,8 +1289,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     private List<string> ChannelsOf(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == sessionId)
+        return context.SamplesOf(sessionId)
             .Select(s => s.ChannelName)
             .Distinct()
             .AsEnumerable()
@@ -1302,8 +1301,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     private Dictionary<string, string?> ColoursOf(int sessionId)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == sessionId)
+        return context.SamplesOf(sessionId)
             .Select(s => new { s.ChannelName, s.Color })
             .Distinct()
             .AsEnumerable()
@@ -1313,8 +1311,8 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     private List<double> ValuesOf(int sessionId, string channelName)
     {
         using var context = Factory().CreateDbContext();
-        return context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == sessionId && s.ChannelName == channelName)
+        return context.SamplesOf(sessionId)
+            .Where(s => s.ChannelName == channelName)
             .OrderBy(s => s.TimestampTicks)
             .Select(s => s.Value)
             .ToList();

@@ -298,7 +298,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
 
         using (var context = _contexts.CreateDbContext())
         {
-            Assert.Equal(0, context.Samples.Count(s => s.LoggingSessionID == second.Session.ID));
+            Assert.Empty(context.SamplesOf(second.Session.ID));
             Assert.Equal(session.RecordingId, context.Sessions.Single(s => s.ID == session.ID).RecordingId);
         }
         Assert.Equal(2, await _manager.LastSessionSave.WaitAsync(TimeSpan.FromSeconds(60)));
@@ -332,8 +332,8 @@ public sealed class SessionSaveConfirmationTests : IDisposable
 
         using (var context = _contexts.CreateDbContext())
         {
-            Assert.Equal(0, context.Samples.Count(s => s.LoggingSessionID == second.Session.ID));
-            Assert.Equal(2, context.Samples.Count(s => s.LoggingSessionID == session.ID));
+            Assert.Empty(context.SamplesOf(second.Session.ID));
+            Assert.Equal(2, context.SamplesOf(session.ID).Count);
         }
         Assert.IsType<SessionNotFinishedException>(refusal);
         second.Active = false;
@@ -392,7 +392,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
         await using var command = connection.CreateCommand();
         command.CommandText = "PRAGMA journal_mode;";
         Assert.Equal("delete", await command.ExecuteScalarAsync());
-        command.CommandText = "BEGIN; SELECT COUNT(*) FROM Samples;";
+        command.CommandText = $"BEGIN; SELECT SUM(Rows) FROM {SampleChunkStore.ChunkTable};";
         Assert.Equal(2L, await command.ExecuteScalarAsync());
 
         _manager.Active = false; // STOP
@@ -427,6 +427,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
 
         await using var other = _contexts.CreateDbContext();
         await using var transaction = await other.Database.BeginTransactionAsync();
+        SampleChunkStore.Delete(other.Database.GetDbConnection(), session.ID);
         await other.Samples.Where(s => s.LoggingSessionID == session.ID).ExecuteDeleteAsync();
         await other.Sessions.Where(s => s.ID == session.ID).ExecuteDeleteAsync();
         if (idUsedAgain)
@@ -612,7 +613,7 @@ public sealed class SessionSaveConfirmationTests : IDisposable
     private List<double> StoredValues(int sessionId)
     {
         using var context = _contexts.CreateDbContext();
-        return context.Samples.Where(s => s.LoggingSessionID == sessionId).Select(s => s.Value).OrderBy(v => v).ToList();
+        return context.SamplesOf(sessionId).Select(s => s.Value).OrderBy(v => v).ToList();
     }
 
     /// <summary>The suite's SQLite factory with a switch that makes each create fail.</summary>

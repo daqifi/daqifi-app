@@ -756,6 +756,8 @@ public partial class ProfilesPaneViewModel : ObservableObject
         {
             if (anyActive != null) DeactivateProfile(anyActive);
             notApplied = ApplyProfileToDevices(profile, newMatches);
+            // Also with a part that the app could not apply: the drawer says that, and the page this.
+            Notice = Setups.AlarmsOffNotice(profile.Name, newMatches.Values);
         });
         if (notApplied != null) ShowError(profile, notApplied);
     }
@@ -1053,12 +1055,12 @@ public partial class ProfilesPaneViewModel : ObservableObject
         profile.ActivatedDevices.Clear();
         profile.ActivatedDevices.AddRange(applied);
         profile.IsProfileActive = true;
-        _logger.AddBreadcrumb("profile", $"Profile activated: {profile.Name}");
+        _logger.AddBreadcrumb("profile", "Profile activated");
 
         return NotAppliedMessage(profile.Name, resolved
             .SelectMany(r => r.Entry.Channels.Where(e => e.IsChannelActive).Select(entry => (
                 Entry: entry,
-                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({r.Device.DeviceDisplayName})",
+                Label: resolved.Count == 1 ? entry.Name : $"{entry.Name} ({DeviceLabels.For(r.Device)})",
                 Channel: (IChannel?)r.Channels.FirstOrDefault(c => ReferenceEquals(c.Entry, entry)).Channel))));
     }
 
@@ -1106,6 +1108,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         ClearDevice(device);
         ConnectionManager.Instance.GiveChannelSettings(given);
         device.StreamingFrequency = rate;
+        ConnectionManager.Instance.NoteProfileRate(device, rate);
         device.AddChannels(channels);
         foreach (var ch in channels) LoggingManager.Instance.Subscribe(ch);
         return new ActivatedDevice(device, rate, device.StreamingFrequency, given.Select(g => (g.Channel.TypeString, g.Channel.Index, g.Settings)).ToList());
@@ -1152,14 +1155,14 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 if (channels.Count != previous.Inputs.Count)
                 {
                     AppLogger.Instance.Warning(
-                        $"Profile {profile.Name} was not applied again to {device.DeviceDisplayName}: it does not have every input the profile turned on.");
+                        $"The profile was not applied again to {device.LogName()}: it does not have every input the profile turned on.");
                     continue;
                 }
 
                 var applied = Apply(device, previous.SamplingFrequency, channels);
                 profile.ActivatedDevices.RemoveAll(a => IsSameBoard(a.Device, device));
                 profile.ActivatedDevices.Add(applied);
-                AppLogger.Instance.AddBreadcrumb("profile", $"Profile applied again: {profile.Name} on {device.DeviceDisplayName}");
+                AppLogger.Instance.AddBreadcrumb("profile", "Profile applied again after a reconnect");
             }
         }
     }
@@ -1189,7 +1192,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
         profile.ActivatedDevices.Clear();
         profile.IsProfileActive = false;
         if (anyGone) Notice = ActivatedDeviceGoneNotice;
-        _logger.AddBreadcrumb("profile", $"Profile deactivated: {profile.Name}");
+        _logger.AddBreadcrumb("profile", "Profile deactivated");
     }
 
     /// <summary>
@@ -1216,7 +1219,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// subscribed does nothing.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    private static void ClearDevice(IStreamingDevice device)
+    internal static void ClearDevice(IStreamingDevice device)
     {
         foreach (var ch in device.DataChannels.ToList())
             LoggingManager.Instance.Unsubscribe(ch);

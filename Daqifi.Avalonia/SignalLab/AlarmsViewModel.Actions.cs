@@ -52,7 +52,7 @@ public sealed partial class AlarmsViewModel
         while (EditOutputs.Count > 1) { EditOutputs.RemoveAt(1); }
         foreach (var pin in pins)
         {
-            EditOutputs.Add(new(new AlarmOutput(AlarmOutputs.KeyOf(pin), pin.Name), hasManyDevices ? $"{pin.Name} ({pin.DeviceSerialNo})" : pin.Name));
+            EditOutputs.Add(new(new AlarmOutput(AlarmOutputs.KeyOf(pin), pin.Name), hasManyDevices ? $"{pin.Name} on {SignalLabViewModel.LabelOf(pin).Text}" : pin.Name));
         }
 
         if (output is not null)

@@ -81,6 +81,10 @@ def main() -> int:
     run = good_run(); run["run_attempt"] = 3
     check("attempt 3 is left for a person", False, rsj.decide(run, good_jobs(), []))
 
+    for event in ("schedule", "workflow_dispatch"):
+        run = good_run(); run["event"] = event; run["head_branch"] = "main"
+        check(f"a starved {event} run is re-run", True, rsj.decide(run, good_jobs(), [run]))
+
     run = good_run(); run["event"] = "merge_group"
     check("a merge_group run is never re-run", False, rsj.decide(run, good_jobs(), []))
 
@@ -166,7 +170,7 @@ def main() -> int:
                 return copy.deepcopy(run)
             if "/attempts/" in path:
                 return {"jobs": copy.deepcopy(jobs)}
-            if "/workflows/" in path:
+            if "/workflows/" in path and f"event={run['event']}&" in path:
                 return {"workflow_runs": copy.deepcopy(newer)}
             raise AssertionError(f"unexpected GET {path}")
         return get
@@ -179,6 +183,14 @@ def main() -> int:
     check("main() requests the re-run", True,
           (code == 0 and posts == [f"/repos/{REPO}/actions/runs/{RUN_ID}/rerun-failed-jobs"],
            f"exit {code}, posts {posts}"))
+
+    posts.clear()
+    nightly = dict(good_run(), event="schedule", head_branch="main")
+    with contextlib.redirect_stdout(io.StringIO()):
+        code = rsj.main(["--repo", REPO, "--run-id", str(RUN_ID)],
+                        get=make_get(nightly, good_jobs(), []), post=posts.append)
+    check("main() compares a nightly run with nightly runs", True,
+          (code == 0 and len(posts) == 1, f"exit {code}, posts {posts}"))
 
     posts.clear()
     with contextlib.redirect_stdout(io.StringIO()):

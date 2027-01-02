@@ -517,8 +517,8 @@ public sealed class SdCardImportScalingTests : IDisposable
     private List<double> ValuesOf(SdCardImportResult result, string channel)
     {
         using var context = TestDatabase.Contexts(DatabasePath).CreateDbContext();
-        return [.. context.Samples.AsNoTracking()
-            .Where(s => s.LoggingSessionID == result.Session.ID && s.ChannelName == channel)
+        return [.. context.SamplesOf(result.Session.ID)
+            .Where(s => s.ChannelName == channel)
             .OrderBy(s => s.TimestampTicks).Select(s => s.Value)];
     }
 

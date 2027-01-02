@@ -555,6 +555,10 @@ the app refuses, during a recording, on two phone sizes in portrait and in lands
 1.3. The drawn text must name both, and a tap on it must show the full text with all channels inside
 the window. The notice of a recording that the database does not take must show since when.
 
+`restored-inputs-notice` shows the notice that the inputs of an earlier run of the app are on again, for
+two boards, on the desktop at 1440x900 and at the smallest window, and on the phone in portrait and in
+landscape at text 1.0 and 1.3. The text and both buttons must be whole, and START CLEAN must close it.
+
 `livegraph-notice-wraps` shows the desktop notices for a silent board and for a second start of an SD card
 log, with a long device name, at 1440x900 and at the smallest window. The whole text must be inside its box.
 

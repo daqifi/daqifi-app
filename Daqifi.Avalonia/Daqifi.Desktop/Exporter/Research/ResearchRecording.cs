@@ -19,8 +19,11 @@ internal sealed record ResearchChannel(string Key, string Name, string? Input, s
 
 /// <summary>The channels that share their times: those of one device.</summary>
 /// <param name="Label">The short name of the device, which no other device of the recording has.</param>
-/// <param name="RateHz">The rate that was set when the recording started. Null when the recording does not say it.</param>
-internal sealed record ResearchTable(string Label, string Serial, int? RateHz, IReadOnlyList<ResearchChannel> Channels);
+/// <param name="RateHz">
+/// How many rows a second the file has: the rate that was set when the recording started, divided by the samples of an
+/// average. Null when the recording does not say it. A program that reads the file calculates frequencies with it.
+/// </param>
+internal sealed record ResearchTable(string Label, string Serial, double? RateHz, IReadOnlyList<ResearchChannel> Channels);
 
 /// <summary>What a data file says about a recording. Each format puts it where its programs look for it.</summary>
 internal sealed class ResearchRecording
@@ -63,7 +66,7 @@ internal sealed class ResearchRecording
         {
             var stored = metadata.GetValueOrDefault(device.Key.Serial);
             var records = stored?.ReadChannels() ?? [];
-            return new ResearchTable(label, device.Key.Serial, stored?.SamplingFrequencyHz is > 0 and var rate ? rate : null,
+            return new ResearchTable(label, device.Key.Serial, stored?.SamplingFrequencyHz is > 0 and var rate ? (double)rate / Math.Max(1, window) : null,
             [
                 .. device.Select(c =>
                 {

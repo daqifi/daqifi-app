@@ -47,7 +47,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
     /// <summary>What the board could not write to the card, of 1,000 bytes.</summary>
     private long _lostBytes;
 
-    private readonly CoreStreamingDevice _core;
+    private readonly TestCoreDevice _core;
     private readonly ShellTestDevice _device;
     private readonly MobileShellViewModel _shell = new() { ChannelSets = new() };
     private ChannelsPaneViewModel? _channelsTab;
@@ -68,6 +68,7 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         };
         _core = new TestCoreDevice("core", _transport, NullLogger.Instance);
         _core.Connect();
+        _core.Metadata = _core.Metadata with { FirmwareVersion = "3.10.0" };
         _core.PopulateChannelsFromStatus(new DaqifiOutMessage
         {
             AnalogInPortNum = AnalogPorts,
@@ -428,6 +429,26 @@ public sealed class MobileDeviceLogChannelLockTests : IDisposable
         _shell.StreamToggleCommand.Execute(null);
 
         await Eventually.True(() => _shell.Status == DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(null, new SdLogLoss(0.24))), saw: () => _shell.Status);
+    }
+
+    /// <summary>The same after "Stop and disconnect", which said only that it disconnected.</summary>
+    [Fact]
+    public async Task A_disconnect_that_stops_a_log_says_when_a_part_is_missing()
+    {
+        var clock = new ManualClock();
+        _device.SdLogClock = clock;
+        StartLogFromTheSheet(() => _device.StartSdCardLogging());
+        _timerTicks = 60L * _device.RunningStreamingFrequency;
+        _lostBytes = 240;
+        clock.Advance(TimeSpan.FromMinutes(1));
+
+        var disconnect = _shell.DisconnectCommand.ExecuteAsync(null);
+        _shell.TakeOverQuestionOverlay.AlternativeCommand.Execute(null);
+        await disconnect;
+
+        Assert.False(_shell.IsConnected);
+        Assert.EndsWith(
+            DaqifiViewModel.ShortSdCardLogNotice(new ShortSdLog(null, new SdLogLoss(0.24)), disconnected: true), _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>The answer about the last log must not replace what the next start says.</summary>

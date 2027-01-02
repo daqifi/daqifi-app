@@ -14,11 +14,13 @@ On Windows, you can get the app from the [Microsoft Store](https://apps.microsof
 
 | Your computer | File | How to install |
 | --- | --- | --- |
-| Windows, Intel or AMD | `DAQiFi-<version>-win-x64.msi` | Run it. Choose if it is for everyone on the PC or only for you. |
+| Windows, Intel or AMD | `DAQiFi-<version>-win-x64.msi` | Run it. **Install for all users** needs an administrator. **Install just for you** does not. |
 | Windows on ARM | `DAQiFi-<version>-win-arm64.msi` | The same. |
 | Mac with Apple silicon | `DAQiFi-<version>-osx-arm64.zip` | Unzip it and move DAQiFi to Applications. It needs macOS 14 or later. |
 | Mac with an Intel processor | `DAQiFi-<version>-osx-x64.zip` | The same. |
 | Linux, x86-64 | `DAQiFi-<version>-linux-x64.AppImage` | Run `chmod +x` on the file, then start it. |
+
+If Windows warns you about the file, look at the publisher. It must be DAQiFi, LLC.
 
 On Linux, your user also needs access to USB serial ports. Run `sudo usermod -aG dialout $USER` once (on Arch, the group is `uucp`), and restart the computer.
 
@@ -88,6 +90,8 @@ Open the **Channels** tab and click each input that you want to use. **SELECT AL
 
 ![Three of sixteen analog inputs are active](images/user-guide/channels.png)
 
+The app remembers which inputs were on for each device. When you connect the same device again, they come on again, and a notice on **Live Graph** says how many. Click **START CLEAN** in it to turn them all off. With an active profile, the profile decides which inputs are on.
+
 The gear of a channel opens its name, its color and its scaling. Good names help later, because they are in the recording and in the exported file.
 
 ### Show a sensor in its own unit
@@ -147,11 +151,11 @@ Click **+** beside **MATH** to draw a result of several channels, for example `A
 
 ### Record to the computer
 
-1. Choose the channels and the frequency.
+1. Choose the channels, and the frequency in [the settings of the device](#the-settings-of-a-device).
 2. Click **START** and look at the signals.
 3. Turn on **REC** at the top right. Turn it off to end the recording.
 
-The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to them. The preview goes on until you click **STOP**.
+The app says how many samples it saved, and **OPEN IN LOGGED DATA** takes you to them. The preview that you started goes on until you click **STOP**.
 
 ![A recording with a marker](images/user-guide/recording.png)
 
@@ -182,7 +186,7 @@ With firmware 3.10.0, a recording on the card can miss samples, be split into se
 
 To get the recordings, connect over USB and open **Logged Data**, then **DAQiFi SD CARD**. **IMPORT** brings one into the app, **IMPORT ALL** brings all that the app doesn't have yet, and **CSV** saves one as a file. If the device split a recording into several files, the app names the ones that are left. A long import shows how far it is. If you cancel it, nothing of that recording stays in the app, and the card keeps its file. **IMPORT ALL** stops when the disk of your computer is full, and names the file where it stopped.
 
-Copy your recordings off the card regularly. Before you delete one from the card, the app says if it has all of it or only a part, or that it doesn't show it as imported. A recording marked **PARTIAL IMPORT** in **Logged Data** is not complete, so keep its original file. Point at the mark to see what is missing.
+Copy your recordings off the card regularly. Before you delete one from the card, the app says if it has all of it or only a part, or that it doesn't show it as imported. In the list of the card, the mark **PARTIAL IMPORT** means that the app has only a part. Keep that file on the card. **IMPORT ALL** skips it. A recording marked **PARTIAL IMPORT** in **Logged Data** is not complete, so keep its original file. Point at the mark to see what is missing.
 
 The card holds the readings of the inputs, not the scaling of your sensors. The app that started the recording remembers the scaling, so import on the same computer. On another computer, or if a different app started the recording, you can get volts instead of the sensor's values. The app doesn't bring back the units in either case. Values marked "raw counts" are the numbers of the converter, and neither volts nor the sensor's values. Read the notice after the import, and check the values before you use them.
 
@@ -230,7 +234,7 @@ Click the export icon of a recording, and choose the type of the file.
 
 ![The export window](images/user-guide/export.png)
 
-An **Excel workbook** is the same file that the table icon makes, in a folder that you choose. A **CSV file** opens in Excel, Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
+An **Excel workbook** is the same file that the table icon makes, in a folder that you choose. It is the better choice for Excel, because its times are real dates. A **CSV file** opens in Python, MATLAB and most other programs. It has one row for each moment and one column for each channel, with the unit in the header:
 
 ```
 Time,AI0 (bar),AI1 (V)
@@ -270,7 +274,7 @@ The button with the curve, above the graph, opens the signal lab. It works on th
 | When was the signal past a limit, and for how long? | **LIMITS**, in a recording |
 | Does this recording pass? | **TEST**, in a recording |
 
-In a narrow window, the names of the tools are not there. Choose the tool from the list with its icon, beside the channel.
+In a narrow window, the names of the tools are not there. Choose the tool from the list with its icon, beside the channel. With several devices connected, the list of channels names the device after each channel.
 
 ### Spectrum
 
@@ -346,7 +350,7 @@ The app has setups for a freezer monitor, a thermocouple logger, a water flow me
 
 ![The setup for a freezer monitor](images/user-guide/setup.png)
 
-A setup doesn't switch any output on. It turns off your own alarms on the same inputs, because those inputs then show other values. They stay in the list, so you can turn them on again.
+A setup doesn't switch any output on. It turns off your own alarms on the same inputs, because those inputs then show other values. They stay in the list, so you can turn them on again. When you go back to your own profile, the page says which alarms are still off.
 
 To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. What an alarm switches or records is not saved in it. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
 
@@ -379,7 +383,7 @@ With a device connected, stop the stream and tap **ADD DEVICE** below the list o
 
 ![Choosing the channels of the second device, and a recording of both](images/user-guide/phone-two.png)
 
-The buttons with the names choose which device you set up, and each one keeps its own channels and rate. **START STREAMING** and **REC** work on all of them, and one recording holds them all. If one device does not start or drops out, the others go on. A notice names it, and a tap on the notice shows the reason.
+The buttons with the names choose which device you set up, and each one keeps its own channels and rate. **START STREAMING** and **REC** work on all of them, and one recording holds them all. If one device does not start or drops out, the others go on. A notice names it, and a tap on the notice shows the reason. After **STOP STREAMING**, the app says again which device is not in the recording.
 
 ### Only on a computer
 
@@ -423,7 +427,13 @@ If the app says that another program gets data from the device, somebody else us
 
 ### The connection was lost during a recording
 
-The recording up to that moment is in **Logged Data**. Connect again from the **Devices** tab. On WiFi, bring the device nearer to the access point. For a long recording, use USB.
+Look in **Logged Data** for the part up to that moment. The notice in the app says if it was saved.
+
+If a USB cable came out, plug it in again and wait until the app says that the device is connected again. On WiFi, bring the device nearer to the access point, and connect again from the **Devices** tab. Then click **START**, and turn on **REC** to begin a new recording. **START** alone shows the signals and records nothing.
+
+If other devices are still recording, the one that came back does not join them. It takes part again after the next **STOP** and **START**.
+
+For a long recording, use USB.
 
 With several devices, one can come back while the others still run. The app then says that it is connected again but sends no data in this run. Click **STOP** and then **START** to get its data.
 
@@ -451,4 +461,6 @@ Stop the recording first. Profiles also need the stream to be stopped.
 
 ### Get help
 
-**Help** in the app opens the [support page](https://www.daqifi.com/support). Tell us the version of the app (in **Settings**), the firmware of the device (on the **Devices** tab), your system, and what you did just before the problem.
+**Help** in the app opens the [support page](https://www.daqifi.com/support). Tell us the firmware of the device (on the **Devices** tab) and what you did just before the problem.
+
+Send us the app log too. It says what the app did, and which version and system it ran on. On a computer, open **Settings**, click **SAVE APP LOG…** and choose where to save the zip file. On a phone, open **Settings** and tap **Share app logs**. Saving the log sends nothing. It can contain the names of your devices, files and networks.

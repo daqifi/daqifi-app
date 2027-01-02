@@ -40,6 +40,10 @@ internal static class StagedExport
 
             return true;
         }
+        catch (Exception ex) when (DestinationFailureClassifier.TooLongForDrive(ex, staging, path) is { } tooLong)
+        {
+            throw tooLong;
+        }
         finally
         {
             try { File.Delete(staging); }

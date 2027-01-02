@@ -495,7 +495,8 @@
         </Grid>
 
         <!-- ========== SETTINGS DRAWER ========== -->
-        <Grid IsVisible="{Binding IsSettingsOpen}"
+        <Grid x:Name="SettingsDrawer"
+              IsVisible="{Binding IsSettingsOpen}"
               ZIndex="10"
               ColumnDefinitions="*,420">
 
@@ -542,7 +543,7 @@
                                 Command="{Binding CloseSettingsCommand}"/>
                     </Grid>
 
-                    <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="22,0,22,22">
+                    <ScrollViewer Grid.Row="1" x:Name="SettingsDrawerScroll" VerticalScrollBarVisibility="Auto" Padding="22,0,22,22">
                         <StackPanel>
 
                             <!-- INFORMATION. The values are selectable, and the copy button puts them all on
@@ -761,6 +762,7 @@
                                                  IsChecked="{Binding Shell.IsLogToDeviceMode, Mode=OneWay}"
                                                  IsCheckedChanged="OnLoggingModeIsCheckedChanged"
                                                  Theme="{StaticResource SegmentedToggle}"
+                                                 ToolTip.ShowOnDisabled="True"
                                                  ToolTip.Tip="SD card logging requires USB. WiFi devices do not support SD card logging."/>
                                 </Grid>
                             </Border>

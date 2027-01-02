@@ -135,6 +135,16 @@ public class DaqifiSettings
     private readonly Dictionary<string, Dictionary<(ChannelType Type, int Index), ChannelUserSettings>> _channelSettingsBySerial =
         new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>The inputs that were on when each board was last used, by serial number. Guarded by itself.</summary>
+    private readonly Dictionary<string, List<(ChannelType Type, int Index)>> _channelSetBySerial =
+        new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rate that a profile gave a board in this run (<see cref="NoteProfileRate"/>). Guarded by <see cref="_channelSetBySerial"/>.</summary>
+    private readonly Dictionary<string, int> _profileRateBySerial = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The rate of a profile that was saved with the inputs of a board. Guarded by <see cref="_channelSetBySerial"/>.</summary>
+    private readonly Dictionary<string, int> _rateOfSetBySerial = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>
     /// The changes of this run that the file does not have yet, the oldest first. Each one changes only
     /// its own entry, so that a save keeps what another copy of the app wrote. A change stays here when
@@ -333,6 +343,9 @@ public class DaqifiSettings
                 changed = true;
             }
 
+            // This choice replaces the rate of a profile, also the one saved with the inputs.
+            if (ForgetProfileRate(serial)) { changed = true; }
+
             if (!changed)
             {
                 return;
@@ -344,6 +357,9 @@ public class DaqifiSettings
             var rates = GetOrAddElement(xml, StreamingFrequenciesElement);
             rates.SetAttributeValue(LastChosenAttribute, hz.ToString(CultureInfo.InvariantCulture));
             if (string.IsNullOrWhiteSpace(serial)) { return; }
+
+            xml.Element(ActiveChannelsElement)?.Elements(DeviceElement).Where(entry => HasSerial(entry, serial))
+                .Attributes(HzAttribute).Remove();
 
             rates.Elements(DeviceElement).Where(entry => HasSerial(entry, serial)).Remove();
             rates.Add(RateToXml(serial, hz));
@@ -393,6 +409,81 @@ public class DaqifiSettings
             recent.AddFirst(RecentWifiDeviceToXml(device));
             recent.Elements(DeviceElement).Skip(MaxRecentWifiDevices).Remove();
         });
+    }
+
+    /// <summary>
+    /// The inputs that were on when the board <paramref name="serial"/> was last used; <c>null</c>
+    /// when none is recorded.
+    /// </summary>
+    internal IReadOnlyList<(ChannelType Type, int Index)>? RememberedChannelSet(string serial)
+    {
+        lock (_channelSetBySerial)
+        {
+            return _channelSetBySerial.GetValueOrDefault(serial);
+        }
+    }
+
+    /// <summary>
+    /// Records the inputs that are on for the board <paramref name="serial"/>, and saves them. An
+    /// empty set removes the entry. Saves each time, also a set that this copy of the app saved
+    /// before: another copy can have saved a different one since. Best effort: a failed save is logged.
+    /// </summary>
+    internal void RememberChannelSet(string serial, IReadOnlyCollection<(ChannelType Type, int Index)> selected)
+    {
+        var set = selected.Order().ToList();
+        int? rate;
+        lock (_channelSetBySerial)
+        {
+            rate = _profileRateBySerial.TryGetValue(serial, out var given) ? given : null;
+            if (set.Count == 0) { _channelSetBySerial.Remove(serial); }
+            else { _channelSetBySerial[serial] = set; }
+            if (set.Count == 0 || rate is null) { _rateOfSetBySerial.Remove(serial); }
+            else { _rateOfSetBySerial[serial] = rate.Value; }
+        }
+
+        SaveSettings(xml =>
+        {
+            var sets = GetOrAddElement(xml, ActiveChannelsElement);
+            sets.Elements(DeviceElement).Where(entry => HasSerial(entry, serial)).Remove();
+            if (set.Count > 0) { sets.Add(ChannelSetToXml(serial, set, rate)); }
+            if (!sets.HasElements) { sets.Remove(); }
+        });
+    }
+
+    /// <summary>
+    /// A profile gave the board <paramref name="serial"/> the rate <paramref name="hz"/>, or <c>null</c>: the
+    /// board has no rate of a profile. It does not replace the rate that the user chose
+    /// (<see cref="RememberStreamingFrequency"/>). <see cref="RememberChannelSet"/> saves it with the inputs, so
+    /// that they do not come back after a restart at another rate than the one they ran at.
+    /// </summary>
+    internal void NoteProfileRate(string? serial, int? hz)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) { return; }
+        lock (_channelSetBySerial)
+        {
+            if (hz is { } rate) { _profileRateBySerial[serial] = rate; }
+            else { _profileRateBySerial.Remove(serial); }
+        }
+    }
+
+    /// <summary>The rate of a profile that <see cref="RememberedChannelSet"/> ran at; <c>null</c> when it ran at the rate the user chose.</summary>
+    internal int? RememberedProfileRate(string serial)
+    {
+        lock (_channelSetBySerial)
+        {
+            return _rateOfSetBySerial.TryGetValue(serial, out var hz) ? hz : null;
+        }
+    }
+
+    /// <summary>Returns whether a rate was saved with the inputs of the board.</summary>
+    private bool ForgetProfileRate(string? serial)
+    {
+        if (string.IsNullOrWhiteSpace(serial)) { return false; }
+        lock (_channelSetBySerial)
+        {
+            _profileRateBySerial.Remove(serial);
+            return _rateOfSetBySerial.Remove(serial);
+        }
     }
 
     /// <summary>
@@ -605,6 +696,7 @@ public class DaqifiSettings
             _compactRecordings = bool.TryParse(settings?.Element(CompactRecordingsElement)?.Value, out var compact) ? compact : null;
             _convertOldRecordings = bool.TryParse(settings?.Element(ConvertOldRecordingsElement)?.Value, out var convert) && convert;
             LoadChannelSettings(settings);
+            LoadChannelSets(settings);
         }
         catch (Exception ex) when (IsUnreadableContent(ex))
         {
@@ -803,10 +895,10 @@ public class DaqifiSettings
                 }
             }
         }
-
-        static int? ParseRate(string? text) =>
-            int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
     }
+
+    private static int? ParseRate(string? text) =>
+        int.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var hz) && hz >= 1 ? hz : null;
 
     /// <summary>
     /// The remembered streaming rates as the element <see cref="LoadStreamingFrequencies"/> reads;
@@ -915,6 +1007,53 @@ public class DaqifiSettings
     private const string ConvertOldRecordingsElement = "ConvertOldRecordings";
 
     /// <summary>
+    /// Reads the inputs that were on for each board. A file from an earlier build has none, which is
+    /// not damage. An entry without a serial number, a known channel type or an input number is skipped.
+    /// </summary>
+    private void LoadChannelSets(XElement? settings)
+    {
+        lock (_channelSetBySerial)
+        {
+            foreach (var device in settings?.Element(ActiveChannelsElement)?.Elements(DeviceElement) ?? [])
+            {
+                var set = device.Elements(ChannelElement).Select(ChannelKeyOf).OfType<(ChannelType, int)>().Distinct().Order().ToList();
+                if ((string?)device.Attribute(SerialAttribute) is { } serial && !string.IsNullOrWhiteSpace(serial) && set.Count > 0)
+                {
+                    _channelSetBySerial[serial] = set;
+                    if (ParseRate((string?)device.Attribute(HzAttribute)) is { } rate) { _rateOfSetBySerial[serial] = rate; }
+                }
+            }
+        }
+    }
+
+    /// <summary>The type and the number of the input that <paramref name="channel"/> names; <c>null</c> when it names none.</summary>
+    private static (ChannelType Type, int Index)? ChannelKeyOf(XElement channel) =>
+        Enum.TryParse<ChannelType>((string?)channel.Attribute(TypeAttribute), out var type)
+        && Enum.IsDefined(type)
+        && int.TryParse((string?)channel.Attribute(IndexAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var index)
+            ? (type, index)
+            : null;
+
+    /// <summary>The sets as the element <see cref="LoadChannelSets"/> reads; <c>null</c> when none is recorded.</summary>
+    private XElement? ChannelSetsToXml()
+    {
+        lock (_channelSetBySerial)
+        {
+            return _channelSetBySerial.Count == 0 ? null
+                : new XElement(ActiveChannelsElement, _channelSetBySerial.Select(entry => ChannelSetToXml(
+                    entry.Key, entry.Value, _rateOfSetBySerial.TryGetValue(entry.Key, out var rate) ? rate : null)));
+        }
+    }
+
+    private static XElement ChannelSetToXml(string serial, IEnumerable<(ChannelType Type, int Index)> set, int? rate) =>
+        new(DeviceElement,
+            new XAttribute(SerialAttribute, serial),
+            rate is { } hz ? new XAttribute(HzAttribute, hz.ToString(CultureInfo.InvariantCulture)) : null,
+            set.Select(channel => new XElement(ChannelElement,
+                new XAttribute(TypeAttribute, channel.Type.ToString()),
+                new XAttribute(IndexAttribute, channel.Index.ToString(CultureInfo.InvariantCulture)))));
+
+    /// <summary>
     /// Reads the name, scaling and colour of each input (issue #999) from a settings file's root
     /// element. A file from an earlier build has none, which is not damage. An entry without a
     /// serial number, a known channel type, an input number or a name is skipped, so a hand-edited
@@ -933,11 +1072,7 @@ public class DaqifiSettings
             {
                 var serial = (string?)channel.Attribute(SerialAttribute);
                 var name = (string?)channel.Attribute(NameAttribute);
-                if (string.IsNullOrWhiteSpace(serial)
-                    || name is null
-                    || !Enum.TryParse<ChannelType>((string?)channel.Attribute(TypeAttribute), out var type)
-                    || !Enum.IsDefined(type)
-                    || !int.TryParse((string?)channel.Attribute(IndexAttribute), NumberStyles.None, CultureInfo.InvariantCulture, out var index))
+                if (string.IsNullOrWhiteSpace(serial) || name is null || ChannelKeyOf(channel) is not { } input)
                 {
                     continue;
                 }
@@ -948,7 +1083,7 @@ public class DaqifiSettings
                     _channelSettingsBySerial[serial] = inputs;
                 }
 
-                inputs[(type, index)] = ChannelUserSettings.FromXml(name, channel);
+                inputs[input] = ChannelUserSettings.FromXml(name, channel);
             }
         }
     }
@@ -1005,6 +1140,7 @@ public class DaqifiSettings
         }
     }
 
+    private const string ActiveChannelsElement = "ActiveChannels";
     private const string ChannelSettingsElement = "ChannelSettings";
     private const string ChannelElement = "Channel";
     private const string TypeAttribute = "type";
@@ -1150,7 +1286,8 @@ public class DaqifiSettings
             ReceiveBetaUpdatesToXml(),
             _compactRecordings is { } compact ? new XElement(CompactRecordingsElement, compact) : null,
             _convertOldRecordings ? new XElement(ConvertOldRecordingsElement, true) : null,
-            ChannelSettingsToXml());
+            ChannelSettingsToXml(),
+            ChannelSetsToXml());
 
     private static XElement DelimiterToXml(string delimiter, bool chosenByUser) =>
         new(CsvDelimiterElement, new XAttribute(ChosenByUserAttribute, chosenByUser), delimiter);
