@@ -206,7 +206,7 @@ After the recording, the app tells you if a part of it did not reach the card, a
 
 The flag above the plot lists the markers. You can name them, jump to one, add more, or copy the list into a spreadsheet.
 
-The icons at the right of each recording open its details, open it in a spreadsheet, export it and delete it. **IMPORT FILE** opens a CSV file that this app exported, or a recording from an SD card. **DELETE ALL** can't be undone, but the app asks first.
+The icons at the right of each recording open its details, open it in a spreadsheet, export it and delete it. **IMPORT FILE** opens a CSV file that this app exported, a CSV file from [DAQiFi Live](#daqifi-live-in-a-browser), or a recording from an SD card. Leave the name of a file from DAQiFi Live as it is, because the app reads the start time from it. If samples were lost in the browser, the app says how many. **DELETE ALL** can't be undone, but the app asks first.
 
 ### Compare two recordings
 
@@ -354,6 +354,18 @@ A setup doesn't switch any output on. It turns off your own alarms on the same i
 
 To make your own, set up the channels and alarms as you like them, open **READY-MADE SETUPS** again and click **SAVE YOUR OWN**. What an alarm switches or records is not saved in it. **SHARE AS A FILE** gives you a file for somebody else, who opens it with **OPEN A SETUP FILE**. There is no serial number in it.
 
+## Make a backup, or move to another computer
+
+Your recordings, settings, profiles and alarms are all in one folder. Open **Settings**, go to **YOUR DATA** and click **SHOW DATA FOLDER**. For a backup, close every DAQiFi window and copy the whole folder.
+
+To move to another computer:
+
+1. Install the same or a newer version of DAQiFi there, start it once, and click **SHOW DATA FOLDER**.
+2. Close every DAQiFi window on both computers.
+3. On the other computer, rename the data folder.
+4. Put the whole copy in its place, with the name that the folder had before. Do not merge the two folders.
+5. Start DAQiFi and check your recordings. Keep the renamed folder until then.
+
 ## The phone app
 
 The phone app connects over WiFi. An Android phone can also use a USB-C cable with an OTG adapter: tap **CONNECT VIA USB (OTG)**. An iPhone or iPad can't connect over USB.
@@ -366,6 +378,8 @@ This chapter shows version 4.4.0. The stores still have 4.0.2, which connects, s
 4. Tap **CONNECT** beside your Nyquist, then **START STREAMING**.
 
 ![The start page, and a recording that runs](images/user-guide/phone-live.png)
+
+At the first start, Android asks if DAQiFi may send notifications. You can stream and record without them. With them, an alarm can reach you while another app is open, and the phone tells you when a recording in the background stops because the connection was lost. To allow them later, open the Android settings, then DAQiFi, then **Notifications**.
 
 Before you start, you can choose the channels and the rate on the same page. Tap **REC** below the graph to start and stop a recording. The switch **Record in this app** records from the first sample, and the clock beside it sets a length or waits for an alarm. The bell opens the alarms, and the button with the curve opens the signal lab. Math channels are on the graph too. Under the bell is a list of them, and a tap on one hides or shows it. The phone app cannot make or change one yet, but a ready-made setup can bring one. The setups are under **Profiles**, as on the computer.
 
