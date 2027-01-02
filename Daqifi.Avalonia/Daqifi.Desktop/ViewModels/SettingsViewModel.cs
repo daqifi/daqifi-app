@@ -100,13 +100,37 @@ public partial class SettingsViewModel : ObservableObject
     /// <summary>The last change of the choice, which a test waits for.</summary>
     internal Task ErrorReportsChange { get; private set; } = Task.CompletedTask;
 
-    partial void OnSendsErrorReportsChanged(bool value) => ErrorReportsChange = ChangeErrorReportsAsync(value, ErrorReportsChange);
+    private bool _isFollowing;
+
+    partial void OnSendsErrorReportsChanged(bool value)
+    {
+        if (!_isFollowing) { ErrorReportsChange = ChangeErrorReportsAsync(value, ErrorReportsChange); }
+    }
+
+    /// <summary>
+    /// Shows the choice that another running copy of the app made. For each time the user can look at the switch again:
+    /// the settings open, or the window gets the focus. It saves nothing.
+    /// </summary>
+    public void FollowErrorReports()
+    {
+        if (!ErrorReportsChange.IsCompleted) { return; } // a click that still has its turn is newer
+
+        var on = _reports.IsOn;
+        if (on != SendsErrorReports)
+        {
+            _isFollowing = true;
+            SendsErrorReports = on;
+            _isFollowing = false;
+            ErrorReportsProblem = string.Empty;
+        }
+        if (on) { ErrorReportsChange = Task.Run(_reports.Follow); }
+    }
 
     // Off the UI thread: to stop the sender can take two seconds. One after the other, so the last click counts.
     private async Task ChangeErrorReportsAsync(bool on, Task before)
     {
         if (!before.IsCompleted) { await before; }
-        if (on == _reports.IsOn) { return; }
+        if (!on && !_reports.IsOn) { return; }
         var problem = await Task.Run(() => _reports.Change(on));
         ErrorReportsProblem = problem ?? string.Empty;
         // Still off after a click on "on". A later click has its own turn.

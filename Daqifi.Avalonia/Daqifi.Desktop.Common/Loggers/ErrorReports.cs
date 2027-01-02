@@ -25,6 +25,7 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
 {
     private readonly Lock _lock = new();
     private IDisposable? _running;
+    private bool _isStarted;
 
     /// <summary>The click of this copy of the app, until the file says it, or for good when it can't be saved.</summary>
     private static volatile bool _offHere;
@@ -42,7 +43,7 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         {
             _offHere = false;
             _sharedChoice = choiceFile;
-            if (IsOn) { _running = start(); }
+            if (IsOn) { StartSender(); }
             else { TryDeleteWaiting(); }
         }
     }
@@ -53,8 +54,21 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
     {
         lock (_lock)
         {
-            if (on == IsOn) { return null; }
-            return on ? TurnOn() : TurnOff();
+            if (on != IsOn) { return on ? TurnOn() : TurnOff(); }
+            Follow();
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Starts the sender when another copy of the app turned reports on and this one started while they were off.
+    /// The other way round there is nothing to do: the door is shut.
+    /// </summary>
+    public void Follow()
+    {
+        lock (_lock)
+        {
+            if (IsOn && !_isStarted) { StartSender(); }
         }
     }
 
@@ -80,7 +94,7 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         }
 
         _offHere = false;
-        _running = start();
+        StartSender();
         return null;
     }
 
@@ -107,10 +121,17 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         return problem;
     }
 
+    private void StartSender()
+    {
+        _isStarted = true;
+        _running = start();
+    }
+
     private void StopSender()
     {
         _running?.Dispose();
         _running = null;
+        _isStarted = false;
     }
 
     /// <summary>A folder that can hold the choice but can't be read counts as "off": the user may have said so.</summary>
@@ -131,16 +152,30 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Again at the next start. */ }
     }
 
-    /// <summary>The files alone: another running copy of the app uses the same folders and would lose its next reports.</summary>
+    /// <summary>
+    /// The files alone: another running copy of the app uses the same folders and would lose its next reports.
+    /// Nothing behind a link, which can lead to files of the user.
+    /// </summary>
     private void DeleteWaiting()
     {
-        foreach (var file in waitingReports.Where(Directory.Exists)
-            .SelectMany(folder => Directory.GetFiles(folder, "*", SearchOption.AllDirectories)))
+        foreach (var file in waitingReports.Where(folder => Directory.Exists(folder) && !IsLink(folder))
+            .SelectMany(folder => Directory.GetFiles(folder, "*", OwnFiles)))
         {
             try { File.Delete(file); }
             catch (DirectoryNotFoundException) { /* Gone with its folder. */ }
         }
     }
+
+    private static readonly EnumerationOptions OwnFiles = new()
+    {
+        RecurseSubdirectories = true,
+        AttributesToSkip = FileAttributes.ReparsePoint,
+        IgnoreInaccessible = false,
+    };
+
+    /// <summary>A folder that is a link to another one. No report may wait there, because the app deletes nothing in it.</summary>
+    internal static bool IsLink(string folder) =>
+        Directory.Exists(folder) && File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint);
 
     /// <summary>
     /// The way of every report to the network. When the user turned reports off, it takes the report and sends nothing.

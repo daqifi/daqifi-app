@@ -547,6 +547,7 @@ public partial class MobileMainView : UserControl
         NotificationsOverlay.IsVisible = false;
         LicensesOverlay.IsVisible = false;
         SettingsOverlay.DataContext ??= new SettingsViewModel();
+        (SettingsOverlay.DataContext as SettingsViewModel)?.FollowErrorReports();
         SettingsOverlay.IsVisible = true;
     }
 

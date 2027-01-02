@@ -313,7 +313,7 @@ public class AppLogger : IAppLogger
         // taking its breadcrumb trail with it, which is precisely the activity this app
         // exists for. With one, the same probe landed on disk and was delivered on the next
         // run once the phone was back on a routable network.
-        options.CacheDirectoryPath = AppDataPaths.SentryCacheDirectory;
+        options.CacheDirectoryPath = ErrorReports.IsLink(AppDataPaths.SentryCacheDirectory) ? null : AppDataPaths.SentryCacheDirectory;
         // Zero, not the SDK's 1s default: any positive value makes Init block the calling
         // thread on a flush attempt, and it waits out the FULL timeout when there is no
         // route — which is exactly the state of a phone still on the soft-AP with a backlog

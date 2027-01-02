@@ -279,6 +279,68 @@ public sealed class ErrorReportsTests : IDisposable
         Assert.Contains("stay off", settings.ErrorReportsProblem);
     }
 
+    /// <summary>Two running copies: the switch in this one says what its sender does, after each change in the other.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task The_switch_follows_the_choice_in_another_copy_of_the_app(bool onAtFirst)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(Choice)!);
+        if (!onAtFirst) { File.WriteAllText(Choice, "off"); }
+        var reports = AppStart();
+        var settings = new SettingsViewModel(new DaqifiSettings(Path.Combine(_folder, "settings.xml")), reports);
+        Assert.Equal(onAtFirst, settings.SendsErrorReports);
+        var other = new ErrorReports(Choice, [Waiting], () => null);
+
+        foreach (var on in new[] { !onAtFirst, onAtFirst })
+        {
+            Assert.Null(other.Change(on));
+            var written = File.Exists(Choice) ? File.GetLastWriteTimeUtc(Choice) : default;
+            settings.FollowErrorReports(); // the settings open, or the window gets the focus
+            await settings.ErrorReportsChange;
+
+            Assert.Equal(on, settings.SendsErrorReports);
+            Assert.Equal(on, reports.IsOn);
+            Assert.Equal(written, File.Exists(Choice) ? File.GetLastWriteTimeUtc(Choice) : default);
+
+            var name = $"while it is {(on ? "on" : "off")}";
+            SentrySdk.CaptureException(new InvalidOperationException(name));
+            await SentrySdk.FlushAsync(TimeSpan.FromSeconds(2));
+            if (on) { await Eventually.True(() => _bodies.Any(body => body.Contains(name)), "The report did not arrive."); }
+            else { Assert.DoesNotContain(_bodies, body => body.Contains(name)); }
+        }
+        reports.Dispose();
+    }
+
+    /// <summary>A link in the folder of the waiting reports, or in its place, can lead to the user's recordings.</summary>
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Nothing_behind_a_link_is_deleted(bool theFolderItselfIsALink)
+    {
+        var recordings = Directory.CreateDirectory(Path.Combine(_folder, "recordings")).FullName;
+        var recording = Path.Combine(recordings, "recording.bin");
+        File.WriteAllText(recording, "samples");
+        var report = Path.Combine(Waiting, "inner", "report.envelope");
+        if (theFolderItselfIsALink) { Directory.CreateSymbolicLink(Waiting, recordings); }
+        else
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+            File.WriteAllText(report, "a report");
+            Directory.CreateSymbolicLink(Path.Combine(Waiting, "link"), recordings);
+        }
+        Assert.Equal(theFolderItselfIsALink, ErrorReports.IsLink(Waiting));
+        var reports = new ErrorReports(Choice, [Waiting], () => null);
+        reports.Start();
+
+        Assert.Null(reports.Change(on: false));
+        reports.Start(); // the next start, still off
+        Assert.Null(reports.Change(on: true));
+
+        Assert.True(File.Exists(recording));
+        Assert.False(File.Exists(report));
+    }
+
     [Fact]
     public async Task The_last_click_counts()
     {

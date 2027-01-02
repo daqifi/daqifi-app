@@ -52,6 +52,8 @@ public partial class MainWindow : Window
 
             Title = WindowTitle(AppVersion.Semantic, Assembly.GetExecutingAssembly().GetName().Version);
 
+            Activated += (_, _) => (DataContext as DaqifiViewModel)?.OnWindowActivated();
+
             // Closed, not Closing: a close can be cancelled, and a quit during a run cancels the
             // first one while it ends the run (#1218).
             Closed += (sender, e) =>
