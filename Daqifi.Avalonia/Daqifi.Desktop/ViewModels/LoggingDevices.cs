@@ -223,6 +223,7 @@ internal sealed class LoggingDevices(
     {
         var start = LoggingFleet.Start(devices, SelectedDeviceMode, logger);
         LoggingManager.Instance.RecordStreamingRates(devices);
+        foreach (var device in start.Succeeded) { ConnectionManager.Instance.RememberRunningChannelSet(device); }
         return start;
     }
 

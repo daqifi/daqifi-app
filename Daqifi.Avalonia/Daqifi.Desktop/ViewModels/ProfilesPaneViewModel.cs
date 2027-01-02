@@ -1218,7 +1218,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
     /// subscribed does nothing.
     /// </remarks>
     // Downstream-only: no upstream counterpart.
-    private static void ClearDevice(IStreamingDevice device)
+    internal static void ClearDevice(IStreamingDevice device)
     {
         foreach (var ch in device.DataChannels.ToList())
             LoggingManager.Instance.Unsubscribe(ch);
