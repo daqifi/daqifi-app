@@ -163,6 +163,61 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Empty(_host.ErrorMessages);
     }
 
+    /// <summary>A custom board takes the file that names it, in any case of the letters. A Nyquist takes old files, which name none.</summary>
+    [Theory]
+    [InlineData("PumpRig1", "PUMPRIG1", true)]
+    [InlineData("PumpRig1", "PumpRig2", false)]
+    [InlineData("PumpRig1", null, false)]
+    [InlineData("Nq1", "Nq1", true)]
+    [InlineData("Nq1", null, true)]
+    [InlineData("Nq1", "PumpRig1", false)]
+    public async Task A_file_goes_only_on_the_board_it_names(string partNumber, string? namedByFile, bool isWritten)
+    {
+        _device.DeviceType = DeviceTypeDetector.DetectFromPartNumber(partNumber);
+        _device.Metadata = _device.Metadata with
+        {
+            PartNumber = partNumber,
+            CapabilityDocument = new Daqifi.Core.Device.Capabilities.CapabilityDocument { SchemaVersion = 2 },
+        };
+        await File.WriteAllTextAsync(_host.FirmwareFilePath, ImageFor(namedByFile));
+        var file = _host.FirmwareFilePath;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(isWritten ? 1 : 0, _updates.Pic32FlashCount);
+        Assert.Equal(isWritten ? 1 : 0, _host.PromptCount);
+        Assert.Equal(isWritten ? [] : [FirmwareUpdateCoordinator.FileOfAnotherBoardMessage(file)], _host.ErrorMessages);
+    }
+
+    /// <summary>A Nyquist can be known by its type alone. A file that names another board is still not for it.</summary>
+    [Theory]
+    [InlineData("PumpRig1", false)]
+    [InlineData("Nq3", false)]
+    [InlineData("Nq1", true)]
+    [InlineData(null, true)]
+    public async Task A_Nyquist_without_a_part_number_takes_only_files_for_its_type(string? namedByFile, bool isWritten)
+    {
+        _device.DeviceType = DeviceType.Nyquist1;
+        Assert.Equal(string.Empty, _device.DevicePartNumber);
+        await File.WriteAllTextAsync(_host.FirmwareFilePath, ImageFor(namedByFile));
+        var file = _host.FirmwareFilePath;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(isWritten ? 1 : 0, _updates.Pic32FlashCount);
+        Assert.Equal(isWritten ? 1 : 0, _host.PromptCount);
+        Assert.Equal(isWritten ? [] : [FirmwareUpdateCoordinator.FileOfAnotherBoardMessage(file)], _host.ErrorMessages);
+    }
+
+    /// <summary>An Intel HEX file with the mark that the firmware has for its board, or with none.</summary>
+    private static string ImageFor(string? board)
+    {
+        var data = System.Text.Encoding.ASCII.GetBytes(board is null ? "no mark" : $"DAQIFI-IMAGE-BOARD:{board}\0");
+        byte[] record = [(byte)data.Length, 0, 0, 0, .. data];
+        var sum = (byte)-record.Sum(b => b);
+        return $":020000041D00DD\n:{Convert.ToHexString(record)}{sum:X2}\n:00000001FF\n";
+    }
+
     /// <summary>The same object can turn out to be a Nyquist 3 while the release downloads.</summary>
     [Fact]
     public async Task A_release_is_not_written_to_a_board_that_became_a_Nyquist_3()

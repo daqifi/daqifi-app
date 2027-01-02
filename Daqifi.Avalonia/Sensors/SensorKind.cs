@@ -166,6 +166,9 @@ public sealed record SensorKind
         return Math.Abs(offset) < 1e-9 * Math.Abs(y2 - y1) ? $"x * {Number(slope)}" : $"x * {Number(slope)}{Plus(offset)}";
     }
 
+    /// <summary>The expression of a sensor that a board has built in: its value is the voltage times a slope, plus an offset.</summary>
+    internal static string Linear(double slope, double offset) => $"x * {Number(slope)}{Plus(offset)}";
+
     private static string Times(double value) => value == 1 ? string.Empty : $" * {Number(value)}";
 
     private static string Plus(double value) => value == 0 ? string.Empty : value < 0 ? $" - {Number(-value)}" : $" + {Number(value)}";

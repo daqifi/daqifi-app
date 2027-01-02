@@ -37,11 +37,11 @@ public sealed partial class AnalogOutputViewModel : ObservableObject
         _number = number;
         DeviceParts = deviceName;
         ShowDeviceLabel = showDeviceLabel;
-        Name = Output?.PhysicalName ?? "";
+        Name = $"{Output?.PhysicalName} {device.DescriptionOf(Daqifi.Core.Channel.ChannelType.AnalogOutput, number)?.Name}".Trim();
         _shownVoltage = Output?.OutputVoltage;
     }
 
-    /// <summary>The name of the terminal, "AO0".</summary>
+    /// <summary>The name of the terminal, "AO0", and what a custom board calls it: "AO0 Valve drive".</summary>
     public string Name { get; }
 
     public DeviceLabel DeviceParts { get; }

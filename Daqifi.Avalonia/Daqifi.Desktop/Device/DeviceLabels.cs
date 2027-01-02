@@ -24,7 +24,7 @@ public static class DeviceLabels
     /// <summary>
     /// The short label of a connected device. A device that has no friendly name, type or serial yet
     /// falls back to <see cref="IStreamingDevice.DeviceDisplayName"/> (its port or IP address). The
-    /// type's name is Core's <see cref="Daqifi.Core.Device.DeviceTypeExtensions.GetProductName"/> ("Nyquist 1").
+    /// type's name is <see cref="IStreamingDevice.ProductName"/>: "Nyquist 1", or what a custom board calls itself.
     /// </summary>
     /// <remarks>
     /// Next to a connected device with an equal label it has a part of the serial after it
@@ -138,7 +138,7 @@ public static class DeviceLabels
     internal static string Alone(IStreamingDevice device)
     {
         var label = Compose(
-            device.FriendlyName, device.DeviceType.GetProductName() ?? device.DevicePartNumber, device.DeviceSerialNo);
+            device.FriendlyName, device.ProductName, device.DeviceSerialNo);
         return label.Length > 0 ? label : device.DeviceDisplayName;
     }
 

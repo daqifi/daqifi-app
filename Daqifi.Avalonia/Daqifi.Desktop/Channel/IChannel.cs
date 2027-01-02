@@ -56,6 +56,13 @@ public interface IChannel
     // Downstream-only (issue #779): upstream shows only the name.
     string PhysicalName { get; }
 
+    /// <summary>
+    /// The settings of an input that the user never changed: the name of the pin and no scaling, or the name and the
+    /// built-in sensor that a custom board states for it.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    Models.ChannelUserSettings DefaultSettings => new(PhysicalName, null, false, null);
+
     ChannelType Type { get; }
 
     ChannelDirection Direction { get; set; }

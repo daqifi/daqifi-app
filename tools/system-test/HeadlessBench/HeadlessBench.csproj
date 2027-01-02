@@ -29,5 +29,6 @@
 
   <ItemGroup>
     <ProjectReference Include="../../../Daqifi.Avalonia/Daqifi.Avalonia.csproj" />
+    <Compile Include="../../../Daqifi.Avalonia.Tests/Device/CustomBoard.cs" Link="CustomBoard.cs" />
   </ItemGroup>
 </Project>

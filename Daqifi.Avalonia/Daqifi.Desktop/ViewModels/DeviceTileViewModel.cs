@@ -2,7 +2,6 @@ using System.ComponentModel;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Daqifi.Demo;
 using Daqifi.Desktop.Device;
-using static Daqifi.Core.Device.DeviceTypeExtensions;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
 using Brush = Avalonia.Media.IBrush;
@@ -43,10 +42,10 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
     public string Version => Device.DeviceVersion;
 
     /// <summary>
-    /// User-friendly detected device type — "Nyquist 1/2/3" for the recognized family,
-    /// "Unknown" before detection completes or for unrecognized hardware.
+    /// User-friendly device type — "Nyquist 1/2/3" for the recognized family, what a custom board calls
+    /// itself, else its part number, and "Unknown" before detection completes.
     /// </summary>
-    public string DeviceTypeDisplay => Device.DeviceType.GetProductName() ?? "Unknown";
+    public string DeviceTypeDisplay => Device.ProductName is { Length: > 0 } name ? name : "Unknown";
 
     /// <summary>COM port (USB) or IP address (WiFi).</summary>
     public string Identifier => Device.DisplayIdentifier;
@@ -163,6 +162,7 @@ public sealed class DeviceTileViewModel : ObservableObject, IDisposable
                 OnPropertyChanged(nameof(ShowsUpdateAvailable));
                 break;
             case nameof(IStreamingDevice.DeviceType):
+            case nameof(IStreamingDevice.ProductName):
                 OnPropertyChanged(nameof(DeviceTypeDisplay));
                 break;
             case nameof(IStreamingDevice.WifiFirmwareVersion):

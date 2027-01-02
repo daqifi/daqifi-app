@@ -3,6 +3,7 @@ using Daqifi.Desktop.Device.Firmware;
 using Daqifi.Desktop.Channel;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using Daqifi.Core.Device.Network;
+using static Daqifi.Core.Device.DeviceTypeExtensions;
 using Daqifi.Core.Device.SdCard;
 using Daqifi.Desktop.Models;
 using DeviceType = Daqifi.Core.Device.DeviceType;
@@ -144,6 +145,17 @@ public interface IStreamingDevice : INotifyPropertyChanged
     void RefreshSdCardFiles();
     void UpdateSdCardFiles(List<SdCardFile> files);
     string DevicePartNumber { get; }
+
+    /// <summary>
+    /// What kind of board this is, to show: the name that a custom board states, else "Nyquist 1", else the part
+    /// number. Empty before the board reported any of them.
+    /// </summary>
+    // Downstream-only: no upstream counterpart.
+    string ProductName => DeviceType.GetProductName() ?? DevicePartNumber ?? string.Empty;
+
+    /// <summary>What the board states about one of its inputs, lines or outputs in its capability document, or null.</summary>
+    // Downstream-only: no upstream counterpart.
+    Daqifi.Core.Device.Capabilities.CapabilityChannel? DescriptionOf(Daqifi.Core.Channel.ChannelType type, int index) => null;
 
     // Through this interface, TimestampFrequency had one reader: the SD importer's copy of the
     // parse configuration. GetSdCardParseConfiguration now carries the clock, from Core (#671).
