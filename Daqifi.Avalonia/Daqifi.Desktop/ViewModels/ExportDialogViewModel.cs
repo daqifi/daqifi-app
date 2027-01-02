@@ -738,7 +738,8 @@ public partial class ExportDialogViewModel : ObservableObject, IDisposable
         // final move refused to replace. Said plainly, and not an error to report.
         var appeared = ex is IOException && !ReplaceConfirmed(filepath) && Path.Exists(filepath);
         var formatMessage = DescribePageFailure(ex) ?? DescribeWorkbookFailure(ex, filepath) ?? (ex as ResearchFileTooLongException)?.Message
-            ?? (ex as FileTooLongForDriveException)?.Message;
+            ?? (ex as FileTooLongForDriveException)?.Message
+            ?? (ex is SessionDeletedException ? $"'{Path.GetFileName(filepath)}' was not written, because its session was deleted during the export." : null);
         if (formatMessage != null)
         {
             AppLogger.Instance.Warning(ex, $"Session {session.ID} was not exported: {formatMessage}");

@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Exporter;
 using Daqifi.Desktop.Logger;
 using Daqifi.Desktop.Loggers;
 using Microsoft.Data.Sqlite;
@@ -198,7 +199,7 @@ public sealed class DeleteSessionInBackgroundTests : IDisposable
         Execute("DELETE FROM Samples WHERE ID IN (SELECT ID FROM Samples WHERE LoggingSessionID = 2 LIMIT 1000)");
 
         var deleted = new Daqifi.Desktop.Exporter.LoggingSessionSampleSource(new LoggingSession { ID = 2 }, Contexts);
-        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+        await Assert.ThrowsAsync<SessionDeletedException>(async () =>
         {
             await foreach (var _ in deleted.StreamSamplesAsync()) { }
         });
