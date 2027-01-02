@@ -583,7 +583,7 @@ public sealed class LoggingSessionSampleSource : ISampleSource
         // the samples later, in batches, so a read by ID alone could save a part of a deleted session
         // as a complete file. A session that is gone fails the export of its file instead.
         using var snapshot = SessionDataRepository.TryBeginSessionSnapshot(connection, _session.ID, _session.RecordingId)
-            ?? throw new InvalidOperationException($"Session {_session.ID} was deleted, so it was not exported.");
+            ?? throw new SessionDeletedException(_session.ID);
 
         // Read once: ScanChannelsAgain, from the catch of an export, cannot change it mid-read.
         var listedKeys = _listedKeys;
@@ -634,6 +634,10 @@ public sealed class LoggingSessionSampleSource : ISampleSource
     }
     #endregion
 }
+
+/// <summary>The user deleted the session, here or in another window, while its export ran.</summary>
+internal sealed class SessionDeletedException(int sessionId)
+    : InvalidOperationException($"Session {sessionId} was deleted, so it was not exported.");
 
 /// <summary>
 /// A row of the session has a channel that the session's channel lists do not name, so the columns

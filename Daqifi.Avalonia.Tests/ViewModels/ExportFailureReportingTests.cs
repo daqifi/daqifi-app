@@ -487,6 +487,42 @@ public sealed class ExportFailureSentryTests : IDisposable
         Assert.IsType<IOException>(sent.Exception);
     }
 
+    /// <summary>
+    /// A recording that the user deletes while its export runs is not an app fault: the dialog says what
+    /// happened, no file stays behind, and no report is sent. For each format.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Formats))]
+    public async Task A_session_deleted_during_its_export_is_named_and_sends_no_error_event(string extension)
+    {
+        var session = _fixture.Seed("Run B", "AI1", 2.5);
+        void Delete()
+        {
+            using var context = _fixture.Contexts.CreateDbContext();
+            context.Sessions.Where(s => s.ID == session.ID).ExecuteDelete();
+        }
+
+        var destination = Path.Combine(_fixture.Destination, "readings." + extension);
+        var viewModel = new ExportDialogViewModel(_fixture.WhileWriting(() => true, Delete), session.ID)
+        {
+            FileType = ExportFileType.All.First(type => type.Extension == extension),
+            ExportFilePath = destination,
+        };
+        await viewModel.PageContentsTask;
+
+        await viewModel.ExportLoggingSessionsCommand.ExecuteAsync(null);
+
+        Assert.False(viewModel.ExportSucceeded);
+        Assert.Equal(
+            $"'readings.{extension}' was not written, because its session was deleted during the export.",
+            viewModel.ExportResultMessage);
+        Assert.False(File.Exists(destination), _fixture.Present());
+        _fixture.AssertNoStagingLeftovers();
+        Assert.Empty(Events());
+    }
+
+    public static TheoryData<string> Formats => [.. ExportFileType.All.Select(type => type.Extension)];
+
     private List<SentryEvent> Events()
     {
         lock (_events) { return [.. _events]; }
