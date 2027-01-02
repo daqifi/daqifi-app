@@ -269,7 +269,8 @@ public partial class LoggingManager : ObservableObject
     /// Marks this moment of the recording that runs: the time of its newest sample. Null when nothing records, or
     /// no sample came yet.
     /// </summary>
-    internal SessionMark? AddMark()
+    /// <param name="name">What happened, or null for the next number.</param>
+    internal SessionMark? AddMark(string? name = null)
     {
         LoggingSession session;
         long ticks;
@@ -280,7 +281,7 @@ public partial class LoggingManager : ObservableObject
         }
 
         var marks = SessionMarks.Read(session.Marks);
-        var mark = new SessionMark(ticks, SessionMarks.NextName(marks));
+        var mark = new SessionMark(ticks, name ?? SessionMarks.NextName(marks));
         SessionMarks.Save(_loggingContext, session, [.. marks, mark]);
         return mark;
     }
@@ -1671,6 +1672,22 @@ public partial class LoggingManager : ObservableObject
         await context.Sessions
             .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
             .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.Name, stored), cancellationToken);
+    }
+
+    /// <summary>Keeps why the test of a recording ended early, or null for one that ran to its end (<see cref="LoggingSession.TestEndedEarly"/>).</summary>
+    // Downstream-only: no upstream counterpart.
+    internal async Task PersistTestEndAsync(LoggingSession session, string? why)
+    {
+        // SQLite waits for other writes on the thread that calls it, and STOP must work then.
+        await Task.Run(async () =>
+        {
+            await using var context = await _loggingContext.CreateDbContextAsync();
+            await DeletedSamplePurge.StopRewrite(context.Database.GetDbConnection().DataSource);
+            await context.Sessions
+                .Where(s => s.ID == session.ID && s.RecordingId != null && s.RecordingId == session.RecordingId)
+                .ExecuteUpdateAsync(setters => setters.SetProperty(s => s.TestEndedEarly, why));
+        });
+        session.TestEndedEarly = why;
     }
 
     /// <summary>

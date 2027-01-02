@@ -64,6 +64,9 @@
 		<PackageReference Include="Avalonia.Desktop" Version="12.2.2" />
 		<!-- Installer and self-update (#341, #343). Desktop head only, for the same reason as
 		     Avalonia.Desktop: in the shared library it would flow into both mobile heads. -->
+		<!-- The protocol that AI assistants speak (AssistantProgram.cs), from its official SDK. Only the
+		     core of it: the full package brings a host that this program does not use. -->
+		<PackageReference Include="ModelContextProtocol.Core" Version="2.5.0" />
 		<PackageReference Include="Velopack" Version="1.3.39-g8d2844f" />
 	</ItemGroup>
 

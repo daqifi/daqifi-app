@@ -8,7 +8,7 @@ using ChannelType = Daqifi.Core.Channel.ChannelType;
 namespace Daqifi.Desktop.Loggers;
 
 /// <summary>
-/// Reads a CSV file that the Export of this app wrote, so that IMPORT SD LOG can import it as a
+/// Reads a CSV file that the Export of this app or DAQiFi Live wrote, so that IMPORT SD LOG can import it as a
 /// session (issue #1125). Before, the app gave every picked file to the SD card parser, which
 /// skipped every row of an export and said "Incomplete Recording".
 /// </summary>
@@ -20,6 +20,8 @@ namespace Daqifi.Desktop.Loggers;
 /// semicolon. An absolute time is ISO 8601 with its UTC offset, a relative time is seconds since the
 /// first row, and a time out of range is <c>INVALID(ticks)</c>. An empty cell is a channel with no
 /// reading at that time.</para>
+/// <para>DAQiFi Live (live.daqifi.com) writes <c>time_s</c>, <c>AI0 Pump (V)</c>, <c>DIO0 Door</c>, always with commas,
+/// and puts the start of the recording in the name of the file (<c>src/data/csv.ts</c> of daqifi-live).</para>
 /// <para>A firmware SD card CSV starts with <c>#</c> comment lines or <c>ain0_ts</c>, so the two
 /// layouts cannot be confused.</para>
 /// </remarks>
@@ -49,6 +51,22 @@ internal sealed class CsvExportFile
     private static readonly Regex UserUnit = new(
         @"^(?:.+ \[[A-Za-z]+[0-9]+\]|[A-Za-z]+[0-9]+|.+ \([A-Za-z]+[0-9]+\)) \((?<unit>[^()\[\]]{1,12})\)$", RegexOptions.CultureInvariant);
 
+    /// <summary>The time header of DAQiFi Live: seconds since the first sample.</summary>
+    private static readonly Regex LiveTimeHeader = new("^time_s(?: simulated)?$", RegexOptions.CultureInvariant);
+
+    /// <summary>A channel header of DAQiFi Live: the input, the label of the user, and the unit of an analog input.</summary>
+    private static readonly Regex LiveChannel = new(
+        @"^(?:(?<input>AI[0-9]+)(?: (?<label>.+))? \(V\)|(?<input>DIO[0-9]+)(?: (?<label>.+))?)$", RegexOptions.CultureInvariant);
+
+    /// <summary>The start in the name of a file of DAQiFi Live: <c>daqifi-2026-12-24-16-21-34-0700-1000Hz-…</c>.</summary>
+    private static readonly Regex LiveFileName = new(
+        "^daqifi-(?:simulated-)?(?<start>[0-9]{4}(?:-[0-9]{2}){5})(?<offset>[+-][0-9]{2})(?<minutes>[0-9]{2})-", RegexOptions.CultureInvariant);
+
+    /// <summary>What the recording lacks, in the name of a file of DAQiFi Live: <c>…-missing3-damaged1-incomplete2</c>.</summary>
+    private static readonly Regex LiveLosses = new(
+        "-missing(?<missing>[0-9]+)(?:-damaged(?<damaged>[0-9]+))?(?:-incomplete(?<incomplete>[0-9]+))?(?: ?\\([0-9]+\\))?\\.csv$",
+        RegexOptions.CultureInvariant | RegexOptions.IgnoreCase);
+
     /// <summary>One channel column of the file.</summary>
     /// <param name="Device">The device label in front of the header, or <c>null</c> for a file of one device.</param>
     /// <param name="Name">The channel name the samples carry.</param>
@@ -58,12 +76,16 @@ internal sealed class CsvExportFile
     /// <param name="HasUserUnit">The user gave the unit, for the values of a scale expression.</param>
     internal sealed record Column(string? Device, string Name, string Input, ChannelType Type, string? Unit, bool HasUserUnit = false);
 
-    private CsvExportFile(char delimiter, bool relativeTime, IReadOnlyList<Column> columns)
+    private CsvExportFile(char delimiter, bool relativeTime, IReadOnlyList<Column> columns, bool isLive = false)
     {
+        IsLive = isLive;
         Delimiter = delimiter;
         RelativeTime = relativeTime;
         Columns = columns;
     }
+
+    /// <summary>Whether DAQiFi Live wrote the file.</summary>
+    public bool IsLive { get; }
 
     /// <summary>The delimiter of the file.</summary>
     public char Delimiter { get; }
@@ -104,6 +126,11 @@ internal sealed class CsvExportFile
             return null;
         }
 
+        if (line.StartsWith("time_s", StringComparison.Ordinal))
+        {
+            return FromLiveHeader(line);
+        }
+
         var relative = line.StartsWith(RelativeTimeHeader, StringComparison.Ordinal);
         var timeHeader = relative ? RelativeTimeHeader : AbsoluteTimeHeader;
         if (line.Length <= timeHeader.Length
@@ -133,6 +160,67 @@ internal sealed class CsvExportFile
         }
 
         return new CsvExportFile(delimiter, relative, KeepNamesApart(columns));
+    }
+
+    private static CsvExportFile? FromLiveHeader(string line)
+    {
+        if (Split(line, ',') is not { Count: > 1 } headers || !LiveTimeHeader.IsMatch(headers[0]))
+        {
+            return null;
+        }
+
+        var columns = new List<Column>(headers.Count - 1);
+        foreach (var header in headers.Skip(1))
+        {
+            if (LiveChannel.Match(header) is not { Success: true } match)
+            {
+                return null;
+            }
+
+            var (input, label) = (match.Groups["input"].Value, match.Groups["label"].Value);
+            var digital = input.StartsWith("DIO", StringComparison.Ordinal);
+
+            // "simulated" is a word of Live, not a name: without a label, the input stays in front of it.
+            var name = label is "" or "simulated" ? $"{input} {label}".TrimEnd() : label;
+            columns.Add(new Column(null, name, input, digital ? ChannelType.Digital : ChannelType.Analog,
+                digital ? RecordedChannel.DIGITAL_UNIT : RecordedChannel.VOLTS));
+        }
+
+        return new CsvExportFile(',', relativeTime: true, KeepNamesApart(columns), isLive: true);
+    }
+
+    /// <summary>
+    /// When the recording started, from the name that DAQiFi Live gave the file. <c>null</c> for another file, or
+    /// when the user gave it another name.
+    /// </summary>
+    internal DateTimeOffset? StartInName(string path) =>
+        IsLive
+        && LiveFileName.Match(Path.GetFileName(path)) is { Success: true } match
+        && DateTimeOffset.TryParseExact(
+            $"{match.Groups["start"].Value}{match.Groups["offset"].Value}:{match.Groups["minutes"].Value}",
+            "yyyy-MM-dd-HH-mm-sszzz", CultureInfo.InvariantCulture, DateTimeStyles.None, out var start)
+            ? start
+            : null;
+
+    /// <summary>
+    /// What DAQiFi Live did not get from the board, from the name that it gave the file, or <c>null</c> when the name
+    /// says of no loss. The rows of the file are whole, so an import that reads each of them does not see it.
+    /// </summary>
+    internal string? LossesInName(string path)
+    {
+        if (!IsLive || LiveLosses.Match(Path.GetFileName(path)) is not { Success: true } match)
+        {
+            return null;
+        }
+
+        (string Group, string Text)[] kinds =
+            [("missing", "missing samples"), ("damaged", "damaged parts"), ("incomplete", "incomplete samples")];
+        var losses = kinds
+            .Select(kind => (Count: match.Groups[kind.Group].Value.TrimStart('0'), kind.Text))
+            .Where(loss => loss.Count.Length > 0)
+            .Select(loss => $"{loss.Text}: {loss.Count}")
+            .ToList();
+        return losses.Count == 0 ? null : string.Join(", ", losses);
     }
 
     /// <summary>

@@ -1,6 +1,8 @@
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Daqifi.Avalonia.Services;
+using Daqifi.Desktop.Common;
+using Daqifi.Desktop.Helpers;
 using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -54,6 +56,12 @@ public partial class SettingsViewModel : ObservableObject
 
     /// <summary>Whether <see cref="RecoveryNotice"/> has anything to show. Drives its visibility.</summary>
     public bool HasRecoveryNotice => !string.IsNullOrEmpty(RecoveryNotice);
+
+    /// <summary>
+    /// The one way to a backup, or to another computer with all recordings. The folder is hidden on Windows and the Mac.
+    /// </summary>
+    [RelayCommand]
+    private static void ShowDataFolder() => ExternalLaunch.ShowInFileManager(AppDataPaths.DataDirectory);
 
     /// <summary>The desktop's way to the app log. The phone has "Share app logs".</summary>
     [RelayCommand]

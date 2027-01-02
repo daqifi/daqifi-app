@@ -220,7 +220,7 @@ public class LoggingSessionListViewModel
     /// confirmed a destructive action, watched the spinner clear, and cannot tell a refused delete
     /// from a stale list, so the only reasonable next move is to click Delete again.
     /// </remarks>
-    public async Task DeleteSessionAsync(LoggingSession? session)
+    public async Task DeleteSessionAsync(LoggingSession? session, bool isConfirmed = false)
     {
         const string failureTitle = "Delete Failed";
         const string failureMessage = "The logging session could not be deleted. " + AppLogSaver.Hint;
@@ -250,7 +250,7 @@ public class LoggingSessionListViewModel
             }
 
             // Not selected, as for the export (#1738).
-            var confirmed = await _host.ShowConfirmAsync(
+            var confirmed = isConfirmed || await _host.ShowConfirmAsync(
                 "Delete Confirmation",
                 $"Are you sure you want to delete {session.Name}?",
                 affirmativeLabel: "DELETE",

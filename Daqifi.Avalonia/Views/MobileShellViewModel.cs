@@ -175,6 +175,11 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         "No DAQiFi device found on this WiFi network. New device? Join its own WiFi network " +
         "(the name starts with DAQiFi), then scan again. Or connect by IP.";
 
+    /// <summary>The same on a phone that is in no WiFi network, where "this WiFi network" misleads.</summary>
+    internal const string NoWifiStatus =
+        "This phone is not on a WiFi network. Turn WiFi on, join the network of your device " +
+        "(the name of a new one starts with DAQiFi), then scan again.";
+
     // Manual entry: many consumer APs isolate wireless clients and drop the
     // UDP broadcast discovery uses — the desktop app has the same escape
     // hatch. The port Core connects on by default, not a local literal (#429).
@@ -1086,7 +1091,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         ScanFoundNothing = Devices.Count == 0;
         ReportScanStatus(ScanFoundNothing
-            ? NoDeviceFoundStatus
+            ? BoardNetwork.Current is { IsOnWifi: false } ? NoWifiStatus : NoDeviceFoundStatus
             : $"Scan finished — {CountOf(Devices.Count, "device")} found — tap one to connect.");
         AppLogger.Instance.AddBreadcrumb(
             "discovery", $"Discovery reached its time limit — {Devices.Count} device(s) found");
