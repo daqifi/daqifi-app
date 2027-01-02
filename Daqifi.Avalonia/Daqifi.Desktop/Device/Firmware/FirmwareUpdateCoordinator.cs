@@ -1013,8 +1013,15 @@ public class FirmwareUpdateCoordinator
         try
         {
             var board = FirmwareImage.Read(path).BoardPartNumber;
-            return board is null ? isNyquist : string.Equals(board, device.DevicePartNumber, StringComparison.OrdinalIgnoreCase)
-                || (isNyquist && string.IsNullOrWhiteSpace(device.DevicePartNumber));
+            if (board is null)
+            {
+                return isNyquist;
+            }
+
+            // A Nyquist can be known by its type alone, without a part number. The file must name that type then.
+            return string.IsNullOrWhiteSpace(device.DevicePartNumber)
+                ? isNyquist && DeviceTypeDetector.DetectFromPartNumber(board) == device.DeviceType
+                : string.Equals(board, device.DevicePartNumber, StringComparison.OrdinalIgnoreCase);
         }
         catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
         {

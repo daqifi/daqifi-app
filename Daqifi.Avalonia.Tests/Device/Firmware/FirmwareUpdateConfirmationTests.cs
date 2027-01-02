@@ -189,6 +189,26 @@ public sealed class FirmwareUpdateConfirmationTests : IDisposable
         Assert.Equal(isWritten ? [] : [FirmwareUpdateCoordinator.FileOfAnotherBoardMessage(file)], _host.ErrorMessages);
     }
 
+    /// <summary>A Nyquist can be known by its type alone. A file that names another board is still not for it.</summary>
+    [Theory]
+    [InlineData("PumpRig1", false)]
+    [InlineData("Nq3", false)]
+    [InlineData("Nq1", true)]
+    [InlineData(null, true)]
+    public async Task A_Nyquist_without_a_part_number_takes_only_files_for_its_type(string? namedByFile, bool isWritten)
+    {
+        _device.DeviceType = DeviceType.Nyquist1;
+        Assert.Equal(string.Empty, _device.DevicePartNumber);
+        await File.WriteAllTextAsync(_host.FirmwareFilePath, ImageFor(namedByFile));
+        var file = _host.FirmwareFilePath;
+
+        await CreateCoordinator().UploadFirmwareAsync().WaitAsync(Timeout);
+
+        Assert.Equal(isWritten ? 1 : 0, _updates.Pic32FlashCount);
+        Assert.Equal(isWritten ? 1 : 0, _host.PromptCount);
+        Assert.Equal(isWritten ? [] : [FirmwareUpdateCoordinator.FileOfAnotherBoardMessage(file)], _host.ErrorMessages);
+    }
+
     /// <summary>An Intel HEX file with the mark that the firmware has for its board, or with none.</summary>
     private static string ImageFor(string? board)
     {
