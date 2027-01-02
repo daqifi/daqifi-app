@@ -1,0 +1,86 @@
+name: Error reports arrive (scratch)
+on:
+  push:
+    branches: [scratch/fat32-check]
+permissions:
+  contents: read
+env:
+  FIXED: 9edd0cc70eea76122e75e7560ac22cdeedd16bb6
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ env.FIXED }}", path: fixed }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: global.json }
+      - name: The published file and the corrected build
+        shell: pwsh
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release download v4.3.0 -R $env:GITHUB_REPOSITORY -p '*win-x64.msi' -D msi
+          $m = (Get-ChildItem msi\*.msi).FullName; Get-FileHash $m
+          Start-Process msiexec -Wait -ArgumentList '/a',"`"$m`"",'/qn',"TARGETDIR=$env:RUNNER_TEMP\old"
+          dotnet build zz/hook/hook.csproj -c Release -o zz/hook/out
+          dotnet publish fixed/Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 --self-contained -o "$env:RUNNER_TEMP\new" | Select -Last 2
+      - name: This computer stands in for Sentry
+        shell: bash
+        run: |
+          H=o4511134234640384.ingest.us.sentry.io; cd zz
+          MSYS_NO_PATHCONV=1 openssl req -x509 -newkey rsa:2048 -nodes -keyout k.pem -out c.pem -days 2 -subj "/CN=$H" -addext "subjectAltName=DNS:$H" -addext "basicConstraints=critical,CA:TRUE" 2>/dev/null
+          certutil -addstore -f Root c.pem | tail -1
+          printf '\r\n127.0.0.1 %s\r\n' "$H" >> /c/Windows/System32/drivers/etc/hosts
+      - name: Published 4.3.0
+        shell: pwsh
+        run: |
+          ipconfig /flushdns | Out-Null
+          $e = Get-ChildItem "$env:RUNNER_TEMP\old" -Recurse -Filter Daqifi.Avalonia.Desktop.exe | Sort Length | Select -Last 1 -ExpandProperty FullName; $e
+          ./zz/windows.ps1 published $e
+      - name: Corrected
+        if: always()
+        shell: pwsh
+        run: ./zz/windows.ps1 corrected "$env:RUNNER_TEMP\new\Daqifi.Avalonia.Desktop.exe"
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: v4.3.0, ref: v4.3.0 }
+          - { name: corrected, ref: 9edd0cc70eea76122e75e7560ac22cdeedd16bb6 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { ref: "${{ matrix.ref }}", path: app }
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with: { global-json-file: app/global.json }
+      - name: Build the Release package with the errors in it
+        run: |
+          set -euo pipefail
+          cp zz/ZzErrors.cs app/Daqifi.Avalonia.Android/
+          cd app; dotnet workload install android | tail -1
+          python3 - <<'P'
+          p='Daqifi.Avalonia.Android/MainActivity.cs'; s=open(p).read(); a='protected override void OnCreate(Bundle? savedInstanceState)\n    {\n'
+          assert a in s; open(p,'w').write(s.replace(a,a+'        ZzErrors.AtStart(this);\n'))
+          p='Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj'; s=open(p).read()
+          open(p,'w').write(s.replace('</Project>','<ItemGroup><AndroidManifestOverlay Include="../../zz/overlay.xml" /></ItemGroup></Project>'))
+          P
+          echo '<manifest xmlns:android="http://schemas.android.com/apk/res/android"><application android:usesCleartextTraffic="true" /></manifest>' > ../zz/overlay.xml
+          dotnet build Daqifi.Avalonia.Android/Daqifi.Avalonia.Android.csproj -c Release -p:AndroidSdkDirectory="$ANDROID_HOME" -p:AndroidPackageFormat=apk -p:RuntimeIdentifier=android-x64 -p:RestoreLockedMode=false "-p:SentryDsn=http://0123456789abcdef0123456789abcdef@localhost:9000/1" 2>&1 | grep -E "error|Elapsed" || true
+          ls -la $(find . -name '*-Signed.apk'); cp $(find . -name '*-Signed.apk' | head -1) ../app.apk
+      - name: Run it in the emulator
+        run: |
+          set -uo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules; sudo udevadm control --reload-rules; sudo udevadm trigger --name-match=kvm
+          export PATH=$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH
+          yes | sdkmanager --install emulator platform-tools "system-images;android-34;google_apis;x86_64" > sdk.txt 2>&1; tail -1 sdk.txt
+          echo no | avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6 | tail -1
+          (emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.txt 2>&1 &)
+          timeout 420 adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 2; done'; sleep 20
+          bash zz/android.sh ${{ matrix.name }} app.apk
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with: { name: "android-${{ matrix.name }}", path: out }
