@@ -362,7 +362,13 @@ If the app says that another program gets data from the device, somebody else us
 
 ### The connection was lost during a recording
 
-The recording up to that moment is in **Logged Data**. If a USB cable came out, plug it in again. The app connects by itself and says so, and then you click **START**. On WiFi, connect again from the **Devices** tab, and bring the device nearer to the access point. For a long recording, use USB.
+Look in **Logged Data** for the part up to that moment. The notice in the app says if it was saved.
+
+If a USB cable came out, plug it in again and wait until the app says that the device is connected again. On WiFi, bring the device nearer to the access point, and connect again from the **Devices** tab. Then click **START**, and turn on **REC** to begin a new recording. **START** alone shows the signals and records nothing.
+
+If other devices are still recording, the one that came back does not join them. It takes part again after the next **STOP** and **START**.
+
+For a long recording, use USB.
 
 ### Samples are missing
 
