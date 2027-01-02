@@ -14,6 +14,7 @@ Set-NetFirewallProfile -All -NotifyOnListen True
 Get-NetFirewallProfile | Select Name, Enabled, NotifyOnListen, DefaultInboundAction | Out-String | Write-Host
 
 
+New-Item -Force HKLM:\Software\Policies\Microsoft\Windows\Installer | Out-Null; Set-ItemProperty HKLM:\Software\Policies\Microsoft\Windows\Installer DisableMSI 0 -Type DWord   # as on Windows 10 and 11
 $s = Get-AuthenticodeSignature $msi; "time stamp: $($s.TimeStamperCertificate.Subject)"
 Copy-Item zz\inner.ps1 C:\Users\Public\inner.ps1
 New-Item -ItemType Directory -Force C:\Users\Public\out | Out-Null; icacls C:\Users\Public\out /grant 'Users:(OI)(CI)F' | Out-Null

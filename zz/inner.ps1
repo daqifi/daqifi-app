@@ -38,7 +38,7 @@ function Press($what, $seconds = 20) {
 $msi = 'C:\Users\Public\Downloads\DAQiFi-4.3.0-win-x64.msi'
 Say "I am $(whoami)"
 Start-Process explorer.exe -ArgumentList "`"$msi`""   # a double click, with the mark of a download
-Start-Sleep 12; Show 'installer 1'
+Start-Sleep 3
 if (-not (Get-Process msiexec -ErrorAction Ignore | ? MainWindowTitle)) { Say 'explorer did not open it'; Start-Process msiexec -ArgumentList '/i', "`"$msi`""; Start-Sleep 10; Show 'installer 1b' }
 $sh = New-Object -ComObject WScript.Shell
 foreach ($i in 2..7) {
@@ -49,7 +49,7 @@ foreach ($i in 2..7) {
 Get-ChildItem C:\Users\kunde\AppData\Local\Daqifi.App -ErrorAction Ignore | Select Name | Out-String | Write-Host
 Get-ChildItem 'C:\Users\kunde\AppData\Roaming\Microsoft\Windows\Start Menu\Programs','C:\Users\kunde\Desktop','C:\ProgramData\Microsoft\Windows\Start Menu\Programs','C:\Users\Public\Desktop' -Recurse -Filter *DAQ* -ErrorAction Ignore | % FullName | Write-Host
 $exe = @('C:\Users\kunde\AppData\Local\Daqifi.App\DAQiFi.exe','C:\Program Files\Daqifi.App\DAQiFi.exe') | ? { Test-Path $_ } | Select -First 1
-Say "exe: $exe"
+Say "exe: $exe"; if (-not $exe) { return }
 if (-not (Get-Process Daqifi.Avalonia.Desktop -ErrorAction Ignore)) { Say 'the app does not start by itself'; Start-Process $exe }
 Start-Sleep 20; Show 'first start'
 Press 'CONNECT A DEVICE'; Start-Sleep 12; Show 'connect no board'
