@@ -56,6 +56,20 @@ public static class App
     /// </summary>
     private static bool _mobileCrashHandlersInstalled;
 
+    private static int _reportsCrashes;
+
+    /// <summary>
+    /// Attaches the handlers that log and report an exception nobody catches. The desktop program calls this before it
+    /// starts Avalonia: a start that fails there (no screen on Linux, a library of the system that is missing) left no
+    /// line in the log and no report. A second call does nothing, or one crash would be reported two times.
+    /// </summary>
+    public static void ReportCrashes()
+    {
+        if (Interlocked.Exchange(ref _reportsCrashes, 1) != 0) { return; }
+        AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+    }
+
     /// <summary>
     /// WPF OnStartup → host initialization, invoked by the Daqifi.Avalonia bootstrap from
     /// OnFrameworkInitializationCompleted. Wires the global exception handlers the WPF App
@@ -65,8 +79,7 @@ public static class App
     {
         // WPF ctor wiring: DispatcherUnhandledException → Dispatcher.UIThread.UnhandledException.
         Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
-        AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
-        TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+        ReportCrashes();
 
         // A misconfigured DAQIFI_DATA_DIR must still stop the app — failing closed is the whole
         // point of the override (AppDataPaths.ResolveDataDirectory) — but it has to stop it HERE,
@@ -372,9 +385,8 @@ public static class App
         // so one crash would be logged twice and reported to Sentry twice.
         if (!_mobileCrashHandlersInstalled)
         {
-            AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+            ReportCrashes();
             Dispatcher.UIThread.UnhandledException += OnDispatcherUnhandledException;
-            TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
             _mobileCrashHandlersInstalled = true;
             Task.Run(async () =>
             {
@@ -524,8 +536,16 @@ public static class App
         }
     }
 
+    /// <summary>Without this mark the report says "handled", and nobody can list the crashes.</summary>
+    private static void MarkUnhandled(Exception ex, string caughtBy, bool endsTheApp)
+    {
+        // The mark goes into Exception.Data, which an exception can make read-only. The report itself matters more.
+        try { ex.SetSentryMechanism(caughtBy, handled: false, terminal: endsTheApp); } catch { /* reported without the mark */ }
+    }
+
     private static void OnDispatcherUnhandledException(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
+        MarkUnhandled(e.Exception, "Dispatcher.UnhandledException", endsTheApp: true);
         AppLogger.Instance.Error(e.Exception, "Unhandled dispatcher exception");
     }
 
@@ -534,6 +554,7 @@ public static class App
     {
         if (e.ExceptionObject is Exception ex)
         {
+            MarkUnhandled(ex, "AppDomain.UnhandledException", e.IsTerminating);
             AppLogger.Instance.Error(ex, "Unhandled AppDomain exception");
         }
 

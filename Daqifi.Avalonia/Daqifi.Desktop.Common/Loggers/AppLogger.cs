@@ -204,7 +204,9 @@ public class AppLogger : IAppLogger
         try
         {
             Daqifi.Avalonia.Services.StartupTimeline.Mark("AppLogger: NLog ready, Sentry start");
-            _sentryDisposable = InitializeSentry(dsn, version);
+            _sentryDisposable = InitializeSentry(
+                options => ConfigureSentryOptions(options, dsn, version),
+                ex => _logger.Warn(ex, "No folder for error reports that wait for the network — they are sent at once or not at all"));
         }
         catch (Exception ex)
         {
@@ -213,8 +215,29 @@ public class AppLogger : IAppLogger
         }
     }
 
-    private static IDisposable InitializeSentry(string dsn, string? version) =>
-        SentrySdk.Init(options => ConfigureSentryOptions(options, dsn, version));
+    /// <summary>
+    /// Starts Sentry, without the folder for waiting reports if that can't be made.
+    /// </summary>
+    /// <remarks>
+    /// Mostly the folder of the app can't be used at all then, and the start fails a moment later: the one report that
+    /// matters. So it goes on with the network alone.
+    /// </remarks>
+    internal static IDisposable InitializeSentry(Action<SentryOptions> configure, Action<Exception> tellNoFolder)
+    {
+        try
+        {
+            return SentrySdk.Init(configure);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            tellNoFolder(ex);
+            return SentrySdk.Init(options =>
+            {
+                configure(options);
+                options.CacheDirectoryPath = null;
+            });
+        }
+    }
 
     /// <summary>
     /// Applies this app's Sentry configuration to <paramref name="options"/>.
