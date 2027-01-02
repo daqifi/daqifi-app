@@ -1,80 +1,77 @@
 name: Update test (Windows)
 
-# Installs the packed Windows app of a release run, updates older versions to it through the app's own
-# buttons, and checks data, version and signatures. For the time before a draft is published, when no
-# Windows computer is at hand: it reads the files from the release run, so it needs no access to the
-# draft. The digests it prints must be those of the draft's files. See docs/RUNBOOK-updates.md.
-#
-# A GitHub runner is Windows Server with no board, so this doesn't replace a test with hardware.
+# Branch only: steps A7 and A8 of the AI assistant. Two unsigned packs of this commit, one higher than the other.
 
 on:
   workflow_dispatch:
-    inputs:
-      version:
-        description: The new version, without the v (4.2.0-beta.2)
-        required: true
-      release_run:
-        description: The id of the Release run that built it (GitHub deletes its files after some weeks)
-        required: true
-      from:
-        description: The older versions to update, as JSON. An empty one is a clean install
-        default: '["", "4.1.1", "4.0.2"]'
-      feed:
-        description: draft uses a local feed with the files of the run; github uses the published release
-        type: choice
-        options: [draft, github]
-      offer:
-        description: betas turns on Receive beta updates for a beta, and off for a stable version; nothing checks that no update is offered with it off
-        type: choice
-        options: [betas, nothing]
 
 permissions:
-  contents: read
   actions: read
+  contents: read
 
 env:
-  NEW: ${{ inputs.version }}
-  RELEASE_RUN: ${{ inputs.release_run }}
+  VPK_VERSION: '1.3.39-g8d2844f'
 
 jobs:
-  update:
-    name: ${{ matrix.from && format('From {0}', matrix.from) || 'Clean install' }}
+  pack:
+    name: Pack ${{ matrix.version }}
     runs-on: windows-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
-      fail-fast: false
       matrix:
-        from: ${{ fromJSON(inputs.from) }}
+        include:
+          - { version: 4.4.0-beta.8, msi: 4.4.38 }
+          - { version: 4.4.0-beta.9, msi: 4.4.39 }
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Get the files
-        shell: bash
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - run: dotnet restore Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj
+      - run: |
+          set -euo pipefail
+          dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj -c Release -r win-x64 \
+            --self-contained true --no-restore -p:Version=${{ matrix.version }} -p:ContinuousIntegrationBuild=true -o "$RUNNER_TEMP/publish"
+          dotnet tool install --global vpk --version "$VPK_VERSION"
+          vpk pack --packId Daqifi.App --packTitle DAQiFi --packAuthors DAQiFi --packVersion ${{ matrix.version }} \
+            --msiVersion ${{ matrix.msi }} --runtime win-x64 --packDir "$RUNNER_TEMP/publish" --mainExe Daqifi.Avalonia.Desktop.exe \
+            --icon Daqifi.Avalonia/Daqifi.Desktop/Images/AppIcon.ico --msi --instLocation Either --noPortable --shortcuts StartMenuRoot \
+            --delta None --outputDir "$RUNNER_TEMP/out"
+          ls -la "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pack-${{ matrix.version }}
+          path: ${{ runner.temp }}/out
+          retention-days: 7
+  assistant:
+    name: The assistant during an update
+    needs: pack
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          FROM: ${{ matrix.from }}
         run: |
-          set -euo pipefail
-          gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" --name "windows-$NEW" --dir new
-          sha256sum new/*
-          mkdir old
-          if [ -n "$FROM" ]; then
-            gh release download "v$FROM" --repo "$GITHUB_REPOSITORY" --pattern "DAQiFi-$FROM-win-x64.msi" --dir old
-            sha256sum old/*
-          fi
-      - name: Install, update and check
-        shell: powershell
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name pack-4.4.0-beta.8 --dir old
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name pack-4.4.0-beta.9 --dir new
+          ls old new
+      - shell: powershell
         env:
-          FROM: ${{ matrix.from }}
-          FEED: ${{ inputs.feed }}
-          OFFER: ${{ inputs.offer }}
           DAQIFI_SENTRY_ENVIRONMENT: update-test-ci
         run: |
           try { Set-DisplayResolution -Width 1920 -Height 1080 -Force } catch { Write-Host $_ }
-          tools\update-test\windows\ci_update.ps1 -GitHub:($env:FEED -eq 'github') -NoOffer:($env:OFFER -eq 'nothing') -From "$env:FROM" -To $env:NEW -Files "$PWD\new" -OldMsi "$PWD\old\DAQiFi-$env:FROM-win-x64.msi" -Out "$PWD\out"
+          tools\update-test\windows\ci_assistant.ps1 -From 4.4.0-beta.8 -To 4.4.0-beta.9 -OldMsi "$PWD\old\Daqifi.App-win.msi" -Files "$PWD\new" -Out "$PWD\out"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: update-test-${{ matrix.from || 'clean' }}
+          name: assistant-update
           path: out
