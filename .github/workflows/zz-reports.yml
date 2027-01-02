@@ -5,7 +5,7 @@ on:
 permissions:
   contents: read
 env:
-  FIXED: 9edd0cc70eea76122e75e7560ac22cdeedd16bb6
+  FIXED: fix/crash-reports
 jobs:
   windows:
     if: false # done, all there
@@ -53,7 +53,7 @@ jobs:
       matrix:
         include:
           - { name: v4.3.0, ref: v4.3.0 }
-          - { name: corrected, ref: 9edd0cc70eea76122e75e7560ac22cdeedd16bb6 }
+          - { name: corrected, ref: fix/crash-reports }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
