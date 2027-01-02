@@ -1078,7 +1078,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         // selection the update reads after the write, and its connection.
         if (ConnectionManager.Instance.IsDeviceBeingUpdated(deviceToDisconnect))
         {
-            _appLogger.Warning($"Ignoring disconnect of {deviceToDisconnect.Name}: a firmware update is in progress on it.");
+            _appLogger.Warning($"Ignoring disconnect of {deviceToDisconnect.LogName()}: a firmware update is in progress on it.");
             return;
         }
 
@@ -1386,7 +1386,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             catch (Exception ex)
             {
                 // One device that fails must not keep the others connected, or stop the quit.
-                _appLogger.Warning(ex, $"Quit: could not disconnect {device.Name}.");
+                _appLogger.Warning(ex, $"Quit: could not disconnect {device.LogName()}.");
             }
         }
 
@@ -1464,12 +1464,12 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
         {
             // Only reachable if Core's rule and FriendlyNameRule ever disagree. Never show
             // ex.Message: it is developer text that ends in "(Parameter 'name')" (issue #596).
-            _appLogger.Warning(ex, $"Rejected friendly name '{name}' for device {device.DeviceDisplayName}");
+            _appLogger.Warning(ex, $"Rejected the new name of device {device.LogName()}");
             FriendlyNameError = FriendlyNameRule.RuleText;
         }
         catch (Exception ex)
         {
-            _appLogger.Warning(ex, $"Device {device.DeviceDisplayName} did not take the name '{name}'");
+            _appLogger.Warning(ex, $"Device {device.LogName()} did not take its new name");
             // The drawer can show another device, or a newer edit, as after a save that worked.
             if (device == SelectedDevice && editWritten == _friendlyNameEditCount)
             {
@@ -1863,7 +1863,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             if (otherProgram == OtherProgramUse.Known
                 || (otherProgram == OtherProgramUse.OwnStream && await board.IsTakenByAnotherProgramAsync()))
             {
-                _appLogger.Warning($"No reboot of {deviceToReboot.Name}: it streams or logs for another program.");
+                _appLogger.Warning($"No reboot of {deviceToReboot.LogName()}: it streams or logs for another program.");
                 await ShowMessage("Reboot", board.WhyInUse("The device did not reboot."), MessageBoxButton.OK);
                 return;
             }
@@ -1896,7 +1896,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         if (!ConnectionManager.Instance.IsDeviceBeingUpdated(device)) { return false; }
 
-        _appLogger.Warning($"Ignoring reboot of {device.Name}: a firmware update is in progress on it.");
+        _appLogger.Warning($"Ignoring reboot of {device.LogName()}: a firmware update is in progress on it.");
         return true;
     }
 
@@ -2014,11 +2014,11 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
     {
         if (isDefect)
         {
-            _appLogger.Error(message);
+            _appLogger.Error(Common.Loggers.PrivateDetails.InText(message));
         }
         else
         {
-            _appLogger.Warning($"{title}: {message}");
+            _appLogger.Warning($"{title}: {Common.Loggers.PrivateDetails.InText(message)}");
         }
 
         // A refusal can name several devices, so it has no single owner and is an app-level
@@ -2347,7 +2347,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
 
             if (value.Length > 0 && _streamStallMessage.Length == 0)
             {
-                _appLogger.Warning($"Stream stalled: {value.ReplaceLineEndings(" ")}");
+                _appLogger.Warning($"Stream stalled: {Common.Loggers.PrivateDetails.InText(value.ReplaceLineEndings(" "))}");
             }
             else if (value.Length == 0 && _streamStallMessage.Length > 0)
             {
@@ -3007,7 +3007,7 @@ public partial class DaqifiViewModel : ObservableObject, IFirmwareUpdateShell, I
             notice.Title = DeviceLostNotice.TitleOf(state);
             notice.ErrorMessage = DeviceLostNotice.Compose(state);
             notice.IsGoodNews = state.ReconnectedLabel is not null;
-            _appLogger.Information($"Connection-lost notice: {notice.ErrorMessage.ReplaceLineEndings(" ")}");
+            _appLogger.Information($"Connection-lost notice: {Common.Loggers.PrivateDetails.InText(notice.ErrorMessage.ReplaceLineEndings(" "))}");
         }
 
         // When the watch ends without the board (the 2-minute window ended), the notice stops

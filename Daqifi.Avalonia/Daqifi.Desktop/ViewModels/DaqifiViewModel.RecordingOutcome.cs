@@ -192,7 +192,8 @@ public partial class DaqifiViewModel
         RecordingOutcomeDevice = null;
         IsRecordingOutcomeWarning = warning;
         RecordingOutcome = text;
-        _appLogger.Information($"Recording notice: {text}");
+        Common.Loggers.PrivateDetails.Hide(session?.Name, "<session>");
+        _appLogger.Information($"Recording notice: {Common.Loggers.PrivateDetails.InText(text)}");
     }
 
     /// <summary>The notice's close button; also called when the next run starts.</summary>

@@ -4,6 +4,7 @@ using NLog.Targets;
 using System.Diagnostics.CodeAnalysis;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 
 namespace Daqifi.Desktop.Common.Loggers;
@@ -47,9 +48,7 @@ public class AppLogger : IAppLogger
     {
         // Baked in at build time from the SentryDsn MSBuild property, so every head gets a
         // DSN without shipping a config file. Absent property -> no attribute -> disabled.
-        var builtIn = typeof(AppLogger).Assembly
-            .GetCustomAttributes<AssemblyMetadataAttribute>()
-            .FirstOrDefault(a => a.Key == "SentryDsn")?.Value;
+        var builtIn = MetadataValue("SentryDsn");
 
         return ChooseSentryDsn(
             Environment.GetEnvironmentVariable("DAQIFI_SENTRY_DSN"), AppDataPaths.IsTestMode, builtIn);
@@ -96,9 +95,27 @@ public class AppLogger : IAppLogger
 #if DEBUG
         return "development";
 #else
-        return "production";
+        return ReleaseEnvironment(MetadataValue("DaqifiPublishedBuild"));
 #endif
     }
+
+    /// <summary>
+    /// "local" for a Release build that somebody made from a working copy. Its errors came in as "production",
+    /// so no list and no alert could tell them from those of a customer.
+    /// </summary>
+    internal static string ReleaseEnvironment(string? publishedBuild) =>
+        string.Equals(publishedBuild, "true", StringComparison.OrdinalIgnoreCase) ? "production" : "local";
+
+    private static string? MetadataValue(string key) => typeof(AppLogger).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>()
+        .FirstOrDefault(a => a.Key == key)?.Value;
+
+    /// <summary>
+    /// The first line of each run. Without it a log that a customer sends names neither the version nor the system,
+    /// and both change between two runs in one file.
+    /// </summary>
+    internal static string StartLine() =>
+        $"DAQiFi {AppVersion.Informational} started on {RuntimeInformation.OSDescription} ({RuntimeInformation.ProcessArchitecture})";
 
     private static bool IsRunningInTestEnvironment()
     {
@@ -172,6 +189,7 @@ public class AppLogger : IAppLogger
         LogManager.Configuration = config;
 
         _logger = LogManager.GetCurrentClassLogger();
+        _logger.Info(StartLine());
 
         // Step 6. Initialize Sentry SDK — explicit CaptureException calls in Error() are the
         // sole capture path; SentryTarget is intentionally omitted to avoid double-reporting.
@@ -411,16 +429,18 @@ public class AppLogger : IAppLogger
     /// <c>/Users</c> or <c>/home</c>, the regex had already destroyed the string it searches for.
     /// </para>
     /// <para>
-    /// Deliberately narrow. This removes account names from paths; it is not a general PII
-    /// scrubber and does not try to be one, because free-text log messages cannot be reliably
-    /// classified. Other user-supplied strings — a device's friendly name, an IP address — are
-    /// unchanged, and are already sent today through the explicit <see cref="AddBreadcrumb"/>
-    /// calls and through <c>Error</c>'s messages, so this is not a surface the change opens.
+    /// Deliberately narrow: account names only. <see cref="RemovePrivateDetails"/> runs it first, then
+    /// <see cref="PrivateDetails"/> takes out files, folders, addresses, serial numbers and device names.
+    /// Stack frames get this rule alone, because their paths are source files.
     /// </para>
     /// </remarks>
     [return: NotNullIfNotNull(nameof(message))]
     private static string? RedactAccountNames(string? message) =>
         RedactAccountNames(message, UserProfileDirectory);
+
+    [return: NotNullIfNotNull(nameof(message))]
+    private static string? RemovePrivateDetails(string? message) =>
+        PrivateDetails.Remove(RedactAccountNames(message));
 
     /// <inheritdoc cref="RedactAccountNames(string?)"/>
     /// <param name="message">The text to redact.</param>
@@ -474,7 +494,7 @@ public class AppLogger : IAppLogger
     /// </remarks>
     private static IEnumerable<object>? RedactAccountNames(IEnumerable<object>? parameters) =>
         parameters?
-            .Select(parameter => parameter is string text ? RedactAccountNames(text) : parameter)
+            .Select(parameter => parameter is string text ? RemovePrivateDetails(text) : parameter)
             .ToList();
 
     /// <summary>
@@ -500,9 +520,8 @@ public class AppLogger : IAppLogger
     /// NOT covered here, deliberately: breadcrumbs, because <c>IEventLike.Breadcrumbs</c> is
     /// read-only and a hook handed the assembled event cannot rewrite them. They are scrubbed a
     /// step earlier instead — see the <c>Breadcrumb</c> overload. Also untouched are tags
-    /// (<see cref="SetDeviceContext"/> sends a device friendly name and an IP address, which is
-    /// a stated, separate decision) and non-string <c>Extra</c> values, which no call site
-    /// populates with a path.
+    /// (<see cref="SetDeviceContext"/> sends the model, the firmware, the kind of link and a count)
+    /// and non-string <c>Extra</c> values, which no call site populates with a path.
     /// </para>
     /// </remarks>
     internal static SentryEvent ScrubAccountNames(SentryEvent @event)
@@ -511,15 +530,15 @@ public class AppLogger : IAppLogger
         {
             @event.Message = new SentryMessage
             {
-                Message = RedactAccountNames(message.Message),
-                Formatted = RedactAccountNames(message.Formatted),
+                Message = RemovePrivateDetails(message.Message),
+                Formatted = RemovePrivateDetails(message.Formatted),
                 Params = RedactAccountNames(message.Params)
             };
         }
 
         foreach (var exception in @event.SentryExceptions ?? [])
         {
-            exception.Value = RedactAccountNames(exception.Value);
+            exception.Value = RemovePrivateDetails(exception.Value);
 
             foreach (var frame in exception.Stacktrace?.Frames ?? [])
             {
@@ -531,7 +550,7 @@ public class AppLogger : IAppLogger
         // Materialised first: SetExtra writes back into the dictionary being read.
         foreach (var (key, value) in @event.Extra.ToList())
         {
-            if (value is string text) { @event.SetExtra(key, RedactAccountNames(text)); }
+            if (value is string text) { @event.SetExtra(key, RemovePrivateDetails(text)); }
         }
 
         @event.ServerName = RedactAccountNames(@event.ServerName);
@@ -557,8 +576,8 @@ public class AppLogger : IAppLogger
     /// </remarks>
     internal static Breadcrumb ScrubAccountNames(Breadcrumb breadcrumb)
     {
-        var message = RedactAccountNames(breadcrumb.Message);
-        var data = breadcrumb.Data?.ToDictionary(entry => entry.Key, entry => RedactAccountNames(entry.Value));
+        var message = RemovePrivateDetails(breadcrumb.Message);
+        var data = breadcrumb.Data?.ToDictionary(entry => entry.Key, entry => RemovePrivateDetails(entry.Value));
 
         // The original when nothing needed redacting, which is nearly every breadcrumb — and it
         // is the original that keeps its own timestamp. Breadcrumb's public constructor takes
@@ -589,10 +608,10 @@ public class AppLogger : IAppLogger
     /// <inheritdoc />
     public void SetDeviceContext(string model, string serialNumber, string firmwareVersion, string connectionType, int activeChannels)
     {
+        PrivateDetails.Hide(serialNumber, "<serial>");
         SentrySdk.ConfigureScope(scope =>
         {
             scope.SetTag("daqifi.device_model", model ?? "unknown");
-            scope.SetTag("daqifi.serial_number", serialNumber ?? "unknown");
             scope.SetTag("daqifi.firmware_version", firmwareVersion ?? "unknown");
             scope.SetTag("daqifi.connection_type", connectionType);
             scope.SetTag("daqifi.active_channels", activeChannels.ToString(System.Globalization.CultureInfo.InvariantCulture));
@@ -605,7 +624,6 @@ public class AppLogger : IAppLogger
         SentrySdk.ConfigureScope(scope =>
         {
             scope.UnsetTag("daqifi.device_model");
-            scope.UnsetTag("daqifi.serial_number");
             scope.UnsetTag("daqifi.firmware_version");
             scope.UnsetTag("daqifi.connection_type");
             scope.UnsetTag("daqifi.active_channels");

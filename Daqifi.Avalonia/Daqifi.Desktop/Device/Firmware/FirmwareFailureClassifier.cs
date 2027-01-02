@@ -24,7 +24,7 @@ public static class FirmwareFailureClassifier
     /// </summary>
     internal const string PIC32_INSTALLED_NO_RECONNECT_MESSAGE =
         "Firmware was installed successfully, but the device did not return to normal mode on its " +
-        "own. Please power-cycle the device (unplug and replug its USB cable), then reconnect.";
+        "own. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Shown when the WINC flash finished (the flash tool reported its success marker) but the device
@@ -32,7 +32,7 @@ public static class FirmwareFailureClassifier
     /// </summary>
     internal const string WIFI_INSTALLED_NO_RECONNECT_MESSAGE =
         "WiFi firmware was installed successfully, but the device did not return to normal mode on " +
-        "its own. Please power-cycle the device (unplug and replug its USB cable), then reconnect.";
+        "its own. " + DeviceRestart.Steps;
 
     /// <summary>Shown when Core refuses the .hex file before it sends anything to the device.</summary>
     internal const string FileRefusedMessage =

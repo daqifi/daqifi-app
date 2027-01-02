@@ -389,7 +389,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
         _shell.ManualPort = port.ToString();
         await _shell.ManualConnectCommand.ExecuteAsync(null);
         var refusal = _shell.Status;
-        Assert.Contains("connection refused", refusal, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", refusal, StringComparison.Ordinal);
         Assert.True(_shell.IsScanning);
 
         RunPosted(posted);
@@ -432,7 +432,7 @@ public sealed class MobileShellWiFiDiscoveryTests : IDisposable
             release.TrySetResult();
             await pending.WaitAsync(Wait);
         }
-        Assert.Contains("connection refused", _shell.Status, StringComparison.Ordinal);
+        Assert.Contains("refused the connection", _shell.Status, StringComparison.Ordinal);
     }
 
     /// <summary>

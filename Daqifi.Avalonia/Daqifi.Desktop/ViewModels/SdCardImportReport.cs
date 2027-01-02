@@ -155,7 +155,7 @@ internal static class SdCardImportReport
             return new SdCardOutcome(
                 "Export Failed",
                 $"Could not write {destinationName}, and its earlier content could not be put back. " +
-                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log.",
+                "A copy of the earlier content is kept in the app's temporary files; its location is in the app log (see Settings).",
                 IsFailure: true);
         }
 
@@ -309,7 +309,7 @@ internal static class SdCardImportReport
             paragraphs.Add("Some readings were left out. Keep these original files." + Listed(
                 outcome.PartialFiles.Select(file => $"{file.Name} — {LeftOut(file.Result)}"),
                 outcome.PartialFiles.Count,
-                ". See the app log for all affected files."));
+                ". The app log (see Settings) lists all affected files."));
         }
 
         if (outcome.SkippedFiles.Count > 0)

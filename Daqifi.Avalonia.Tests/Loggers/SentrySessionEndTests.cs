@@ -1,7 +1,10 @@
 using System.Text;
 using Daqifi.Avalonia.Tests.Device;
 using DesktopApp = Daqifi.Desktop.App;
+using Daqifi.Core.Device.Discovery;
+using Daqifi.Desktop;
 using Daqifi.Desktop.Common.Loggers;
+using Daqifi.Desktop.Device.WiFiDevice;
 using Sentry;
 using Sentry.Extensibility;
 using Sentry.Protocol.Envelopes;
@@ -133,6 +136,35 @@ public sealed class SentrySessionEndTests : IDisposable
     {
         public override System.Collections.IDictionary Data { get; } =
             new System.Collections.ObjectModel.ReadOnlyDictionary<string, object>(new Dictionary<string, object>());
+    }
+
+    /// <summary>
+    /// The messages that the app itself writes while a board comes and goes. Core's network search puts the friendly
+    /// name into <c>Name</c> too, and a name can have one character.
+    /// </summary>
+    [Fact]
+    public void The_name_of_a_board_that_comes_and_goes_is_in_no_report()
+    {
+        var board = new DaqifiStreamingDevice(new DeviceInfo
+        {
+            Name = "Ω", FriendlyName = "Ω", SerialNumber = "7E2815916200E8A1", IpAddress = System.Net.IPAddress.Parse("192.0.2.31"), Port = 9760,
+            Type = Daqifi.Core.Device.DeviceType.Nyquist1, ConnectionType = Daqifi.Core.Device.Discovery.ConnectionType.Wifi,
+        });
+        using (StartSentry())
+        {
+            DesktopApp.InitializeMobile();
+            ConnectionManager.Instance.RegisterConnectedDevice(board);
+            ConnectionManager.Instance.UnregisterConnectedDevice(board);
+            ConnectionManager.Instance.Disconnect(board);
+            DesktopApp.OnUnhandledException(this, new UnhandledExceptionEventArgs(new InvalidOperationException("boom"), isTerminating: false));
+        }
+
+        var report = Assert.Single(_worker.Envelopes, e => e.Contains("boom", StringComparison.Ordinal));
+        Assert.Contains("Device connected: \\u003Cdevice\\u003E", report, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("Device unregistered: \\u003Cdevice\\u003E", report, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("Ω", report, StringComparison.Ordinal);
+        Assert.DoesNotContain("u03a9", report, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("7E2815916200E8A1", report, StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>A program without a folder for waiting reports still reports: that start mostly fails a moment later.</summary>

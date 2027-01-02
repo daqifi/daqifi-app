@@ -87,7 +87,7 @@ public sealed class SdCardImportReportTests : IDisposable
                                        "so no CSV was written. Make sure that the computer has free disk space, then try again.")]
     [InlineData("many samples", false, "Could not write a.csv. Nothing was saved. Make sure that the location can be written to and has free space.")]
     [InlineData("many samples", true, "Could not write a.csv, and its earlier content could not be put back. A copy of the earlier content is kept " +
-                                      "in the app's temporary files; its location is in the app log.")]
+                                      "in the app's temporary files; its location is in the app log (see Settings).")]
     public void An_export_that_failed_says(string log, bool earlierContentLost, string message)
     {
         var outcome = SdCardImportReport.DescribeCsvExport("a.bin", "a.csv", written: false, Result(log), earlierContentLost);
@@ -144,7 +144,7 @@ public sealed class SdCardImportReportTests : IDisposable
     private const string PartialFiles =
         "\n\nSome readings were left out. Keep these original files." +
         "\n  • p1 — incomplete final record\n  • p2 — 1 unreadable row\n  • p3 — incomplete final record, 1,200 unreadable rows" +
-        "\n  • p4 — 2 unreadable rows\n  • p5 — 2 unreadable rows\n  • ...and 1 more. See the app log for all affected files.";
+        "\n  • p4 — 2 unreadable rows\n  • p5 — 2 unreadable rows\n  • ...and 1 more. The app log (see Settings) lists all affected files.";
 
     /// <summary>
     /// IMPORT ALL said "Import Complete" with a file skipped and another one imported only in part. A user who

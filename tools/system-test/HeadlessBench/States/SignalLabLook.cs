@@ -1346,6 +1346,24 @@ internal static partial class HeadlessBench
             }
         }
 
+        // A recording of 16 channels, in what the bars of the app leave of a phone of 384 x 800 and of 740 x 360. The
+        // chips, the measurements and the notice took all but 40 px.
+        var chips = viewer.ViewerChannels.ToList();
+        for (var i = chips.Count; i < 16; i++) { viewer.ViewerChannels.Add(chips[i % chips.Count]); }
+        viewer.Lab.Tool = RecordedTool.Capture;
+        foreach (var (width, height) in new[] { (384, 560), (740, 300) })
+        {
+            (host.Width, host.Height) = (width, height);
+            PumpUntil(() => !viewer.Lab.IsBusy, TimeSpan.FromSeconds(30));
+            viewer.Lab.Warning = "Only the first 100,000 triggers. Zoom in on the rest.";
+            PumpFor(TimeSpan.FromMilliseconds(400));
+            var plot = host.GetVisualDescendants().OfType<LabPlot>().First(p => p.IsEffectivelyVisible);
+            Step(1, "LAB-LOOK", $"phone-recorded-16-channels-{width}x{height}", plot.Bounds.Height >= 90, $"the plot is {plot.Bounds.Height:F0} high",
+                Capture(host, $"lab-phone-recorded-16-channels-{width}x{height}"), 0);
+        }
+
+        while (viewer.ViewerChannels.Count > chips.Count) { viewer.ViewerChannels.RemoveAt(chips.Count); }
+
         viewer.CloseViewerCommand.Execute(null);
         Pump();
         Step(1, "LAB-LOOK", "phone-recorded-close", !viewer.Lab.IsOpen && !viewer.Lab.HasSignal, "to close the viewer closes the lab", null, 0);

@@ -274,7 +274,7 @@ jobs:
           for rid in ${WINDOWS_RIDS}; do
             dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
               -c Release -r "${rid}" --self-contained true --no-restore \
-              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true -p:DaqifiPublishedBuild=true \
               -o "${RUNNER_TEMP}/publish/${rid}"
             test -f "${RUNNER_TEMP}/publish/${rid}/Daqifi.Avalonia.Desktop.exe"
           done
@@ -633,7 +633,7 @@ jobs:
           for rid in ${MACOS_RIDS}; do
             dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
               -c Release -r "${rid}" --self-contained true --no-restore \
-              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+              -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true -p:DaqifiPublishedBuild=true \
               -p:DaqifiMacBundleOutputDir="${RUNNER_TEMP}/bundle/${rid}" \
               -o "${RUNNER_TEMP}/publish/${rid}"
             macos="${RUNNER_TEMP}/bundle/${rid}/DAQiFi.app/Contents/MacOS"

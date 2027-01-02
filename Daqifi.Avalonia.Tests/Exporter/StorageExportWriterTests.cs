@@ -108,7 +108,7 @@ public sealed class StorageExportWriterTests : IDisposable
 
         Assert.Equal(StorageExportWriter.ReplaceOutcome.NotWritten, wrote);
         Assert.True(file.Deleted);
-        Assert.Contains(_logger.Errors, e => e.Contains("Run.csv", StringComparison.Ordinal));
+        Assert.Contains(_logger.Errors, e => e.Contains("the .csv file", StringComparison.Ordinal));
         AssertNoStagingLeft();
     }
 
@@ -653,7 +653,7 @@ public sealed class StorageExportWriterTests : IDisposable
         var name = await Writer().WriteNewAsync(folder, "Run.csv", ExportTo(session));
 
         Assert.Null(name);
-        Assert.Contains(_logger.Errors, e => e.Contains("Run.csv", StringComparison.Ordinal));
+        Assert.Contains(_logger.Errors, e => e.Contains("the .csv file", StringComparison.Ordinal));
         AssertNoStagingLeft();
     }
 

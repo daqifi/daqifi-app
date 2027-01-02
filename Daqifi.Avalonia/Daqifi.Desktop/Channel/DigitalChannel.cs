@@ -1,3 +1,4 @@
+using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device;
 using ChannelDirection = Daqifi.Core.Channel.ChannelDirection;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
@@ -52,6 +53,7 @@ public class DigitalChannel : AbstractChannel
             if (_coreChannel.Name != name)
             {
                 _coreChannel.Name = name;
+                if (name != PhysicalName) { PrivateDetails.Hide(name, "<channel>"); }
                 OnPropertyChanged();
                 OnPropertyChanged(nameof(NameText));
             }

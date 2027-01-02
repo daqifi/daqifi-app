@@ -1302,7 +1302,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         Status = $"Connecting to {label}…";
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect");
         await WaitForPendingReleaseAsync(endpoint);
         // The view went away during the wait (#763): open nothing for a shell nobody can see.
         if (_disposed) { return; }
@@ -1346,7 +1346,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            ReportFailure($"Mobile: the connect to {label} threw", ex);
+            ReportFailure($"Mobile: the connect threw", ex);
             Status = MobileFailureText.NoConnection(label, ex);
         }
     }
@@ -1380,7 +1380,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (_disposed)
         {
             AppLogger.Instance.AddBreadcrumb(
-                "device", $"Connect completed after the shell closed; releasing {device.Name}");
+                "device", $"Connect completed after the shell closed; releasing {device.LogName()}");
             ReleaseDevice(device);
             return;
         }
@@ -1444,7 +1444,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         // observe this device. Best-effort + idempotent (a USB device the connector
         // already registered is a no-op here).
         try { ConnectionManager.Instance.RegisterConnectedDevice(device); }
-        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not list {device.Name} as connected"); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not list {device.LogName()} as connected"); }
         // A WiFi device is remembered so the next Scan also asks its address by unicast (#837).
         ConnectionManager.RememberWifiDevice(device, StreamingFrequencyMemory);
         TakeRequestedRateFromDevice(device);
@@ -2208,7 +2208,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (IsDeviceSetupLockedByRun) { return RebootLockedByRunMessage; }
 
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Confirmed Reboot — {PrivateDetails.InMessage(name)}");
         try
         {
             // Off the UI thread, because a wedged transport must not stall the UI. A start still in
@@ -2222,7 +2222,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Mobile: {device.Name} did not reboot");
+            AppLogger.Instance.Warning(ex, $"Mobile: {device.LogName()} did not reboot");
             return AbstractStreamingDevice.RebootRefused;
         }
 
@@ -2859,7 +2859,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         if (lost != null) { ReleaseDevice(lost); }
 
         AppLogger.Instance.AddBreadcrumb(
-            "device", $"Connection lost: {name}", BreadcrumbLevel.Error);
+            "device", $"Connection lost: {PrivateDetails.InMessage(name)}", BreadcrumbLevel.Error);
         Status = _lostConnectionStatus;
     }
 
@@ -2955,7 +2955,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var device = _connected;
         if (device == null) { return; }
         var name = device.ShortLabel;
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {name}");
+        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Disconnect — {PrivateDetails.InMessage(name)}");
 
         // Before the end of a start, nobody knows if the device records. The disconnect would end that recording.
         if (!_deviceLogStart.IsCompleted)
@@ -3088,7 +3088,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
         catch (Exception ex)
         {
-            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.Name}.");
+            AppLogger.Instance.Warning(ex, $"Could not record the active channels of {device.LogName()}.");
         }
     }
 
@@ -3120,7 +3120,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         var manager = ConnectionManager.Instance;
         if (manager.ConnectedDevices.Any(listed => ReferenceEquals(listed, device))) { manager.ReleaseChannels(device); }
         try { manager.UnregisterConnectedDevice(device); }
-        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.Name} from the connected devices"); }
+        catch (Exception ex) { AppLogger.Instance.Warning(ex, $"Mobile: could not remove {device.LogName()} from the connected devices"); }
 
         var key = EndpointKey(device);
         var start = _deviceStart;
@@ -3136,7 +3136,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
             }
             catch (Exception ex)
             {
-                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.Name} failed");
+                AppLogger.Instance.Warning(ex, $"Mobile: the close of {device.LogName()} failed");
             }
         });
         PendingDeviceReleases.Process.Add(key, close);

@@ -42,7 +42,7 @@ internal static partial class AvaloniaCapture
         {
             vm.SpreadsheetChoice.Show(LongName + ".xlsx",
                 "This recording is too long for a spreadsheet, so each row is the average of 12 samples. Export has all of them.",
-                () => true, () => Task.CompletedTask, () => Task.CompletedTask);
+                () => true, () => Task.CompletedTask, () => Task.CompletedTask, () => { });
             vm.SpreadsheetChoice.OpenCommand.Execute(null);
         }, vm.SpreadsheetChoice.Close);
         CheckChoiceFits<FileTypeChoice>("file-type-choice-fits", vm.FileTypeChoice.Types.Count + 1, view, host,

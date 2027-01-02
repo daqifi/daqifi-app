@@ -442,7 +442,7 @@ public class FirmwareUpdateCoordinator
         // did not apply.
         var networkBeforeUpdate = ReportedNetworkSettingsOf(device.Metadata);
 
-        _appLogger.AddBreadcrumb("firmware", $"Firmware update started for {device.Name}");
+        _appLogger.AddBreadcrumb("firmware", $"Firmware update started for {device.LogName()}");
 
         // Quiesce only now that the run is open, so a fault here still runs the finally (which clears
         // IsFirmwareUploading and DeviceBeingUpdated); otherwise the UI could stay stuck "uploading".
@@ -456,7 +456,7 @@ public class FirmwareUpdateCoordinator
             // A user asking to update a device they've since disconnected is an expected
             // user/environmental condition, not an app bug — log a Warning (no Sentry capture)
             // and surface the guidance notification below (port of #714).
-            _appLogger.Warning($"Device {device.Name} is not connected. Cannot update firmware on a disconnected device.");
+            _appLogger.Warning($"Device {device.LogName()} is not connected. Cannot update firmware on a disconnected device.");
             _host.Notifications.Add(new Notifications
             {
                 Message = $"Please connect device {DeviceLabels.For(device)} before attempting firmware update.",
@@ -543,7 +543,7 @@ public class FirmwareUpdateCoordinator
             || (otherProgram == OtherProgramUse.OwnStream
                 && await device.IsTakenByAnotherProgramAsync(cancellationToken)))
         {
-            _appLogger.Warning($"No firmware update of {device.Name}: it streams or logs for another program.");
+            _appLogger.Warning($"No firmware update of {device.LogName()}: it streams or logs for another program.");
             _host.HasErrorOccured = true;
             _host.ShowFirmwareError(device.WhyInUse("The firmware update did not start."));
             return false;
@@ -968,7 +968,7 @@ public class FirmwareUpdateCoordinator
 
     private void RefuseNotANyquist(SerialStreamingDevice device)
     {
-        _appLogger.Warning($"No firmware update of {device.Name}: it is not a Nyquist.");
+        _appLogger.Warning($"No firmware update of {device.LogName()}: it is not a Nyquist.");
         _host.ShowFirmwareError(NotANyquistMessage);
     }
 
@@ -1265,7 +1265,7 @@ public class FirmwareUpdateCoordinator
         if (!serialStreamingDevice.HasWincWifiModule)
         {
             _appLogger.Information(
-                $"{serialStreamingDevice.Name} has no separately-flashable WiFi module; skipping WiFi update.");
+                $"{serialStreamingDevice.LogName()} has no separately-flashable WiFi module; skipping WiFi update.");
             return;
         }
 
@@ -1413,7 +1413,7 @@ public class FirmwareUpdateCoordinator
         {
             _host.FirmwareUpdateStatusText = WifiFlashUnavailableMessage;
             _appLogger.Information(
-                $"Skipping the WiFi-module update for {serialStreamingDevice.Name}: {WifiFlashUnavailableMessage}");
+                $"Skipping the WiFi-module update for {serialStreamingDevice.LogName()}: {WifiFlashUnavailableMessage}");
             NotifyWifiModuleWasNotUpdated(serialStreamingDevice, moduleWasAsked, reportedModuleVersion);
             return;
         }

@@ -553,13 +553,13 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
         ConnectionManager.Instance.DeviceBeingUpdated = SelectedDevice;
 
         WifiFirmwareProbe.Cancel();
-        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.Name}");
+        _appLogger.AddBreadcrumb("firmware", $"WiFi-only firmware update started for {serialStreamingDevice.LogName()}");
 
         try
         {
             if (!serialStreamingDevice.ConnectedCoreStreamingDevice.IsConnected)
             {
-                _appLogger.Error($"Device {serialStreamingDevice.Name} is not connected. Cannot update WiFi firmware on a disconnected device.");
+                _appLogger.Error($"Device {serialStreamingDevice.LogName()} is not connected. Cannot update WiFi firmware on a disconnected device.");
                 _notifications.Add(new Notifications
                 {
                     Message = $"Please connect device {DeviceLabels.For(serialStreamingDevice)} before attempting a WiFi firmware update.",
@@ -683,7 +683,7 @@ public sealed partial class FirmwareUpdateViewModel : ObservableObject, IFirmwar
     /// (the cleanup path has already pulled the device out of transparent mode).
     /// </summary>
     private void ShowWifiFlashFailedDialog()
-        => ShowError("WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.");
+        => ShowError("WiFi firmware flash failed. " + DeviceRestart.Steps + " After that, start the update again.");
 
     private void ShowError(string message) => ShowDialogOnUiThread<ErrorDialog>(new ErrorDialogViewModel(message));
 

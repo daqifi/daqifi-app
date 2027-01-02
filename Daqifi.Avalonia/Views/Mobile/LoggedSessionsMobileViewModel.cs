@@ -885,7 +885,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not write the session to share");
-            return (null, 1, DestinationFailureClassifier.IsDiskFull(ex));
+            // With little storage left, Android empties the folder while the app writes the file there.
+            return (null, 1, DestinationFailureClassifier.IsDiskFull(ex) || ex is FileNotFoundException or DirectoryNotFoundException);
         }
     }
 
@@ -903,10 +904,12 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
                 SpreadsheetChoice.Show(Path.GetFileName(path), note,
                     open: () => OpenWorkbook(sharer, path),
                     save: () => SaveWorkbookAsync(path),
-                    share: () => ShareWorkbookAsync(sharer, path));
+                    share: () => ShareWorkbookAsync(sharer, path),
+                    discard: () => DeleteShareFolder(Path.GetDirectoryName(path)!));
                 return;
             }
 
+            FileSharer.BeginLifetime(path);
             await sharer.ShareAsync(path, MimeType(type), anchor);
             StatusMessage = note;
         }
@@ -921,7 +924,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private bool OpenWorkbook(IFileSharer sharer, string path)
     {
-        try { return sharer.Open(path, WorkbookMimeType); }
+        try
+        {
+            FileSharer.BeginLifetime(path);
+            return sharer.Open(path, WorkbookMimeType);
+        }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not open the spreadsheet");
@@ -931,7 +938,11 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
 
     private async Task ShareWorkbookAsync(IFileSharer sharer, string path)
     {
-        try { await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke()); }
+        try
+        {
+            FileSharer.BeginLifetime(path);
+            await sharer.ShareAsync(path, WorkbookMimeType, ShareAnchorResolver?.Invoke());
+        }
         catch (Exception ex)
         {
             _appLogger.Error(ex, "Mobile: could not open the share sheet");
@@ -968,7 +979,8 @@ public partial class LoggedSessionsMobileViewModel : ObservableObject
         {
             IsBusy = false;
             // Not over a message: that would hide what happened.
-            if (!saved && StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
+            if (saved) { SpreadsheetChoice.Discard(); }
+            else if (StatusMessage.Length == 0) { SpreadsheetChoice.ShowAgain(); }
         }
     }
 

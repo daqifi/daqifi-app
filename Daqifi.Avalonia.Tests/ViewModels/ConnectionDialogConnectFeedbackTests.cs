@@ -407,8 +407,10 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
 
         Assert.False(closeRequested);
         Assert.StartsWith("Could not connect to 'Refusing board'.", viewModel.Value.WiFiConnectError);
-        // A board that refuses is not one that stopped answering (#1262).
-        Assert.Contains("on the same network", viewModel.Value.WiFiConnectError);
+        // A refusal is an answer: the network works, and no other app is the cause. Nor is it a board that
+        // stopped answering (#1262).
+        Assert.Contains("The network works, but the address refused the connection.", viewModel.Value.WiFiConnectError);
+        Assert.DoesNotContain("other app", viewModel.Value.WiFiConnectError);
         Assert.DoesNotContain("off and then on", viewModel.Value.WiFiConnectError);
         Assert.Null(viewModel.Value.ConnectingText);
     }
@@ -507,7 +509,9 @@ public sealed class ConnectionDialogConnectFeedbackTests : IDisposable
     [InlineData("answers", "The device answered but did not send a status that the app can read. " +
                            "Connect again. If this occurs again, switch the device off and then on, " +
                            "wait 30 s, and connect again.")]
-    [InlineData("refuses", "Verify the device is powered on and reachable on this network.")]
+    // No app holds it and the network works, so neither is the thing to look at. The phone says the same.
+    [InlineData("refuses", "The network works, but the address refused the connection. The device can still be " +
+                           "starting, or it has a different address now. Wait 1 minute, scan again, and connect.")]
     public async Task Manual_wifi_names_the_step_for_how_the_board_failed(string boardKind, string expectedStep)
     {
         using var silent = new SilentLoopbackBoard();

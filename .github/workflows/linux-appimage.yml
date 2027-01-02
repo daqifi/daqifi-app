@@ -119,11 +119,12 @@ jobs:
       - name: Publish (self-contained, linux-x64)
         env:
           VERSION: ${{ steps.version.outputs.version }}
+          PUBLISHED: ${{ inputs.version != '' }}
         run: |
           set -euo pipefail
           dotnet publish Daqifi.Avalonia.Desktop/Daqifi.Avalonia.Desktop.csproj \
             -c Release -r linux-x64 --self-contained true --no-restore \
-            -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true \
+            -p:Version="${VERSION}" -p:ContinuousIntegrationBuild=true -p:DaqifiPublishedBuild="${PUBLISHED}" \
             -o "${RUNNER_TEMP}/publish"
           test -x "${RUNNER_TEMP}/publish/Daqifi.Avalonia.Desktop"
 
