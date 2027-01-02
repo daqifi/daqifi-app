@@ -2399,6 +2399,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
     /// <param name="progress">Optional progress reporter for transfer updates.</param>
     /// <param name="ct">Cancellation token.</param>
     /// <exception cref="InvalidOperationException">Thrown when streaming or SD logging is active.</exception>
+    /// <exception cref="NoSpaceForSdCardLogException">The log is larger than the free space.</exception>
     public async Task<SdCardDownloadResult> DownloadSdCardFileAsync(
         string fileName,
         IProgress<SdCardTransferProgress>? progress = null,
@@ -2407,13 +2408,36 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         using var sdOperation = TrackSdOperation();
 
         var coreDevice = GetConnectedCoreDevice(CoreDeviceForSd);
-        var download = await coreDevice.DownloadSdCardFileAsync(fileName, progress, ct);
-        if (IsSdCardListPartial)
-        {
-            SdCardPartialListing.EnsureComplete(_sdCardFiles, fileName, download);
-        }
+        SdCardTempFiles.EnsureSpaceFor(_sdCardFiles.FirstOrDefault(file =>
+            string.Equals(file.RelativePath, fileName, StringComparison.OrdinalIgnoreCase))?.SizeInBytes);
 
-        return download;
+        var path = SdCardTempFiles.NewLogPath(fileName);
+        try
+        {
+            SdCardDownloadResult download;
+            await using (var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, useAsync: true))
+            {
+                download = await coreDevice.DownloadSdCardFileAsync(fileName, file, progress, ct) with { FilePath = path };
+            }
+
+            if (IsSdCardListPartial)
+            {
+                SdCardPartialListing.EnsureComplete(_sdCardFiles, fileName, download);
+            }
+
+            return download;
+        }
+        catch
+        {
+            // The caller gets no result, so nothing else deletes the file.
+            try { File.Delete(path); }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                AppLogger.Warning($"Could not delete the temporary file '{path}': {ex.Message}");
+            }
+
+            throw;
+        }
     }
 
     /// <summary>

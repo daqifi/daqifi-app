@@ -560,6 +560,20 @@ public class SdCardFailureClassifierTests
         Assert.False(failure.IsCardUnavailable);
     }
 
+    [Theory]
+    [InlineData(false, "The log needs 3.9 GB, and the disk of this computer has 1.5 GB free. Nothing was downloaded. Make space on the disk, then import the file again.")]
+    [InlineData(true, "The log needs 3.9 GB, and this phone has 1.5 GB free. Nothing was downloaded. Make space on the phone, then import the file again.")]
+    public void A_log_that_has_no_space_says_how_much_it_needs(bool onPhone, string text)
+    {
+        var failure = SdCardFailureClassifier.Classify(new NoSpaceForSdCardLogException(4_187_593_114, 1_610_612_736), onPhone: onPhone);
+
+        Assert.Equal(text, failure.Guidance);
+        Assert.True(failure.IsExpectedDeviceCondition);
+        // Import All goes on: a smaller log can have enough space.
+        Assert.False(failure.IsStorageUnavailable);
+        Assert.False(failure.IsCardUnavailable);
+    }
+
     [Fact]
     public void Any_other_io_exception_keeps_the_default_arm()
     {
