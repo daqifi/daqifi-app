@@ -93,8 +93,9 @@ RECORD
   or open on a computer
 
 PRIVACY
-Your recordings stay on your iPhone or iPad, and in its own backup if you
-use one. There are no accounts, no ads and no tracking. When the app has an error, it sends a report to our
+Your recordings stay on your iPhone or iPad. Its backup may include them.
+Export the recordings you need before you remove the app or change your iPhone
+or iPad. There are no accounts, no ads and no tracking. When the app has an error, it sends a report to our
 error-reporting provider so we can find and fix the defect. A report
 carries a random ID for this installation and, if a DAQiFi device is
 connected, its model and firmware version. The app does not add your name,
@@ -111,7 +112,7 @@ at github.com/daqifi/daqifi-app.
 
 Questions or problems: daqifi.com/contact
 ```
-`1924 / 4000`
+`2003 / 4000`
 
 ### What changed from the Play copy
 
