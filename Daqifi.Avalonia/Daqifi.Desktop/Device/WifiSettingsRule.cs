@@ -1,4 +1,5 @@
 using System.Text;
+using Daqifi.Avalonia.Services;
 using Daqifi.Core.Communication.Producers;
 using Daqifi.Core.Device.Network;
 using Daqifi.Desktop.Common.Loggers;
@@ -110,7 +111,7 @@ public static class WifiSettingsRule
     }
 
     /// <summary>The message when the device did not take the settings for a reason the app cannot name.</summary>
-    public const string ApplyFailedText = "Failed to apply WiFi settings. See the application log for details.";
+    public const string ApplyFailedText = "Failed to apply WiFi settings. " + AppLogSaver.Hint;
 
     /// <summary>
     /// Checks the WiFi settings that <paramref name="device"/> holds, then sends them. Returns

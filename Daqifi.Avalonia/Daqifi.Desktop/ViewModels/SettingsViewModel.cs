@@ -1,4 +1,6 @@
 using CommunityToolkit.Mvvm.ComponentModel;
+using CommunityToolkit.Mvvm.Input;
+using Daqifi.Avalonia.Services;
 using Daqifi.Desktop.Models;
 
 namespace Daqifi.Desktop.ViewModels;
@@ -52,6 +54,10 @@ public partial class SettingsViewModel : ObservableObject
 
     /// <summary>Whether <see cref="RecoveryNotice"/> has anything to show. Drives its visibility.</summary>
     public bool HasRecoveryNotice => !string.IsNullOrEmpty(RecoveryNotice);
+
+    /// <summary>The desktop's way to the app log. The phone has "Share app logs".</summary>
+    [RelayCommand]
+    private static Task SaveAppLog() => AppLogSaver.SaveAsync();
 
     public string CsvDelimiter
     {

@@ -8,7 +8,7 @@ using System.Linq;
 namespace Daqifi.Avalonia.Services;
 
 /// <summary>
-/// Packs the app's own log for the share sheet (#1176): the current <c>DAQifiAppLog.log</c> and the
+/// Packs the app's own log for the share sheet of a phone (#1176) and for a file on a computer: the current <c>DAQifiAppLog.log</c> and the
 /// newest archive that NLog rolled out of it, in one zip, so support gets the lines from before a
 /// roll-over too.
 /// </summary>
@@ -54,11 +54,6 @@ public static class AppLogShare
     /// <paramref name="shareRoot"/>, after it deletes the shares that have expired, as the session
     /// share does (<see cref="FileSharer.DeleteExpiredShares"/>).
     /// </summary>
-    /// <remarks>
-    /// The logger can write while this reads: each log is opened for shared read and write, and the
-    /// zip gets the bytes that are there at that time. A log that goes before it is read (a roll-over)
-    /// is left out.
-    /// </remarks>
     /// <returns>The zip's path, or null when there is no log to share.</returns>
     internal static string? WriteShareFile(string logDirectory, string shareRoot, DateTime now)
     {
@@ -69,30 +64,11 @@ public static class AppLogShare
 
         var directory = Path.Combine(shareRoot, Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
-        var stamp = now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        var path = Path.Combine(directory, $"DAQiFi-app-log-{stamp}.zip");
-        var added = 0;
-        using (var zip = ZipFile.Open(path, ZipArchiveMode.Create))
+        var path = Path.Combine(directory, FileName(now) + ".zip");
+        int added;
+        using (var file = File.Create(path))
         {
-            foreach (var log in logs)
-            {
-                FileStream source;
-                try
-                {
-                    source = new FileStream(log.FullName, FileMode.Open, FileAccess.Read,
-                        FileShare.ReadWrite | FileShare.Delete);
-                }
-                catch (FileNotFoundException) { continue; }
-
-                using (source)
-                {
-                    var entry = zip.CreateEntry(log.Name, CompressionLevel.Optimal);
-                    entry.LastWriteTime = log.LastWriteTime;
-                    using var target = entry.Open();
-                    source.CopyTo(target);
-                }
-                added++;
-            }
+            added = Pack(logs, file);
         }
 
         if (added > 0) { return path; }
@@ -101,5 +77,43 @@ public static class AppLogShare
         try { Directory.Delete(directory, recursive: true); }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* the expiry deletes it */ }
         return null;
+    }
+
+    /// <summary>The name of the zip, without its extension.</summary>
+    internal static string FileName(DateTime now) =>
+        "DAQiFi-app-log-" + now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Writes <paramref name="logs"/> into a zip on <paramref name="target"/>, which stays open. Returns how many it holds.
+    /// </summary>
+    /// <remarks>
+    /// The logger can write while this reads: each log is opened for shared read and write, and the
+    /// zip gets the bytes that are there at that time. A log that goes before it is read (a roll-over)
+    /// is left out.
+    /// </remarks>
+    internal static int Pack(IReadOnlyList<FileInfo> logs, Stream target)
+    {
+        var added = 0;
+        using var zip = new ZipArchive(target, ZipArchiveMode.Create, leaveOpen: true);
+        foreach (var log in logs)
+        {
+            FileStream source;
+            try
+            {
+                source = new FileStream(log.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete);
+            }
+            catch (FileNotFoundException) { continue; }
+
+            using (source)
+            {
+                var entry = zip.CreateEntry(log.Name, CompressionLevel.Optimal);
+                entry.LastWriteTime = log.LastWriteTime;
+                using var packed = entry.Open();
+                source.CopyTo(packed);
+            }
+            added++;
+        }
+        return added;
     }
 }
