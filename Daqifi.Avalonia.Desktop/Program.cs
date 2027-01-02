@@ -51,6 +51,7 @@ internal static class Program
         }
 
         LeaveInstallFolder();
+        if (OperatingSystem.IsWindows()) { AnswerTheProxyOfWindows(); }
         Daqifi.Desktop.App.ReportCrashes();
 
         if (OperatingSystem.IsMacOS()) { MacDisplay.WaitUntilOn(); }
@@ -124,6 +125,18 @@ internal static class Program
         catch (Exception ex)
         {
             System.Diagnostics.Trace.WriteLine($"Working directory not changed: {ex}");
+        }
+    }
+
+    private static void AnswerTheProxyOfWindows()
+    {
+        try
+        {
+            WindowsProxy.AnswerWithTheSignIn(() => HttpClient.DefaultProxy, Environment.GetEnvironmentVariable);
+        }
+        catch (Exception ex)
+        {
+            System.Diagnostics.Trace.WriteLine($"Proxy sign-in not set: {ex}");
         }
     }
 
