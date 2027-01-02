@@ -400,7 +400,7 @@ jobs:
       # and what this repo got before the release environment existed.
       - name: Sign in to Azure
         if: env.SIGN_METADATA != ''
-        uses: azure/login@514eba5804f0f7e4d1ff10eb33856fe14bc5f3f2 # v2.3.2
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
         with:
           client-id: ${{ secrets.AZURE_CLIENT_ID }}
           tenant-id: ${{ secrets.AZURE_TENANT_ID }}
