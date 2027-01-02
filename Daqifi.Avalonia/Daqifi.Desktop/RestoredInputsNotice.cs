@@ -18,7 +18,7 @@ namespace Daqifi.Desktop;
 /// </remarks>
 public sealed partial class RestoredInputsNotice : ObservableObject
 {
-    private sealed record Restored(IStreamingDevice Device, List<IChannel> On, List<INotifyPropertyChanged> Watched)
+    private sealed record Restored(IStreamingDevice Device, List<IChannel> On, List<INotifyPropertyChanged> Watched, Action StartClean)
     {
         /// <summary>The inputs of <see cref="On"/> that Core has turned on. It can hold them back after a connect.</summary>
         public HashSet<IChannel> Landed { get; } = new(On.Where(c => c.IsActive), ReferenceEqualityComparer.Instance);
@@ -60,10 +60,11 @@ public sealed partial class RestoredInputsNotice : ObservableObject
     public bool IsShown => _restored.Count > 0;
 
     /// <summary>A connect turns on <paramref name="channels"/> of <paramref name="device"/> again. Call it before it does.</summary>
-    internal void Add(IStreamingDevice device, IEnumerable<IChannel> channels)
+    /// <param name="startClean">What <see cref="StartClean"/> does besides turning the inputs off.</param>
+    internal void Add(IStreamingDevice device, IEnumerable<IChannel> channels, Action startClean)
     {
         Drop(r => ReferenceEquals(r.Device, device));
-        var restored = new Restored(device, channels.ToList(), device.DataChannels.ToList().OfType<INotifyPropertyChanged>().ToList());
+        var restored = new Restored(device, channels.ToList(), device.DataChannels.ToList().OfType<INotifyPropertyChanged>().ToList(), startClean);
         if (restored.On.Count > 0)
         {
             _restored.Add(restored);
@@ -85,18 +86,22 @@ public sealed partial class RestoredInputsNotice : ObservableObject
         if (Drop(_ => true)) { Announce(); }
     }
 
-    /// <summary>Turns off every input of the boards that the notice is about.</summary>
+    /// <summary>
+    /// Turns off every input of the boards that the notice is about, and gives back the rate that the user chose
+    /// when the inputs brought the rate of a profile.
+    /// </summary>
     [RelayCommand]
     internal void StartClean()
     {
-        var devices = _restored.ConvertAll(r => r.Device);
+        var devices = _restored.ConvertAll(r => (r.Device, r.StartClean));
         Dismiss();
-        foreach (var device in devices)
+        foreach (var (device, startClean) in devices)
         {
             // It refuses a change while it streams, and the logger must keep what it streams.
             if (device is AbstractStreamingDevice { IsStreaming: true }) { continue; }
 
             ProfilesPaneViewModel.ClearDevice(device);
+            startClean();
             AppLogger.Instance.AddBreadcrumb("ui", $"Start clean: every input of {device.LogName()} is off");
         }
     }

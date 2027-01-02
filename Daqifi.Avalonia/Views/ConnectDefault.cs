@@ -74,7 +74,7 @@ internal sealed class ConnectDefault(
         if (channelSets.Recall(device.DeviceSerialNo) is { } remembered)
         {
             wanted = device.DataChannels.ToList().Where(c => remembered.Contains((c.Type, c.Index))).ToList();
-            if (channelSets.IsFromEarlierRun(device.DeviceSerialNo)) { channelSets.Restored.Add(device, wanted); }
+            channelSets.BringBack(device, wanted);
             AppLogger.Instance.AddBreadcrumb(
                 "device", $"Connect default: {wanted.Count} channel(s) of {PrivateDetails.InMessage(device.ShortLabel)} again, the set it had when it was last used");
         }
