@@ -1,32 +1,22 @@
 print(sh('install','-r','kept/app.apk',t=200)[-80:])
-start(20); tap(r"(?i)^don.t allow"); sh('shell','am force-stop '+P); start(12)
-def logged(): start(4); tap('^Logged Data$',wait=4)
-def msgs(): print([t for t,b,a in nodes() if re.search('(?i)export|saved|no app|could not|ready|spreadsheet',t)])
-tap('^Try the demo$',wait=8); tap('^Start recording$',wait=8); tap('^Stop recording, keep',wait=3)
+start(20); tap(r"^Allow$",wait=3)
+def connect(ip,wait=12):
+    e=[b for t,b,a in nodes() if a.get('class','').endswith('EditText')]; b=e[0]; xy((b[0]+b[2])//2,(b[1]+b[3])//2)
+    typ(ip); key('BACK'); tap('^Connect$',wait=wait)
+def shade(name): sh('shell','cmd statusbar expand-notifications'); time.sleep(3); look(name); sh('shell','cmd statusbar collapse'); time.sleep(2)
+connect('10.0.2.2')
+tap('^None$',wait=1); tap('^AI0$',wait=1); tap('^Start streaming$',wait=6)
+tap('^Alarms$',wait=4); tap('^Add an alarm$',wait=4)
+e=[b for t,b,a in nodes() if a.get('class','').endswith('EditText') and b[1]>1100]; b=e[0]; xy((b[0]+b[2])//2,(b[1]+b[3])//2); typ('1'); tap('^Save$',wait=5); key('BACK') if not find('NOTIFICATION$') else None
+tap('^NOTIFICATION$',wait=5); look('alarm-notification')
 #--
-tap('^Alarms$',wait=4); tap('^Add an alarm$',wait=4); shot('editor')
-e=[b for t,b,a in nodes() if a.get('class','').endswith('EditText') and b[1]>1100]; print(e)
-b=e[0]; xy((b[0]+b[2])//2,(b[1]+b[3])//2); shot('keyboard'); typ('2'); shot('typed'); tap('^Save$',wait=5); look('alarm-saved')
+start(3); tap('^Start recording$',wait=4); sh('shell','input keyevent HOME'); time.sleep(25); shade('shade')
 #--
-r=[x for x in find('(?i)notif') if x[1][1]>900]; print(r)
-if r: b=r[-1][1]; xy((b[0]+b[2])//2,(b[1]+b[3])//2,5); look('notification-on')
-tap(r"(?i)^don.t allow",wait=4); look('refused-again')
+start(4); look('back-recording')
+# the board loses its power during the recording
+subprocess.run(['pkill','-f','HeadlessBench.dll --board']); time.sleep(8); look('board-gone'); time.sleep(30); look('board-gone-later')
 #--
-if r: xy((b[0]+b[2])//2,(b[1]+b[3])//2,5); look('notification-on-2')
+sh('shell','svc wifi disable'); time.sleep(5); look('wifi-off',False); start(4)
+tap('^Disconnect$',wait=4); tap('^Scan for devices$',wait=3); shot('scan-mobile-data'); time.sleep(35); look('scan-mobile-data-only')
 #--
-sh('shell','am start -a android.settings.APP_NOTIFICATION_SETTINGS --es android.provider.extra.APP_PACKAGE '+P); time.sleep(4); tap('^All DAQiFi notifications',wait=4); look('android-allowed')
-start(5); look('back')
-r=[x for x in find('(?i)notif') if x[1][1]>900]
-if r: b=r[-1][1]; xy((b[0]+b[2])//2,(b[1]+b[3])//2,6); look('notification-on-3')
-sh('shell','input keyevent HOME'); time.sleep(15); sh('shell','cmd statusbar expand-notifications'); time.sleep(3); look('shade'); sh('shell','cmd statusbar collapse')
-#--
-start(5); tap('^Stop streaming$',wait=4)
-logged(); tap('^Export$',wait=5); tap('^SAVE$',wait=6); msgs()
-#--
-logged(); tap('^Export$',wait=5); tap('^SAVE$',wait=6); msgs()
-#--
-logged(); tap('^Open in spreadsheet$',wait=6); tap('^OPEN IN AN APP$',wait=8); look('open-in-app')
-#--
-# on its side, and a large font
-start(4); sh('shell','settings put system accelerometer_rotation 0; settings put system user_rotation 1'); time.sleep(5); shot('side-logged'); tap('^Live Graph$',wait=3); shot('side-live')
-sh('shell','settings put system user_rotation 0; settings put system font_scale 1.3'); time.sleep(6); shot('large-text')
+sh('shell','dumpsys notification --noredact | grep -iE "android.title|android.text=" '); 
