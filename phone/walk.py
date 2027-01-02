@@ -18,7 +18,7 @@ def log(s): print(time.strftime('%H:%M:%S'),s,flush=True)
 def shot(name):
     global n; n+=1
     open('s.png','wb').write(sh('exec-out','screencap','-p',raw=True))
-    subprocess.run(['convert','s.png','-resize','420x','-quality','55','s.jpg'])
+    subprocess.run(['convert','s.png','-resize',"330x",'-quality','55','s.jpg'])
     print(f'@@{n:02d}-{name} '+base64.b64encode(open('s.jpg','rb').read()).decode(),flush=True)
 KNOWN=set()
 def look(name, pic=True):
