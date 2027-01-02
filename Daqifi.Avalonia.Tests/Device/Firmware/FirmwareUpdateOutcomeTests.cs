@@ -1089,7 +1089,7 @@ public class FirmwareUpdateOutcomeTests : IDisposable
     /// </summary>
     [Theory]
     [InlineData(Pic32FlashCondition.ProgrammedNotConfirmed, "The new firmware was already installed")]
-    [InlineData(Pic32FlashCondition.NotChanged, "power-cycle")]
+    [InlineData(Pic32FlashCondition.NotChanged, CoreFlashFailures.RestartText)]
     [InlineData(Pic32FlashCondition.CleanBootloader, "has no firmware")]
     [InlineData(Pic32FlashCondition.PossiblyHalfFlashed, "incomplete")]
     public async Task A_canceled_update_says_what_is_on_the_device(Pic32FlashCondition condition, string expected)

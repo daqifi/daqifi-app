@@ -95,7 +95,7 @@ public static class SdCardFailureClassifier
     /// serves no data; only a power cycle clears it (firmware issue daqifi-nyquist-firmware#567).
     /// </summary>
     internal const string POWER_CYCLE_GUIDANCE =
-        "The device's SD card subsystem is not responding. Power-cycle the device and try again.";
+        "The SD card in the device does not respond. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Guidance for a transfer that delivered nothing at all for one file. Core cannot always tell
@@ -107,7 +107,7 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string EMPTY_TRANSFER_GUIDANCE =
         "The device sent no data for this file, which may simply be an empty log. If every file " +
-        "fails the same way, power-cycle the device and try again.";
+        "fails the same way, the device needs a restart. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Guidance for a transfer that stopped part-way. Distinct from
@@ -117,7 +117,7 @@ public static class SdCardFailureClassifier
     /// </summary>
     internal const string INCOMPLETE_TRANSFER_GUIDANCE =
         "The device stopped sending this file before it was complete. Try this file on its own; " +
-        "if every file fails the same way, power-cycle the device and try again.";
+        "if every file fails the same way, the device needs a restart. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Guidance for a file the device could not finish reading off its own card. Distinct from

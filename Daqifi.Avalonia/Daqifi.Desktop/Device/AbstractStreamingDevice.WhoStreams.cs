@@ -32,10 +32,13 @@ public abstract partial class AbstractStreamingDevice
         + "Let that end, or stop it in that program, then start again. If no other program uses the device, "
         + "disconnect it here and connect it again.";
 
-    /// <summary>Why a start was refused: <see cref="DeviceStreamOwner.Unknown"/>.</summary>
+    /// <summary>
+    /// Why a start was refused: <see cref="DeviceStreamOwner.Unknown"/>. Each start asks the board again, and mostly it
+    /// answers then: one answer was lost in 174 recordings over WiFi, and the next start worked.
+    /// </summary>
     internal const string StartRefusedWithoutAnswer =
-        "The device did not say whether another program uses it, so the app did not start it. If no other "
-        + "program uses the device, disconnect it here and connect it again.";
+        "The device did not say whether another program uses it, so the app did not start it. "
+        + "Start again. If that fails too and no other program uses the device, disconnect it here and connect it again.";
 
     /// <summary>
     /// Ends with the connection. Core's disconnect waits for a running question, so without this a

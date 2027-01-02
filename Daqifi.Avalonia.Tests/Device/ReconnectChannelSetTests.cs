@@ -273,6 +273,47 @@ public sealed class ReconnectChannelSetTests : IDisposable
     }
 
     /// <summary>
+    /// The profile of a setup is not active after a restart, but its inputs are on again. They come back at its rate,
+    /// not at the rate the user chose for other work, until the user chooses a rate.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, null, 1000)]
+    [InlineData(1, null, 1)]
+    [InlineData(1000, 250, 250)]
+    [InlineData(null, null, 50)]
+    public async Task The_inputs_of_an_earlier_run_come_back_at_the_rate_they_ran_at(int? profile, int? chosenLater, int expected)
+    {
+        var file = SettingsFile();
+        var settings = new DaqifiSettings(file);
+        settings.RememberStreamingFrequency("SN-RATE", 50);
+        var firstRun = NewRun(settings);
+        var first = Board("SN-RATE");
+        await Connect(firstRun, first);
+        if (profile is { } rate) { firstRun.NoteProfileRate(first, rate); }
+        Select(first, _subscribed.Add, "AI0");
+        firstRun.RememberRunningChannelSet(first); // START. The app then ends, and no board leaves.
+        if (chosenLater is { } chosen) { settings.RememberStreamingFrequency("SN-RATE", chosen); }
+
+        // A third run too: the second one starts the restored inputs as they are.
+        for (var run = 2; run <= 3; run++)
+        {
+            var again = Board("SN-RATE");
+            var manager = NewRun(new DaqifiSettings(file));
+            await Connect(manager, again);
+
+            Assert.Equal(["AI0"], ActiveNames(again));
+            Assert.Equal(expected, again.StreamingFrequency);
+            manager.RememberRunningChannelSet(again);
+
+            // The cable is pulled and put back.
+            UserDisconnect(manager, again);
+            var back = Board("SN-RATE");
+            await Connect(manager, back);
+            Assert.Equal(expected, back.StreamingFrequency);
+        }
+    }
+
+    /// <summary>
     /// The notice about the inputs of an earlier run goes away when the user changes an input, when the
     /// board starts a run and when it leaves. A connect in the same run shows none.
     /// </summary>
@@ -317,6 +358,10 @@ public sealed class ReconnectChannelSetTests : IDisposable
     {
         Daqifi.Desktop.App.InitializeMobile(); // the logger that the inputs leave
         var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberStreamingFrequency("SN-CLEAN-1", 50);
+        settings.RememberStreamingFrequency("SN-CLEAN-2", 50);
+        settings.NoteProfileRate("SN-CLEAN-1", 1000);
+        settings.NoteProfileRate("SN-CLEAN-2", 1000);
         settings.RememberChannelSet("SN-CLEAN-1", [(ChannelType.Analog, 0), (ChannelType.Analog, 3)]);
         settings.RememberChannelSet("SN-CLEAN-2", [(ChannelType.Analog, 5)]);
         var manager = NewRun(settings);
@@ -325,10 +370,15 @@ public sealed class ReconnectChannelSetTests : IDisposable
         await Connect(manager, second);
         Assert.Equal("3 inputs from last time are on again, on 2 devices.", manager.ChannelSets.Restored.Text);
 
+        Assert.Equal((1000, 1000), (first.StreamingFrequency, second.StreamingFrequency));
+        // What the rate control does for a pick, here of the rate that came back.
+        settings.RememberStreamingFrequency("SN-CLEAN-2", 1000);
+
         manager.ChannelSets.Restored.StartClean();
 
         Assert.Empty(ActiveNames(first));
         Assert.Empty(ActiveNames(second));
+        Assert.Equal((50, 1000), (first.StreamingFrequency, second.StreamingFrequency));
         Assert.False(manager.ChannelSets.Restored.IsShown);
     }
 
@@ -348,6 +398,19 @@ public sealed class ReconnectChannelSetTests : IDisposable
         await Connect(NewRun(new DaqifiSettings(file)), again);
 
         Assert.Equal(["AI2"], ActiveNames(again));
+    }
+
+    /// <summary>A run with outputs only says nothing about the inputs, so the ones of last time stay.</summary>
+    [Fact]
+    public void A_run_with_no_input_keeps_the_inputs_of_last_time()
+    {
+        var settings = new DaqifiSettings(SettingsFile());
+        settings.RememberChannelSet("SN-878-OUTPUTS", [(ChannelType.Analog, 2)]);
+        var manager = NewRun(settings);
+
+        manager.RememberRunningChannelSet(Board("SN-878-OUTPUTS"));
+
+        Assert.Equal([(ChannelType.Analog, 2)], manager.ChannelSets.Recall("SN-878-OUTPUTS"));
     }
 
     /// <summary>A start records the set of that moment; the departure still records the last one.</summary>
@@ -561,6 +624,7 @@ public sealed class ReconnectChannelSetTests : IDisposable
             first.RemoveAllChannels();
             Select(first, subscribe, "AI0", "AI2");
             manager.RememberChannelSet(first);
+            Assert.Equal(first.StreamingFrequency, DaqifiSettings.Instance.RememberedProfileRate("SN-878-PROFILE"));
             manager.ReleaseChannels(first);
             manager.Disconnect(first);
             connected = null;

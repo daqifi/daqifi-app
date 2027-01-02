@@ -146,7 +146,9 @@ public sealed class CursorTests
         };
         var lines = new List<CursorSource> { Source(0), Source(1) };
         var dragEnds = new TaskCompletionSource();
-        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true, Settled = dragEnds.Task.WaitAsync };
+        var cursors = new CursorsViewModel(() => lines, secondsPerUnit: 0.001, posted.Enqueue) { IsOn = true, Settled = Settled };
+        // As Task.Delay does: WaitAsync alone takes no notice of a cancelled token once the drag has ended.
+        Task Settled(CancellationToken token) => token.IsCancellationRequested ? Task.FromCanceled(token) : dragEnds.Task.WaitAsync(token);
         cursors.Place(0, 900);
         cursors.Measure();
         Assert.Equal(("≈7.000 V", "≈10.00 V", true), (cursors.Rows[1].Mean, cursors.Rows[1].Rms, cursors.IsReading));
@@ -175,10 +177,14 @@ public sealed class CursorTests
         cursors.Move(isB: true, 900);
         cursors.Measure();
         await cursors.Work.WaitAsync(TimeSpan.FromSeconds(10));
+        // Taken out here: the read of the next place can be ready at once.
+        Action[] late = [.. posted];
+        posted.Clear();
         cursors.Move(isB: true, 310);
         cursors.Measure();
         Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
-        while (posted.TryDequeue(out var late)) { late(); }
+        Assert.NotEmpty(late);
+        Array.ForEach(late, show => show());
         Assert.Equal("≈7.000 V", cursors.Rows[0].Mean);
         await Finish();
         Assert.Equal("2.636 V", cursors.Rows[0].Mean);

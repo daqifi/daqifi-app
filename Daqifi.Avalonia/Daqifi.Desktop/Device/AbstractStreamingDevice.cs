@@ -3601,7 +3601,7 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
 
     /// <summary>What the user reads when the device refused to restart, or was busy.</summary>
     internal const string RebootRefused =
-        "The device did not reboot. Try again. If that does not help, switch the device off and on.";
+        "The device did not reboot. Try again. If that does not help, restart it by hand. " + DeviceRestart.Steps;
 
     /// <summary>
     /// Powers the device's acquisition subsystem on. Each start sends it, on the desktop and on the
