@@ -30,10 +30,10 @@ jobs:
           ls -la ../kept
       - id: kept2
         uses: actions/cache@v4
-        with: { path: kept2, key: phone-1906-4f34bdd5 }
+        with: { path: kept2, key: phone-1907-f86fd646 }
       - if: steps.kept2.outputs.cache-hit != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with: { ref: 4f34bdd5e9536f2b8e6f0acf796de865bd1724c0, path: app2 }
+        with: { ref: f86fd646bc342f56267b1fead298825f8f197c32, path: app2 }
       - name: Build the corrected package
         if: steps.kept2.outputs.cache-hit != 'true'
         run: |
