@@ -113,7 +113,9 @@ public sealed class SingleStreamDecodeTests : IDisposable
     [Fact]
     public void A_leftover_frame_at_a_restart_is_still_kept_out()
     {
-        var harness = Harness();
+        // Firmware that latches a frame: Core then decides by the counter alone. For newer firmware it also
+        // measures the time since the last frame, and a test computer that pauses for a second changed the result.
+        var harness = Harness(firmware: "3.5.0");
         var channel = harness.EnableAnalog(0);
         harness.Device.InitializeStreaming();
         var last = FeedFrames(harness, CoreDecodingHarness.FirstCounter, 10);
