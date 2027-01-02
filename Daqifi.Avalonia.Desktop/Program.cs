@@ -128,16 +128,11 @@ internal static class Program
         }
     }
 
-    /// <summary>
-    /// The proxy of a company can ask who the user is. A browser answers with the Windows sign-in, .NET answers
-    /// nothing unless told to, and each update check and firmware download failed with "407". Only the proxy in the
-    /// Windows settings gets the answer, and only when it asks by NTLM or Negotiate, which never send the password.
-    /// </summary>
     private static void AnswerTheProxyOfWindows()
     {
         try
         {
-            HttpClient.DefaultProxy.Credentials = System.Net.CredentialCache.DefaultCredentials;
+            WindowsProxy.AnswerWithTheSignIn(() => HttpClient.DefaultProxy, Environment.GetEnvironmentVariable);
         }
         catch (Exception ex)
         {
