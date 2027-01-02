@@ -509,7 +509,7 @@ public partial class MobileMainView : UserControl
     /// <summary>Opens the DAQiFi support page via the platform launcher (the
     /// desktop top bar's help button; Process.Start on desktop → LaunchUriAsync
     /// cross-platform).</summary>
-    private void OnHelp(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.SupportUri.AbsoluteUri, this);
+    private void OnHelp(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.GuideUri.AbsoluteUri, this);
 
     private void OnPrivacyPolicy(object? sender, RoutedEventArgs e) => _ = WebLink.OpenAsync(MobileAboutViewModel.PrivacyPolicyUri.AbsoluteUri, this);
 

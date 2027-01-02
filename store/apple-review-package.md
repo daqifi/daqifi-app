@@ -96,7 +96,7 @@ This is the expected behavior and not a defect:
 - A scan stops after 30 seconds with "No DAQiFi device found on this WiFi network."
 - Channels shows "No device connected".
 - On a new installation, Logged Data and Profiles are empty. Sessions and profiles that were saved earlier stay available without a device, and a saved session can be exported.
-- Settings (CSV delimiter), Notifications and Help (opens daqifi.com/support) work.
+- Settings (CSV delimiter), Notifications and Help (opens the user guide on github.com) work.
 
 NETWORK USE
 The app uses the multicast networking entitlement only to find devices. While the user scans, it sends a short UDP broadcast query to port 30303 on the local subnet, and repeats it about every 4.5 seconds. A scan stops after 30 seconds, when the user taps Stop, when the app connects, or when the app goes to the background. All other device traffic is unicast TCP to the device that the user selected (port 9760 by default).
