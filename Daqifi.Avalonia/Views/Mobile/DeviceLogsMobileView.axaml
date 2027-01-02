@@ -279,8 +279,12 @@
                      FontSize="{DynamicResource FontSizeCaption}" Foreground="{DynamicResource TextPrimary}" />
         </Border>
 
-        <!-- File list (desktop DataGrid → touch list rows with mono name + chips). -->
+        <!-- File list (desktop DataGrid → touch list rows with mono name + chips). Virtual, as the list
+             of recordings (#1409): with all rows, a card with 500 logs stopped the page for seconds. -->
         <ItemsControl x:Name="FileRows" ItemsSource="{Binding DeviceFiles}" IsVisible="{Binding HasFiles}">
+          <ItemsControl.ItemsPanel>
+            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+          </ItemsControl.ItemsPanel>
           <ItemsControl.ItemTemplate>
             <DataTemplate>
               <Border Classes="listRow">
