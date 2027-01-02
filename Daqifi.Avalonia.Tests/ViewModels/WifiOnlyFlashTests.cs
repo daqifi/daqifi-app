@@ -25,7 +25,7 @@ namespace Daqifi.Avalonia.Tests.ViewModels;
 public sealed class WifiOnlyFlashTests : IDisposable
 {
     private const string FailedText =
-        "WiFi firmware flash failed. Disconnect the device, ensure power is cycled, and try again.";
+        "WiFi firmware flash failed. " + CoreFlashFailures.RestartText + " After that, start the update again.";
 
     private readonly TestUiThread _ui = new() { IsThisThread = true };
     private readonly RecordingDialogs _dialogs = new();
