@@ -1,5 +1,8 @@
+using Daqifi.Avalonia.Tests.Device;
+using Daqifi.Avalonia.Views.Mobile;
 using Daqifi.Desktop.Common.Loggers;
 using Daqifi.Desktop.Device.SerialDevice;
+using AnalogChannel = Daqifi.Desktop.Channel.AnalogChannel;
 using Xunit;
 
 namespace Daqifi.Avalonia.Tests.Loggers;
@@ -42,10 +45,11 @@ public class PrivateDetailsTests
         PrivateDetails.Hide("Zqpump", "<device>");
         PrivateDetails.Hide("Zqpump north (2)", "<device>");
         PrivateDetails.Hide("a", "<device>");
+        PrivateDetails.Hide("Lqz", "<device>"); // short: only as the user wrote it
 
         Assert.Equal(
-            "Connection lost: <device>. <device> and Zqpumps stay a word.",
-            PrivateDetails.Remove("Connection lost: Zqpump north (2). zqpump and Zqpumps stay a word."));
+            "Connection lost: <device>. <device> and Zqpumps stay a word. <device>, lqz.",
+            PrivateDetails.Remove("Connection lost: Zqpump north (2). zqpump and Zqpumps stay a word. Lqz, lqz."));
     }
 
     /// <summary>The connected device gives its name and serial number; neither leaves the computer after that.</summary>
@@ -56,6 +60,38 @@ public class PrivateDetailsTests
 
         Assert.Equal(
             "Lost <device> (<serial>)", PrivateDetails.Remove("Lost Qzx kiln (SN-QZX-71)"));
+    }
+
+    [Fact]
+    public void An_input_hides_the_name_that_the_user_gave_it()
+    {
+        var input = new AnalogChannel(new RecordingStreamingDevice(), new Daqifi.Core.Channel.AnalogChannel(3)) { Name = "Patient 832 pulse" };
+        input.Name = ""; // back to the name on the board, which explains a failure
+
+        Assert.Equal("Channel <channel>, channel AI3", PrivateDetails.Remove($"Channel Patient 832 pulse, channel {input.Name}"));
+    }
+
+    /// <summary>The export on the phone gets names, not paths, and an exception of the phone can name the file without its type.</summary>
+    [Fact]
+    public async Task An_export_that_fails_names_neither_the_file_nor_the_folder()
+    {
+        var log = new RecordingAppLogger();
+        var writer = new StorageExportWriter(log);
+        var folder = new RefusingFolder("Qzq ward");
+
+        Assert.Null(await writer.WriteNewAsync(folder, "Qzq Miller.csv", path => { File.WriteAllText(path, "x"); return true; }));
+
+        var line = Assert.Single(log.Errors);
+        Assert.Equal("Export: could not create the .csv file in the folder", line);
+        Assert.Equal("No <file> in <folder>", PrivateDetails.Remove(Assert.Single(log.ErrorExceptions).Message));
+    }
+
+    private sealed class RefusingFolder(string name) : StorageExportWriter.IExportFolder
+    {
+        public string Name => name;
+        public Task<bool> ContainsAsync(string file) => Task.FromResult(false);
+        public Task<StorageExportWriter.IExportFile?> CreateNewFileAsync(string file) =>
+            throw new IOException($"No {Path.GetFileNameWithoutExtension(file)} in {name}");
     }
 
     [Theory]

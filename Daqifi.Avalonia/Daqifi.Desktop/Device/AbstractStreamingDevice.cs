@@ -415,6 +415,8 @@ public abstract partial class AbstractStreamingDevice : ObservableObject, IStrea
         // Before the first message about this device can go into an error report.
         if (e.PropertyName is nameof(DeviceSerialNo)) { PrivateDetails.Hide(DeviceSerialNo, "<serial>"); }
         if (e.PropertyName is nameof(FriendlyName)) { PrivateDetails.Hide(FriendlyName, "<device>"); }
+        // The name or the model, with the end of the serial number.
+        if (e.PropertyName is nameof(ShortLabel) && !string.IsNullOrEmpty(DeviceSerialNo)) { PrivateDetails.Hide(ShortLabel, "<device>"); }
 
         if (e.PropertyName is nameof(FriendlyName) or nameof(DeviceType) or nameof(DevicePartNumber)
             or nameof(DeviceSerialNo) or nameof(DisplayIdentifier) or nameof(DeviceDisplayName) or nameof(Name)

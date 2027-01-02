@@ -325,6 +325,23 @@ public class SentryAccountNameRedactionTests
 
     #region Not over-redacting
 
+    /// <summary>The names that a user chose, in the app's message and in the text of the exception. Codex found the first two (PR 1883).</summary>
+    [Theory]
+    [InlineData("/Volumes/Lab/daqifi-SecretClient.csv", "SecretClient", "<folder>/<file>.csv")]
+    [InlineData("DAQPatient832.csv", "Patient832", "<file>.csv")]
+    [InlineData("/Volumes/Lab drive/Visit of Jane/day 2.data", "Jane", "<folder>")]
+    [InlineData("C:\\Jane's tests\\run, second.csv", "Jane", "<folder>/<file>.csv")]
+    public void A_name_that_the_user_chose_is_in_no_part_of_the_report(string path, string secret, string stays)
+    {
+        var captured = CaptureAsErrorWould(
+            new IOException($"Could not write '{path}' again."),
+            $"Export: could not put back {path}");
+
+        Assert.Equal($"Could not write '{stays}' again.", Assert.Single(captured.ExceptionValues));
+        Assert.Equal($"Export: could not put back {stays}", captured.Extra("message"));
+        Assert.DoesNotContain(secret, captured.Raw, StringComparison.OrdinalIgnoreCase);
+    }
+
     /// <summary>
     /// A message with no path in it must arrive byte-for-byte. The device friendly names, serial
     /// numbers and channel names that most <c>Error</c> messages carry are the reason an event is

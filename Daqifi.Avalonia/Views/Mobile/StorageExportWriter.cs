@@ -74,7 +74,7 @@ internal sealed class StorageExportWriter
     private readonly IAppLogger _logger;
     private readonly string _stagingDirectory;
 
-    /// <param name="logger">Receives every failure, with the destination's name.</param>
+    /// <param name="logger">Receives every failure, without the destination's name: an error goes into a report.</param>
     /// <param name="stagingDirectory">Where the CSV is written before it is copied. The app's own
     /// temp directory by default (the cache directory on Android), never the destination.</param>
     internal StorageExportWriter(IAppLogger logger, string? stagingDirectory = null)
@@ -102,6 +102,7 @@ internal sealed class StorageExportWriter
     internal async Task<ReplaceOutcome> WriteAsync(IExportFile destination, Func<string, bool> exportToPath,
         CancellationToken cancellationToken = default)
     {
+        PrivateDetails.HideFile(destination.Name);
         var staging = NewStagingPath();
         string? backup = null;
         var keepBackup = false;
@@ -137,7 +138,7 @@ internal sealed class StorageExportWriter
 
             keepBackup = true;
             _logger.Error(
-                $"Export: could not put back the earlier content of '{destination.Name}'. It is kept in '{backup}'.");
+                $"Export: could not put back the earlier content of the {PrivateDetails.TypeOf(destination.Name)} file. It is kept in '{backup}'.");
             return ReplaceOutcome.EarlierContentLost;
         }
         finally
@@ -166,7 +167,7 @@ internal sealed class StorageExportWriter
         catch (Exception ex)
         {
             // Unknown, so read it to find out.
-            _logger.Warning(ex, $"Export: could not read the size of '{destination.Name}'");
+            _logger.Warning(ex, $"Export: could not read the size of the {PrivateDetails.TypeOf(destination.Name)} file");
         }
 
         if (size == 0)
@@ -193,7 +194,7 @@ internal sealed class StorageExportWriter
             // Any failure, "not found" included: only a size known to be 0 or a backup that was read
             // proves there is nothing to lose, so anything else is refused. A provider can report a
             // size it cannot read, or no size at all for a file that holds content.
-            LogStop(ex, $"Export: could not read the earlier content of '{destination.Name}', so it was not replaced", cancellationToken);
+            LogStop(ex, $"Export: could not read the earlier content of the {PrivateDetails.TypeOf(destination.Name)} file, so it was not replaced", cancellationToken);
             DeleteStaging(path);
             return (false, null);
         }
@@ -214,12 +215,12 @@ internal sealed class StorageExportWriter
         try
         {
             await Task.Run(() => WriteFileIntoAsync(backup, destination, CancellationToken.None)).ConfigureAwait(false);
-            _logger.Warning($"Export: put back the earlier content of '{destination.Name}' after the copy did not complete");
+            _logger.Warning($"Export: put back the earlier content of the {PrivateDetails.TypeOf(destination.Name)} file after the copy did not complete");
             return true;
         }
         catch (Exception ex)
         {
-            _logger.Error(ex, $"Export: could not put back the earlier content of '{destination.Name}'");
+            _logger.Error(ex, $"Export: could not put back the earlier content of the {PrivateDetails.TypeOf(destination.Name)} file");
             return false;
         }
     }
@@ -258,6 +259,8 @@ internal sealed class StorageExportWriter
     internal async Task<string?> WriteNewAsync(IExportFolder folder, string fileName, Func<string, bool> exportToPath,
         CancellationToken cancellationToken = default)
     {
+        PrivateDetails.HideFile(fileName);
+        PrivateDetails.HideFile(folder.Name, "<folder>");
         var staging = NewStagingPath();
         try
         {
@@ -278,7 +281,7 @@ internal sealed class StorageExportWriter
                         : null;
                     if (freeName is null)
                     {
-                        _logger.Error($"Export: no free name like '{fileName}' in '{folder.Name}'");
+                        _logger.Error($"Export: no free name for the {PrivateDetails.TypeOf(fileName)} file in the folder");
                         return null;
                     }
 
@@ -289,7 +292,7 @@ internal sealed class StorageExportWriter
             }
             catch (Exception ex)
             {
-                LogStop(ex, $"Export: could not create '{candidate}' in '{folder.Name}'", cancellationToken);
+                LogStop(ex, $"Export: could not create the {PrivateDetails.TypeOf(candidate)} file in the folder", cancellationToken);
                 return null;
             }
 
@@ -408,7 +411,7 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            LogStop(ex, $"Export: could not write the file for '{destinationName}'", cancellationToken);
+            LogStop(ex, $"Export: could not fill the {PrivateDetails.TypeOf(destinationName)} file", cancellationToken);
             return false;
         }
     }
@@ -452,7 +455,7 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            LogStop(ex, $"Export: could not write '{destination.Name}'", cancellationToken);
+            LogStop(ex, $"Export: could not write the {PrivateDetails.TypeOf(destination.Name)} file", cancellationToken);
             if (!opened)
             {
                 await DeleteIfEmptyAsync(destination).ConfigureAwait(false);
@@ -510,7 +513,7 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            _logger.Warning(ex, $"Export: could not remove the empty file '{destination.Name}'");
+            _logger.Warning(ex, $"Export: could not remove the empty {PrivateDetails.TypeOf(destination.Name)} file");
         }
     }
 
@@ -522,7 +525,7 @@ internal sealed class StorageExportWriter
         }
         catch (Exception ex)
         {
-            _logger.Warning(ex, $"Export: could not remove the partial file '{destination.Name}'");
+            _logger.Warning(ex, $"Export: could not remove the partial {PrivateDetails.TypeOf(destination.Name)} file");
         }
     }
 

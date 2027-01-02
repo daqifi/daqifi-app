@@ -1291,7 +1291,7 @@ public partial class MobileShellViewModel : ObservableObject, IChannelSelectionH
         }
 
         Status = $"Connecting to {label}…";
-        AppLogger.Instance.AddBreadcrumb("ui", $"Tapped Connect — {label}");
+        AppLogger.Instance.AddBreadcrumb("ui", "Tapped Connect");
         await WaitForPendingReleaseAsync(endpoint);
         // The view went away during the wait (#763): open nothing for a shell nobody can see.
         if (_disposed) { return; }

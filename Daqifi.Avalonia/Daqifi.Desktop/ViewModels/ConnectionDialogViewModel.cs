@@ -1359,7 +1359,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         try
         {
-            Common.Loggers.AppLogger.Instance.AddBreadcrumb("discovery", $"WiFi device found: {e.DeviceInfo.Name}");
+            Common.Loggers.AppLogger.Instance.AddBreadcrumb("discovery", "WiFi device found");
             var wifiDevice = new DaqifiStreamingDevice(e.DeviceInfo);
             HandleWifiDeviceFound(sender, wifiDevice);
         }
@@ -1373,7 +1373,7 @@ public partial class ConnectionDialogViewModel : ObservableObject
     {
         try
         {
-            Common.Loggers.AppLogger.Instance.AddBreadcrumb("discovery", $"Serial device found: {e.DeviceInfo.Name}");
+            Common.Loggers.AppLogger.Instance.AddBreadcrumb("discovery", "Serial device found");
             // sender is the finder that raised this (Core raises with `this`), and it is carried
             // through so the mutation can check it is still the current one — see below.
             AddSerialDeviceFromDiscovery(sender, e.DeviceInfo);

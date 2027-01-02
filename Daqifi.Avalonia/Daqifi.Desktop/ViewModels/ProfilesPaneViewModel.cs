@@ -1154,7 +1154,7 @@ public partial class ProfilesPaneViewModel : ObservableObject
                 if (channels.Count != previous.Inputs.Count)
                 {
                     AppLogger.Instance.Warning(
-                        $"Profile {profile.Name} was not applied again to {device.DeviceDisplayName}: it does not have every input the profile turned on.");
+                        $"The profile was not applied again to {device.DeviceDisplayName}: it does not have every input the profile turned on.");
                     continue;
                 }
 

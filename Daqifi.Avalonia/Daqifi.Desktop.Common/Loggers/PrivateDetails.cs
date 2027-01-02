@@ -19,13 +19,15 @@ internal static class PrivateDetails
     private const string FILE_TYPES =
         "csv|xlsx|h5|mat|parquet|tdms|bin|json|dat|log|xml|db|png|pdf|txt|hex|zip|partial|tmp|bak";
 
-    /// <summary>Shorter words would also take parts of ordinary sentences away.</summary>
-    private const int SHORTEST_WORD = 4;
+    /// <summary>A shorter word ("Lab") goes only as the user wrote it: "the lab" in a sentence is another word.</summary>
+    private const int SHORTEST_WORD_IN_ANY_CASE = 4;
 
     private const RegexOptions OPTIONS = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
 
-    /// <summary>The serial numbers and names of the devices that the app has seen, and what stands for each.</summary>
-    private static readonly ConcurrentDictionary<string, string> Words = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Regex KnownType = new(@"^\.(?:" + FILE_TYPES + ")$", OPTIONS);
+
+    /// <summary>The names and serial numbers that the app has seen, and what stands for each.</summary>
+    private static readonly ConcurrentDictionary<string, string> Words = new(StringComparer.Ordinal);
 
     // A path starts after a space, a quote or a bracket, so "m/s" and a web address are none. It can hold
     // spaces and apostrophes, so it goes up to the first known file type.
@@ -34,9 +36,14 @@ internal static class PrivateDetails
     private static readonly Regex FilePath = new(
         PATH_START + @"[^\r\n]*?(?<name>[^\\/\r\n]*\.(?<type>" + FILE_TYPES + @"))(?![\w.])", OPTIONS);
 
-    private static readonly Regex QuotedFolder = new(@"(?<=')" + PATH_START + @"[^'\r\n]*(?=')", OPTIONS);
+    // A folder can hold an apostrophe too, so a quote ends the path only if no more of it follows.
+    private static readonly Regex QuotedFolder = new(
+        @"(?<=')" + PATH_START + @"[^\r\n]*?(?='(?![^'\r\n]*[\\/][^'\r\n]*')(?:[\s.,;:)]|$))", OPTIONS);
 
-    private static readonly Regex Folder = new(PATH_START + @"[^\s'"",;)]*", OPTIONS);
+    // Without quotes nothing shows where a path with spaces ends. It goes on to a quote, or to a sign after which no
+    // more of a path follows: rather lose the end of a message than send a part of a name.
+    private static readonly Regex Folder = new(
+        PATH_START + @"[^'""\r\n]*?(?=['""\r\n]|(?:[,;:)]\s|\.?$|\s[—(])(?![^\r\n]*[\\/]))", OPTIONS);
 
     private static readonly Regex QuotedFileName = new(
         @"(?<=')(?<name>[^'\\/\r\n<>]+\.(?<type>" + FILE_TYPES + "))(?=')", OPTIONS);
@@ -44,8 +51,13 @@ internal static class PrivateDetails
     private static readonly Regex FileName = new(
         @"(?<![\w.\\/<>-])(?<name>[\w.()-]+\.(?<type>" + FILE_TYPES + @"))(?![\w.])", OPTIONS);
 
-    /// <summary>The files that the app names itself.</summary>
-    private static readonly Regex OwnFileName = new(@"^(DAQ[\w]*|daqifi-[\w-]*)\.\w+$", OPTIONS);
+    /// <summary>The files that the app names itself. Each one in full: a user's file can begin like them.</summary>
+    private static readonly HashSet<string> OwnFileNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "DAQiFiDatabase.db", "DAQifiAppLog.log", "DAQifiConfiguration.xml", "DAQifiProfilesConfiguration.xml",
+        "ExportChoices.xml", "LimitTests.json", "LiveGraphSettings.txt", "ManualConnection.xml", "SdCardLogChannels.txt",
+        "SignalLab.json", "SignalLabRecordings.json", "ThirdPartyNotices.txt", "window-placement.json",
+    };
 
     // Not after "=" or a letter: "Version=10.0.16.0" in the name of an assembly has the same shape.
     private static readonly Regex Ip4 = new(
@@ -62,8 +74,22 @@ internal static class PrivateDetails
     internal static void Hide(string? word, string placeholder)
     {
         word = word?.Trim();
-        if (word is { Length: >= SHORTEST_WORD }) { Words[word] = placeholder; }
+        if (word is { Length: > 1 }) { Words[word] = placeholder; }
     }
+
+    /// <summary>
+    /// For a file or folder that the user chose: its name from now on goes out as <paramref name="placeholder"/>, also in
+    /// the message of an exception, where it can stand without its folder or its type.
+    /// </summary>
+    internal static void HideFile(string? name, string placeholder = "<file>")
+    {
+        Hide(name, placeholder + TypeOf(name));
+        Hide(Path.GetFileNameWithoutExtension(name), placeholder);
+    }
+
+    /// <summary>".csv" and the like, or nothing: the end of "Visit of Dr. Smith" is no type of a file.</summary>
+    internal static string TypeOf(string? fileName) =>
+        Path.GetExtension(fileName) is { Length: > 1 } type && KnownType.IsMatch(type) ? type.ToLowerInvariant() : "";
 
     [return: NotNullIfNotNull(nameof(text))]
     internal static string? Remove(string? text)
@@ -73,9 +99,11 @@ internal static class PrivateDetails
         // Long words first: a name can contain another one.
         foreach (var (word, placeholder) in Words.OrderByDescending(pair => pair.Key.Length))
         {
-            if (text.Contains(word, StringComparison.OrdinalIgnoreCase))
+            var anyCase = word.Length >= SHORTEST_WORD_IN_ANY_CASE;
+            if (text.Contains(word, anyCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
             {
-                text = Regex.Replace(text, @"(?<!\w)" + Regex.Escape(word) + @"(?!\w)", _ => placeholder, OPTIONS);
+                text = Regex.Replace(text, @"(?<!\w)" + Regex.Escape(word) + @"(?!\w)", _ => placeholder,
+                    anyCase ? OPTIONS : RegexOptions.CultureInvariant);
             }
         }
 
@@ -91,5 +119,5 @@ internal static class PrivateDetails
     }
 
     private static string NameOf(Match match) =>
-        OwnFileName.IsMatch(match.Groups["name"].Value) ? match.Groups["name"].Value : $"<file>.{match.Groups["type"].Value}";
+        OwnFileNames.Contains(match.Groups["name"].Value) ? match.Groups["name"].Value : $"<file>.{match.Groups["type"].Value}";
 }
