@@ -53,13 +53,17 @@ Say "exe: $exe"; if (-not $exe) { return }
 if (-not (Get-Process Daqifi.Avalonia.Desktop -ErrorAction Ignore)) { Say 'the app does not start by itself'; Start-Process $exe }
 Start-Sleep 20; Show 'first start'
 Press 'CONNECT A DEVICE'; Start-Sleep 12; Show 'connect no board'
-Press 'USB'; Start-Sleep 5; Show 'usb no board'
 [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 2; Show 'after escape'
 Press 'TRY THE DEMO'; Start-Sleep 15; Shot 'demo'
 $byId = New-Object System.Windows.Automation.PropertyCondition($A::AutomationIdProperty, 'StartLoggingToggle')
 $sw = $null; foreach ($i in 1..60) { try { $sw = $A::RootElement.FindFirst($T::Descendants, $byId) } catch {}; if ($sw) { break } }
 $p = $null; if ($sw -and $sw.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$p)) { $p.Toggle(); Start-Sleep 8; Shot 'recording'; $p.Toggle(); Start-Sleep 3; Shot 'recorded' } else { Say 'no REC switch' }
-Press 'STOP'; Start-Sleep 2; Press 'Logged Data'; Start-Sleep 3; Show 'logged data'
+Get-Process Daqifi.Avalonia.Desktop | % { [void]$_.CloseMainWindow() }; Start-Sleep 6; Show 'closing'
+Start-Process 'C:\Users\kunde\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\DAQiFi.lnk'; Start-Sleep 12
+Press 'Logged Data'; Start-Sleep 3; Show 'logged data'
 Press 'Open in spreadsheet*'; Start-Sleep 8; Show 'spreadsheet'
+Press 'Done'; Press 'Export session*'; Show 'export'
+$e = Elements | ? { try { $_.Current.Name -ceq 'Export' -and $_.Current.ControlType.ProgrammaticName -match 'Button' } catch { $false } } | Select -First 1; $p=$null; if ($e -and $e.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$p)) { $p.Invoke(); Start-Sleep 4; Show 'exported' }
+Press 'Done'; Press 'Help'; Start-Sleep 10; Show 'help'
 Get-ChildItem C:\Users\kunde -Recurse -Include *.xlsx,*.csv -ErrorAction Ignore | % { "$($_.FullName) $($_.Length)" } | Write-Host
 Get-ChildItem C:\Users\kunde\AppData\Local\DAQiFi -ErrorAction Ignore | Select Name, Length | Out-String | Write-Host
