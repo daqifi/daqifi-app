@@ -140,7 +140,7 @@ public sealed class ErrorReportsTests : IDisposable
         Assert.False(next.IsOn);
         Assert.False(SentrySdk.IsEnabled);
         Assert.Equal(before, Volatile.Read(ref _arrived));
-        Assert.False(Directory.Exists(Waiting));
+        Assert.Empty(WaitingReports());
     }
 
     [Fact]
@@ -153,7 +153,7 @@ public sealed class ErrorReportsTests : IDisposable
             () => string.Join("\n", Directory.GetFiles(Waiting, "*", SearchOption.AllDirectories)));
 
         Assert.Null(reports.Change(on: false));
-        Assert.False(Directory.Exists(Waiting));
+        Assert.Empty(WaitingReports());
 
         Listen();
         Assert.Null(reports.Change(on: true)); // and the old one does not go out now
@@ -167,7 +167,7 @@ public sealed class ErrorReportsTests : IDisposable
 
     /// <summary>What the sender still does after the click, whatever it is, stops at the last door.</summary>
     [Fact]
-    public async Task A_request_after_the_click_is_refused()
+    public async Task A_request_after_the_click_does_not_go_out()
     {
         var reports = AppStart();
         using var client = new HttpClient(new ErrorReports.Gate(new HttpClientHandler()));
@@ -177,8 +177,76 @@ public sealed class ErrorReportsTests : IDisposable
         reports.Change(on: false);
         var before = Volatile.Read(ref _arrived);
 
-        await Assert.ThrowsAsync<HttpRequestException>(() => client.GetAsync(address));
+        using var answer = await client.GetAsync(address);
+        Assert.True(answer.IsSuccessStatusCode); // or the sender would keep the report for later
         Assert.Equal(before, Volatile.Read(ref _arrived));
+    }
+
+    /// <summary>A second copy of the app keeps running while the user turns reports off in the first one.</summary>
+    [Fact]
+    public async Task Off_in_another_copy_of_the_app_counts_here_at_once()
+    {
+        _service.Stop(); // no network
+        var reports = AppStart();
+        await ReportAnErrorAsync();
+        await Eventually.True(() => WaitingReports().Any(text => text.Contains("boom")), "No report waits.");
+
+        Directory.CreateDirectory(Path.GetDirectoryName(Choice)!);
+        File.WriteAllText(Choice, "off"); // by the other copy
+        Listen();
+
+        Assert.False(reports.IsOn);
+        SentrySdk.CaptureException(new InvalidOperationException("boom"));
+        SentrySdk.CaptureMessage("boom");
+        // The sender now takes the waiting report too, and the door keeps it.
+        await Eventually.True(() => !WaitingReports().Any(), "A report still waits.", () =>
+        {
+            SentrySdk.Flush(TimeSpan.FromSeconds(1));
+            return string.Join("\n", WaitingReports());
+        });
+        Assert.Empty(_bodies);
+
+        File.Delete(Choice); // on again, by the other copy
+        Assert.True(reports.IsOn);
+        SentrySdk.CaptureException(new InvalidOperationException("a new one"));
+        await SentrySdk.FlushAsync(TimeSpan.FromSeconds(2));
+        await Eventually.True(() => _bodies.Any(body => body.Contains("a new one")), "The new report did not arrive.");
+        Assert.DoesNotContain(_bodies, body => body.Contains("boom"));
+        reports.Dispose();
+    }
+
+    /// <summary>The sender can take seconds to stop. The app can close in that time, or start a second time.</summary>
+    [Fact]
+    public async Task Off_is_saved_before_the_sender_stops()
+    {
+        using var sender = new SlowSender();
+        var reports = new ErrorReports(Choice, [], () => sender);
+        reports.Start();
+
+        var change = Task.Run(() => reports.Change(on: false));
+        Assert.True(sender.Stopping.Wait(TimeSpan.FromSeconds(10)));
+
+        Assert.True(ErrorReports.AreOff);
+        var started = false;
+        var next = new ErrorReports(Choice, [], () => { started = true; return null; });
+        next.Start();
+        Assert.False(next.IsOn);
+        Assert.False(started);
+
+        sender.MayStop.Set();
+        Assert.Null(await change);
+    }
+
+    private sealed class SlowSender : IDisposable
+    {
+        public ManualResetEventSlim Stopping { get; } = new();
+        public ManualResetEventSlim MayStop { get; } = new();
+
+        public void Dispose()
+        {
+            Stopping.Set();
+            MayStop.Wait(TimeSpan.FromSeconds(10));
+        }
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using System.IO;
+using System.Net;
 using System.Net.Http;
 
 namespace Daqifi.Desktop.Common.Loggers;
@@ -12,8 +13,9 @@ namespace Daqifi.Desktop.Common.Loggers;
 /// report, which can be a crash of the start, and <c>DaqifiSettings</c> needs the logger when its own file is damaged.
 /// </para>
 /// <para>
-/// Off means that nothing goes out: the sender does not start, a request that it still makes is refused, and the
-/// reports that wait for the network are deleted. The log on the computer goes on.
+/// Off means that nothing goes out: the sender does not start, a request that it still makes stays here, and the
+/// reports that wait for the network are deleted. The log on the computer goes on. The file counts at once for every
+/// running copy of the app, so each report looks at it.
 /// </para>
 /// </remarks>
 /// <param name="choiceFile">The file that stands for "off".</param>
@@ -24,20 +26,22 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
     private readonly Lock _lock = new();
     private IDisposable? _running;
 
-    private static volatile bool _areOff;
+    /// <summary>The click of this copy of the app, until the file says it, or for good when it can't be saved.</summary>
+    private static volatile bool _offHere;
+    private static volatile string? _sharedChoice;
 
     /// <summary>Read by the hooks and the HTTP handler of the sender, which outlive the click for a moment.</summary>
-    internal static bool AreOff => _areOff;
+    internal static bool AreOff => _offHere || (_sharedChoice is { } file && IsChosenOff(file));
 
-    public bool IsOn { get; private set; }
+    public bool IsOn => !_offHere && !IsChosenOff(choiceFile);
 
     /// <summary>At the start of the app: starts the sender, or deletes what an earlier run could not delete.</summary>
     public void Start()
     {
         lock (_lock)
         {
-            _areOff = IsChosenOff(choiceFile);
-            IsOn = !_areOff;
+            _offHere = false;
+            _sharedChoice = choiceFile;
             if (IsOn) { _running = start(); }
             else { TryDeleteWaiting(); }
         }
@@ -62,6 +66,8 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
 
     private string? TurnOn()
     {
+        // Another copy of the app can have said "off" while the sender of this one runs.
+        StopSender();
         try
         {
             // First, or a report of the time before would go out now.
@@ -73,32 +79,38 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
             return "Error reports stay off, because the app could not save your choice. Check that the disk is not full, then try again.";
         }
 
-        _areOff = false;
-        IsOn = true;
+        _offHere = false;
         _running = start();
         return null;
     }
 
+    /// <summary>Shuts the door and saves the choice first: the sender can take seconds to stop, and the app can close.</summary>
     private string? TurnOff()
     {
-        _areOff = true;
-        IsOn = false;
-        try { PlatformReports.Stop?.Invoke(); }
-        catch (Exception) { /* The hooks still refuse its reports. */ }
-        _running?.Dispose();
-        _running = null;
-        TryDeleteWaiting();
-
+        _offHere = true;
+        string? problem = null;
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(choiceFile)!);
             File.WriteAllText(choiceFile, "The user turned error reports off in the settings of DAQiFi. Without this file they are on.");
-            return null;
+            _offHere = false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            return "Error reports are off only until you close the app, because it could not save your choice. Check that the disk is not full, then turn them on and off again.";
+            problem = "Error reports are off only until you close the app, because it could not save your choice. Check that the disk is not full, then turn them on and off again.";
         }
+
+        try { PlatformReports.Stop?.Invoke(); }
+        catch (Exception) { /* The hooks still refuse its reports. */ }
+        StopSender();
+        TryDeleteWaiting();
+        return problem;
+    }
+
+    private void StopSender()
+    {
+        _running?.Dispose();
+        _running = null;
     }
 
     /// <summary>A folder that can hold the choice but can't be read counts as "off": the user may have said so.</summary>
@@ -119,21 +131,34 @@ internal sealed class ErrorReports(string choiceFile, IReadOnlyList<string> wait
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { /* Again at the next start. */ }
     }
 
+    /// <summary>
+    /// The files alone: another copy of the app still uses its folder, and its ".lock" says that the folder is taken.
+    /// </summary>
     private void DeleteWaiting()
     {
-        foreach (var folder in waitingReports.Where(Directory.Exists)) { Directory.Delete(folder, recursive: true); }
+        foreach (var file in waitingReports.Where(Directory.Exists)
+            .SelectMany(folder => Directory.GetFiles(folder, "*", SearchOption.AllDirectories))
+            .Where(file => !file.EndsWith(".lock", StringComparison.Ordinal)))
+        {
+            try { File.Delete(file); }
+            catch (DirectoryNotFoundException) { /* Gone with its folder. */ }
+        }
     }
 
-    /// <summary>The way of every report to the network. Shut when the user turned reports off.</summary>
+    /// <summary>
+    /// The way of every report to the network. When the user turned reports off, it takes the report and sends nothing.
+    /// It answers "sent", because the sender keeps a refused report and would send it after the next "on".
+    /// </summary>
     internal sealed class Gate(HttpMessageHandler inner) : DelegatingHandler(inner)
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            AreOff
-                ? Task.FromException<HttpResponseMessage>(new HttpRequestException("Error reports are off."))
-                : base.SendAsync(request, cancellationToken);
+            AreOff ? Task.FromResult(Taken(request)) : base.SendAsync(request, cancellationToken);
 
         protected override HttpResponseMessage Send(HttpRequestMessage request, CancellationToken cancellationToken) =>
-            AreOff ? throw new HttpRequestException("Error reports are off.") : base.Send(request, cancellationToken);
+            AreOff ? Taken(request) : base.Send(request, cancellationToken);
+
+        private static HttpResponseMessage Taken(HttpRequestMessage request) =>
+            new(HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent("{}") };
     }
 }
 
