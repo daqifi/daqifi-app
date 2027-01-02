@@ -123,6 +123,28 @@ public sealed class MobileShellReconnectChannelSetTests : IDisposable
         Assert.False(restarted.RestoredInputs.IsShown);
     }
 
+    /// <summary>The picker, and so the next start, has the rate of the profile that the inputs ran at.</summary>
+    [Fact]
+    public void After_a_restart_the_inputs_of_a_profile_come_back_at_its_rate()
+    {
+        var settings = TestSettings.Private();
+        var serial = NewDevice(out _).DeviceSerialNo;
+        settings.RememberStreamingFrequency(serial, 50);
+        settings.NoteProfileRate(serial, 1000);
+        settings.RememberChannelSet(serial, [(ChannelType.Analog, 0)]);
+
+        var restarted = NewShell();
+        restarted.ChannelSets = new ChannelSetMemory(() => settings);
+        restarted.StreamingFrequencyMemory = settings;
+        var again = NewDevice(out _);
+        again.AdoptInto(restarted);
+
+        Assert.Equal([(ChannelType.Analog, 0)], ActiveChannels(again));
+        Assert.Equal(1000, again.StreamingFrequency);
+        Assert.Equal(1000, restarted.SampleRate);
+        Assert.Equal(50, settings.RememberedStreamingFrequency(serial));
+    }
+
     /// <summary>START CLEAN also turns off an input that Core has not turned on yet, and a board that leaves then keeps none.</summary>
     [Fact]
     public async Task Start_clean_turns_every_input_off_also_while_they_are_on_their_way()

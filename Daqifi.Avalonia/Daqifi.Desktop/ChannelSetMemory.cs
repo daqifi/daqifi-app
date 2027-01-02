@@ -1,3 +1,5 @@
+using Daqifi.Desktop.Channel;
+using Daqifi.Desktop.Device;
 using Daqifi.Desktop.Models;
 using ChannelType = Daqifi.Core.Channel.ChannelType;
 
@@ -58,6 +60,22 @@ internal sealed class ChannelSetMemory(Func<DaqifiSettings?>? settings = null)
         }
 
         return settings?.Invoke()?.RememberedChannelSet(serial);
+    }
+
+    /// <summary>
+    /// The caller turns on <paramref name="channels"/>, the set that <see cref="Recall"/> gave: says so to the user
+    /// when it is from an earlier run, and gives the device the rate of the profile that the set ran at. That
+    /// profile is not active after a restart, and without its rate the inputs of a vibration setup came back at
+    /// 100 Hz. A profile that is active is applied again after this and wins.
+    /// </summary>
+    public void BringBack(IStreamingDevice device, IReadOnlyList<IChannel> channels)
+    {
+        if (IsFromEarlierRun(device.DeviceSerialNo)) { Restored.Add(device, channels); }
+        var memory = settings?.Invoke();
+        if (memory?.RememberedProfileRate(device.DeviceSerialNo) is not { } hz) { return; }
+
+        device.StreamingFrequency = Math.Clamp(hz, 1, device.MaxStreamingFrequency);
+        memory.NoteProfileRate(device.DeviceSerialNo, hz);
     }
 
     /// <summary>Whether <see cref="Recall"/> gives a set that no connect or run of this run of the app has recorded.</summary>

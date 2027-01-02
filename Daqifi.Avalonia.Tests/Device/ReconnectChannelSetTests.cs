@@ -273,6 +273,47 @@ public sealed class ReconnectChannelSetTests : IDisposable
     }
 
     /// <summary>
+    /// The profile of a setup is not active after a restart, but its inputs are on again. They come back at its rate,
+    /// not at the rate the user chose for other work, until the user chooses a rate.
+    /// </summary>
+    [Theory]
+    [InlineData(1000, null, 1000)]
+    [InlineData(1, null, 1)]
+    [InlineData(1000, 250, 250)]
+    [InlineData(null, null, 50)]
+    public async Task The_inputs_of_an_earlier_run_come_back_at_the_rate_they_ran_at(int? profile, int? chosenLater, int expected)
+    {
+        var file = SettingsFile();
+        var settings = new DaqifiSettings(file);
+        settings.RememberStreamingFrequency("SN-RATE", 50);
+        var firstRun = NewRun(settings);
+        var first = Board("SN-RATE");
+        await Connect(firstRun, first);
+        if (profile is { } rate) { firstRun.NoteProfileRate(first, rate); }
+        Select(first, _subscribed.Add, "AI0");
+        firstRun.RememberRunningChannelSet(first); // START. The app then ends, and no board leaves.
+        if (chosenLater is { } chosen) { settings.RememberStreamingFrequency("SN-RATE", chosen); }
+
+        // A third run too: the second one starts the restored inputs as they are.
+        for (var run = 2; run <= 3; run++)
+        {
+            var again = Board("SN-RATE");
+            var manager = NewRun(new DaqifiSettings(file));
+            await Connect(manager, again);
+
+            Assert.Equal(["AI0"], ActiveNames(again));
+            Assert.Equal(expected, again.StreamingFrequency);
+            manager.RememberRunningChannelSet(again);
+
+            // The cable is pulled and put back.
+            UserDisconnect(manager, again);
+            var back = Board("SN-RATE");
+            await Connect(manager, back);
+            Assert.Equal(expected, back.StreamingFrequency);
+        }
+    }
+
+    /// <summary>
     /// The notice about the inputs of an earlier run goes away when the user changes an input, when the
     /// board starts a run and when it leaves. A connect in the same run shows none.
     /// </summary>
@@ -561,6 +602,7 @@ public sealed class ReconnectChannelSetTests : IDisposable
             first.RemoveAllChannels();
             Select(first, subscribe, "AI0", "AI2");
             manager.RememberChannelSet(first);
+            Assert.Equal(first.StreamingFrequency, DaqifiSettings.Instance.RememberedProfileRate("SN-878-PROFILE"));
             manager.ReleaseChannels(first);
             manager.Disconnect(first);
             connected = null;
