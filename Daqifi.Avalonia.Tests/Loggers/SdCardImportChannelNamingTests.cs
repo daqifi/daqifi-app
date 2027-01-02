@@ -316,11 +316,12 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
 
     /// <summary>A bit past the device's digital port is not a channel, so it gets no row.</summary>
     [Theory]
-    [InlineData(1)]
-    [InlineData(16)]
-    public async Task A_bit_past_the_digital_port_is_not_a_channel(int digitalPorts)
+    [InlineData(1, FileName)]
+    [InlineData(16, FileName)]
+    [InlineData(1, "log_20261205_101500.json")]
+    public async Task A_bit_past_the_digital_port_is_not_a_channel(int digitalPorts, string fileName)
     {
-        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts);
+        var session = Session(TimePoints, analogPerEntry: 1, digital: _ => 1u << 20, digitalPorts, fileName: fileName);
 
         var result = await Importer().ImportSessionAsync(session, null, CancellationToken.None);
 
@@ -1235,7 +1236,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
     /// <paramref name="digital"/> gives for its index.
     /// </summary>
     private static SdCardLogSession Session(
-        int count, int analogPerEntry, Func<int, uint> digital, int digitalPorts = 0, int[]? named = null)
+        int count, int analogPerEntry, Func<int, uint> digital, int digitalPorts = 0, int[]? named = null, string fileName = FileName)
     {
         var config = digitalPorts == 0
             ? null
@@ -1249,7 +1250,7 @@ public sealed class SdCardImportChannelNamingTests : IDisposable
                 FirmwareVersion = null,
                 CalibrationValues = null,
             };
-        return new SdCardLogSession(FileName, SampleBase, config, Entries(count, analogPerEntry, digital, named));
+        return new SdCardLogSession(fileName, SampleBase, config, Entries(count, analogPerEntry, digital, named));
     }
 
     /// <summary>A configuration that states only a digital port of <paramref name="ports"/> lines.</summary>
