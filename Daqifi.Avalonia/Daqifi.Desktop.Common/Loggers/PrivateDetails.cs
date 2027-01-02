@@ -65,7 +65,7 @@ internal static class PrivateDetails
     private static readonly Regex Ip4 = new(
         @"(?<![\w.=-])(?!127\.)(?:(?:25[0-5]|2[0-4]\d|1?\d?\d)\.){3}(?:25[0-5]|2[0-4]\d|1?\d?\d)(?![\w.]*\w)", OPTIONS);
 
-// Anything with two colons can be one; IsIp6 decides, so a time of day ("12:14:26") stays.
+    // Anything with two colons can be one; IsIp6 decides, so a time of day ("12:14:26") stays.
     private static readonly Regex Ip6 = new(
         @"(?<![\w:.])(?<address>[0-9a-f]*:[0-9a-f]*:(?:(?:[0-9a-f:]*:)?\d{1,3}(?:\.\d{1,3}){3}|[0-9a-f:]*))(?:%[\w.-]*\w)?(?!\w)",
         OPTIONS);
@@ -88,6 +88,20 @@ internal static class PrivateDetails
     /// </summary>
     internal static string InMessage(string? name) =>
         name?.Trim() is { Length: 1 } single ? $"“{single}”" : name ?? "";
+
+    /// <summary>
+    /// A text that the app wrote for the user, as a report message has to write it: <see cref="InMessage"/> for each
+    /// name in it.
+    /// </summary>
+    internal static string InText(string text)
+    {
+        foreach (var name in Words.Keys.Where(word => word.Length == 3 && word[0] == '“'))
+        {
+            text = Regex.Replace(text, $@"(?<![\w“]){Regex.Escape(name[1..2])}(?![\w”])", _ => name, RegexOptions.CultureInvariant);
+        }
+
+        return text;
+    }
 
     /// <summary>
     /// For a file or folder that the user chose: its name from now on goes out as <paramref name="placeholder"/>, also in
